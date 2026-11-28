@@ -104,8 +104,18 @@ namespace visilib
             DIRECTIONAL         /**< @brief The rays of a directional light meeting an occluder edge*/
         };
 
+        /** @brief What the event separates (the containment function of Teller, see ShadowContainment).*/
+        enum Containment
+        {
+            UNCLASSIFIED,       /**< @brief Not classified: the directional events, and for now the events of a vertex of the light*/
+            UMBRA_BOUNDARY,     /**< @brief The free lines lie on one side only: the other side sees none of the light*/
+            INTERNAL,           /**< @brief Free lines on both sides: a discontinuity inside the penumbra*/
+            INDETERMINATE       /**< @brief Two of the edges coplanar, or an edge along the lines: the test does not apply*/
+        };
+
         Type mType;
         Event mEvent;
+        Containment mContainment = UNCLASSIFIED;
 
         MathFrame3d mFrame;                       /**< @brief The receiver frame the trace is written in*/
         MathVector3d mLineCoefficients;           /**< @brief SEGMENT: the trace lies on l . (u, v, 1) = 0*/

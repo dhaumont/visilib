@@ -104,6 +104,11 @@ namespace visilib
         LAZY_INTERVAL_DECISION_COUNT,
         LAZY_EXACT_DECISION_COUNT,
         LAZY_EXACT_EVALUATION_COUNT,
+        /** @brief The shadow discontinuity arcs by the containment function (see ShadowContainment): bounding the umbra,
+        inside the penumbra, or out of its reach (coplanar edges).*/
+        SHADOW_UMBRA_BOUNDARY_COUNT,
+        SHADOW_INTERNAL_COUNT,
+        SHADOW_INDETERMINATE_COUNT,
         COUNTER_LAST
     };
 
@@ -284,6 +289,9 @@ namespace visilib
             counts["Lazy interval decisions"] = mCounts[LAZY_INTERVAL_DECISION_COUNT];
             counts["Lazy exact decisions"] = mCounts[LAZY_EXACT_DECISION_COUNT];
             counts["Lazy exact evaluations"] = mCounts[LAZY_EXACT_EVALUATION_COUNT];
+            counts["Shadow umbra boundary arcs"] = mCounts[SHADOW_UMBRA_BOUNDARY_COUNT];
+            counts["Shadow internal arcs"] = mCounts[SHADOW_INTERNAL_COUNT];
+            counts["Shadow indeterminate arcs"] = mCounts[SHADOW_INDETERMINATE_COUNT];
         }
 
         /**@brief The real valued statistics, of which only the smallest seen is kept
@@ -344,6 +352,13 @@ namespace visilib
                 std::cout << "  [SoS:            " << mCounts[SOS_TIE_BREAK_COUNT] << " ties broken, "
                           << mCounts[SOS_RESIDUAL_COUNT] << " residual incidences, "
                           << mCounts[SOS_TANGENCY_COUNT] << " tangencies]" << std::endl;
+            }
+
+            if (mCounts[SHADOW_UMBRA_BOUNDARY_COUNT] || mCounts[SHADOW_INTERNAL_COUNT] || mCounts[SHADOW_INDETERMINATE_COUNT])
+            {
+                std::cout << "  [Shadow arcs:    " << mCounts[SHADOW_UMBRA_BOUNDARY_COUNT] << " umbra boundary, "
+                          << mCounts[SHADOW_INTERNAL_COUNT] << " internal, "
+                          << mCounts[SHADOW_INDETERMINATE_COUNT] << " indeterminate]" << std::endl;
             }
 
             if (mCounts[LAZY_DOUBLE_DECISION_COUNT] || mCounts[LAZY_INTERVAL_DECISION_COUNT] || mCounts[LAZY_EXACT_DECISION_COUNT])

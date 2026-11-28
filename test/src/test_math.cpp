@@ -33,6 +33,7 @@ space are caught in a circle of includes otherwise. */
 #include "math_integer_predicates.h"
 #include "math_plucker_normalization.h"
 #include "math_sos.h"
+#include "shadow_containment.h"
 
 #include "math_plucker_parallel_6.h"
 #include "plucker_polytope_builder.h"
@@ -754,6 +755,58 @@ bool MathShadowGeometryTest(std::string&)
 
 		// a point away from the regulus is not on the conic
 		SHADOW_CHECK(conic.getAlgebraicDistance(MathVector2d(10.0, -7.0)) > 1e-3);
+	}
+
+	{//the free direction of an edge moves a line to the side of its hyperplane the cell lies on (finite differences)
+		srand(17);
+		auto r = []() { return rand() / (double)RAND_MAX - 0.5; };
+		for (int k = 0; k < 200; k++)
+		{
+			const MathVector3d p(r(), r(), r());
+			MathVector3d u(r(), r(), r());
+			u.normalize();
+			const MathPlucker6d line = MathPlucker6d::fromPointAndDirection(p, u);
+			const MathPlucker6d plane = MathPlucker6d::fromPointAndDirection(MathVector3d(r(), r(), r()), MathVector3d(r(), r(), r()));
+			for (double sign : { 1.0, -1.0 })
+			{
+				const MathVector3d n = ShadowContainment::getFreeDirection(u, plane, sign);
+				const double epsilon = 1e-4;
+				const MathPlucker6d moved = MathPlucker6d::fromPointAndDirection(p + n * epsilon, u);
+				// sign 1: the cell lies where the plane is negative
+				SHADOW_CHECK((plane.dot(moved) - plane.dot(line)) * sign < 0.0);
+			}
+		}
+	}
+
+	{//Teller's containment: three edges met by the z axis at z = 0, 1, 2, perpendicular to it
+		const MathVector3d u(0.0, 0.0, 1.0);
+		const MathPlucker6d axis = MathPlucker6d::fromPointAndDirection(MathVector3d(0.0, 0.0, 0.0), u);
+		const double third = 2.0 * M_PI / 3.0;
+		MathPlucker6d planes[3];
+		for (int i = 0; i < 3; i++)
+		{
+			planes[i] = MathPlucker6d::fromPointAndDirection(MathVector3d(0.0, 0.0, double(i)), MathVector3d(std::cos(i * third), std::sin(i * third), 0.0));
+		}
+		// the free sides spread evenly around the axis: no direction frees the line from the three (Teller's figure 13)
+		const double spread[3] = { -1.0, -1.0, -1.0 };
+		SHADOW_CHECK(ShadowContainment::classify(axis, planes, spread) == ShadowDiscontinuityArc::UMBRA_BOUNDARY);
+		// one free side turned over: the three lie in a half plane, the line moves off to both sides (figure 12)
+		const double turned[3] = { 1.0, -1.0, -1.0 };
+		SHADOW_CHECK(ShadowContainment::classify(axis, planes, turned) == ShadowDiscontinuityArc::INTERNAL);
+		// two free sides antiparallel (two edges coplanar with the line): the test does not apply
+		MathPlucker6d coplanar[3] = { planes[0], planes[1], MathPlucker6d::fromPointAndDirection(MathVector3d(0.0, 0.0, 2.0), MathVector3d(1.0, 0.0, 0.0)) };
+		const double opposed[3] = { -1.0, -1.0, 1.0 };
+		SHADOW_CHECK(ShadowContainment::classify(axis, coplanar, opposed) == ShadowDiscontinuityArc::INDETERMINATE);
+		// an edge along the line: no free direction
+		MathPlucker6d along[3] = { planes[0], planes[1], MathPlucker6d::fromPointAndDirection(MathVector3d(0.0, 0.0, 0.0), u) };
+		SHADOW_CHECK(ShadowContainment::classify(axis, along, spread) == ShadowDiscontinuityArc::INDETERMINATE);
+		// a cell lying in one of the planes: no side
+		const double flat[3] = { -1.0, 0.0, -1.0 };
+		SHADOW_CHECK(ShadowContainment::classify(axis, planes, flat) == ShadowDiscontinuityArc::INDETERMINATE);
+		// the orientation of the line does not matter
+		const MathPlucker6d reversed = MathPlucker6d::fromPointAndDirection(MathVector3d(0.0, 0.0, 0.0), u * -1.0);
+		SHADOW_CHECK(ShadowContainment::classify(reversed, planes, spread) == ShadowDiscontinuityArc::UMBRA_BOUNDARY);
+		SHADOW_CHECK(ShadowContainment::classify(reversed, planes, turned) == ShadowDiscontinuityArc::INTERNAL);
 	}
 #undef SHADOW_CHECK
 	return true;

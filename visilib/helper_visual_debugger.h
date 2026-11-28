@@ -60,6 +60,10 @@ namespace visilib
         /** @brief Add a piece of a shadow discontinuity traced on the receiver, in 3D space */
         void addShadowDiscontinuity(const MathVector3f& aBegin, const MathVector3f& anEnd);
 
+        /** @brief Add a piece of a shadow discontinuity that bounds the umbra (see ShadowContainment): kept apart from the
+        other discontinuities, so that it can be drawn in its own colour.*/
+        void addUmbraBoundary(const MathVector3f& aBegin, const MathVector3f& anEnd);
+
         /** @brief Add an occluder triangle that has been processed*/
         void addRemovedTriangle(const MathVector3f& a1, const MathVector3f& a2, const MathVector3f& a3);
 
@@ -77,6 +81,8 @@ namespace visilib
 
         /** @brief Return a mesh containing the pieces of the shadow discontinuities for visualization purposes*/
         const GeometryTriangleMeshDescription& getShadowDiscontinuities() const;
+
+        const GeometryTriangleMeshDescription& getUmbraBoundaries() const;
 
         /** @brief Return a mesh containing the removed edges for visualization purposes*/
         const GeometryTriangleMeshDescription& getRemovedEdges() const;
@@ -115,6 +121,7 @@ namespace visilib
         std::vector<MathVector3f> mStabbingLineArray;    /** <@brief The array of stabbing lines that have been processed*/
         std::vector<MathVector3f> mSamplingLineArray;   /** <@brief The array of sampling lines that have been processed*/
         std::vector<MathVector3f> mShadowDiscontinuityArray;     /** <@brief The array of the pieces of the shadow discontinuities*/
+        std::vector<MathVector3f> mUmbraBoundaryArray;           /** <@brief The array of the pieces of the shadow discontinuities that bound the umbra*/
         std::vector<MathVector3f> mExtremalStabbingLineArray;   /** <@brief The array of extremal stabbbing lines that have been processed*/
 
         GeometryTriangleMeshDescription mSplittingEdgeInformation;     /** <@brief The mesh containing the removed edges for visualization purposes*/
@@ -122,6 +129,7 @@ namespace visilib
         GeometryTriangleMeshDescription mStabbingLineInformation;      /** <@brief The mesh containing the removed stabbing lines for visualization purposes*/
         GeometryTriangleMeshDescription mSamplingLineInformation;      /** <@brief The mesh containing the removed sampling lines for visualization purposes*/
         GeometryTriangleMeshDescription mShadowDiscontinuityInformation;    /** <@brief The mesh containing the shadow discontinuities for visualization purposes*/
+        GeometryTriangleMeshDescription mUmbraBoundaryInformation;          /** <@brief The mesh containing the umbra boundaries for visualization purposes*/
         GeometryTriangleMeshDescription mExtremalStabbingLineInformation;   /** <@brief The mesh containing the extremal stabbing lines for visualization purposes*/
 
         std::map<std::string, int>    mCounters; /** <@brief The counters for the different types of information stored in the debugger*/
@@ -194,6 +202,20 @@ namespace visilib
         return mShadowDiscontinuityInformation;
     }
 
+    inline void HelperVisualDebugger::addUmbraBoundary(const MathVector3f& aBegin, const MathVector3f& anEnd)
+    {
+        mUmbraBoundaryArray.push_back(aBegin);
+        mUmbraBoundaryArray.push_back(anEnd);
+
+        mUmbraBoundaryInformation.vertexCount = mUmbraBoundaryArray.size();
+        mUmbraBoundaryInformation.vertexArray = &mUmbraBoundaryArray[0];
+    }
+
+    inline const GeometryTriangleMeshDescription& HelperVisualDebugger::getUmbraBoundaries() const
+    {
+        return mUmbraBoundaryInformation;
+    }
+
     inline void HelperVisualDebugger::addExtremalStabbingLine(const MathVector3f& aBegin, const MathVector3f& anEnd)
     {
         mExtremalStabbingLineArray.push_back(aBegin);
@@ -226,6 +248,7 @@ namespace visilib
         mSamplingLineArray.clear();
         mExtremalStabbingLineArray.clear();
         mShadowDiscontinuityArray.clear();
+        mUmbraBoundaryArray.clear();
 
         mSplittingEdgeInformation.vertexCount = 0;
         mSplittingEdgeInformation.vertexArray = nullptr;
@@ -243,6 +266,8 @@ namespace visilib
         mExtremalStabbingLineInformation.vertexArray = nullptr;
         mShadowDiscontinuityInformation.vertexCount = 0;
         mShadowDiscontinuityInformation.vertexArray = nullptr;
+        mUmbraBoundaryInformation.vertexCount = 0;
+        mUmbraBoundaryInformation.vertexArray = nullptr;
 
         /* The tallies, the times and the measures are of the query that ran, not of the
         debugger that outlived it. The query merges its own statistics into these maps at its

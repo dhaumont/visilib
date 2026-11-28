@@ -623,6 +623,16 @@ namespace visilib
         if (mShadowExtractor != nullptr)
         {
             mShadowExtractor->getArcs(mShadowDiscontinuities);
+            for (const ShadowDiscontinuityArc& arc : mShadowDiscontinuities)
+            {
+                switch (arc.mContainment)
+                {
+                case ShadowDiscontinuityArc::UMBRA_BOUNDARY: mStatistic.inc(SHADOW_UMBRA_BOUNDARY_COUNT); break;
+                case ShadowDiscontinuityArc::INTERNAL: mStatistic.inc(SHADOW_INTERNAL_COUNT); break;
+                case ShadowDiscontinuityArc::INDETERMINATE: mStatistic.inc(SHADOW_INDETERMINATE_COUNT); break;
+                default: break;
+                }
+            }
 
             if (mDebugger != nullptr)
             {
@@ -639,8 +649,17 @@ namespace visilib
                     const std::vector<MathVector2d> polyline = arc.toPolyline(arc.mType == ShadowDiscontinuityArc::CONIC ? 32 : 2);
                     for (size_t i = 1; i < polyline.size(); i++)
                     {
-                        mDebugger->addShadowDiscontinuity(convert<MathVector3f>(arc.toPoint3D(polyline[i - 1]) + offset),
-                                                          convert<MathVector3f>(arc.toPoint3D(polyline[i]) + offset));
+                        // the arcs that bound the umbra apart, to be drawn in their own colour
+                        const MathVector3f a = convert<MathVector3f>(arc.toPoint3D(polyline[i - 1]) + offset);
+                        const MathVector3f b = convert<MathVector3f>(arc.toPoint3D(polyline[i]) + offset);
+                        if (arc.mContainment == ShadowDiscontinuityArc::UMBRA_BOUNDARY)
+                        {
+                            mDebugger->addUmbraBoundary(a, b);
+                        }
+                        else
+                        {
+                            mDebugger->addShadowDiscontinuity(a, b);
+                        }
                     }
                 }
             }

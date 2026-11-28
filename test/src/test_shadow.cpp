@@ -500,11 +500,118 @@ namespace
             }
         }
 
-        const bool ok = expected > 0 && missing == 0 && spurious == 0;
+        /* The containment of the arcs (see ShadowContainment), against the light seen from the receiver. Take the line L of
+        the middle of an arc, its point on the receiver, and two receiver points across the arc from it, a little apart,
+        inside the receiver and away from every other arc. The containment is local to L: an arc that is one sided has
+        one of the two points seeing none of the light next to where L leaves it (that part of the light vanishes across
+        the arc), an internal arc has both seeing some of it; other parts of the light may be seen from both, which the
+        test leaves out. What a point sees is read on a small disk of points of the light around the point of L, by the
+        point to point query: the polygon to point query answers HIDDEN for points of the penumbra that see a small part
+        of the light. */
+        size_t classified = 0;
+        size_t misclassified = 0;
+        {
+            const double offset = 1e-3 * receiverSize;
+            const double radius = 20.0 * offset;
+            VisibilityExactQueryConfiguration pointConfiguration;
+            const MathVector3d l0(v0[0], v0[1], v0[2]), l1(v0[3], v0[4], v0[5]), l2(v0[6], v0[7], v0[8]);
+            MathVector3d lightNormal = MathVector3d::cross(l1 - l0, l2 - l0);
+            lightNormal.normalize();
+            MathVector3d e1 = l1 - l0;
+            e1.normalize();
+            const MathVector3d e2 = MathVector3d::cross(lightNormal, e1);
+
+            // whether x sees a point of the light within the radius of aCenter
+            auto seesNear = [&](const MathVector3d& x, const MathVector3d& aCenter)
+            {
+                const float point[3] = { float(x.x), float(x.y), float(x.z) };
+                const int n = 16;
+                for (int i = -n; i <= n; i++)
+                {
+                    for (int j = -n; j <= n; j++)
+                    {
+                        const MathVector3d q = aCenter + (e1 * double(i) + e2 * double(j)) * (radius / n);
+                        if ((q - aCenter).getNorm() > radius || !MathGeometry::isPointInsidePolygon(light, q, 1e-9))
+                        {
+                            continue;
+                        }
+                        const float sample[3] = { float(q.x), float(q.y), float(q.z) };
+                        if (areVisible(occluderSet, sample, 1, point, 1, pointConfiguration) == VISIBLE)
+                        {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+
+            for (size_t a = 0; a < arcs.size(); a++)
+            {
+                const ShadowDiscontinuityArc& arc = arcs[a];
+                if (arc.mContainment != ShadowDiscontinuityArc::UMBRA_BOUNDARY && arc.mContainment != ShadowDiscontinuityArc::INTERNAL)
+                {
+                    continue;
+                }
+                // L, its point on the receiver and on the light, the direction across the arc on the receiver
+                const double t = 0.5 * (arc.mT0 + arc.mT1);
+                const double h = 1e-4 * (arc.mT1 - arc.mT0);
+                MathVector2d uv, uvBefore, uvAfter;
+                if (!arc.getPoint(t, uv) || !arc.getPoint(t - h, uvBefore) || !arc.getPoint(t + h, uvAfter))
+                {
+                    continue;
+                }
+                const MathVector3d onReceiver = arc.toPoint3D(uv);
+                MathVector3d across = MathVector3d::cross(receiverPlane.mNormal, arc.toPoint3D(uvAfter) - arc.toPoint3D(uvBefore));
+                MathVector3d d = MathVector3d::Zero(), m = MathVector3d::Zero();
+                double power = 1.0;
+                for (size_t k = 0; k < arc.mDirection.size(); k++)
+                {
+                    d += arc.mDirection[k] * power;
+                    m += arc.mLocation[k] * power;
+                    power *= t;
+                }
+                if (!(across.getNorm() > 0.0) || std::fabs(d.dot(lightNormal)) <= 1e-12 * d.getNorm())
+                {
+                    continue;
+                }
+                across.normalize();
+                const MathVector3d closest = MathVector3d::cross(d, m) * (1.0 / d.getSquaredNorm());
+                const MathVector3d onLight = closest - d * ((closest - l0).dot(lightNormal) / d.dot(lightNormal));
+
+                const MathVector3d sides[2] = { onReceiver + across * offset, onReceiver - across * offset };
+                bool usable = true;
+                for (const MathVector3d& x : sides)
+                {
+                    usable = usable && insideReceiver(x);
+                    for (size_t b = 0; b < polylines.size() && usable; b++)
+                    {
+                        for (size_t i = 1; i < polylines[b].size() && usable; i++)
+                        {
+                            usable = b == a || distanceToSegment(x, polylines[b][i - 1], polylines[b][i]) > 0.5 * offset;
+                        }
+                    }
+                }
+                if (!usable)
+                {
+                    continue;
+                }
+                int hidden = 0;
+                for (const MathVector3d& x : sides)
+                {
+                    hidden += seesNear(x, onLight) ? 0 : 1;
+                }
+                classified++;
+                const bool agrees = arc.mContainment == ShadowDiscontinuityArc::UMBRA_BOUNDARY ? hidden == 1 : hidden == 0;
+                misclassified += agrees ? 0 : 1;
+            }
+        }
+
+        const bool ok = expected > 0 && missing == 0 && spurious == 0 && misclassified == 0;
         std::ostringstream out;
         out << DemoConfiguration::sceneName(aScene) << " phi=" << aPhi << " silhouette=" << (aSilhouetteOptimization ? "on" : "off")
             << (anIntegerPredicates ? " integer" : "") << (aPrecision == VisibilityExactQueryConfiguration::DOUBLE ? "" : " exact")
-            << ": arcs=" << arcs.size() << " missing " << missing << "/" << expected << " spurious " << spurious << "/" << samples << (ok ? " OK" : " FAILED");
+            << ": arcs=" << arcs.size() << " missing " << missing << "/" << expected << " spurious " << spurious << "/" << samples
+            << " misclassified " << misclassified << "/" << classified << (ok ? " OK" : " FAILED");
         std::cout << "  " << out.str() << std::endl;
         if (!ok)
         {

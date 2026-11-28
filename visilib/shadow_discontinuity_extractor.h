@@ -34,6 +34,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "math_plucker_traits.h"
 #include "plucker_polyhedron.h"
 #include "plucker_polytope.h"
+#include "shadow_containment.h"
 #include "shadow_event_family.h"
 #include "visibility_event.h"
 #include "visibility_event_registry.h"
@@ -105,10 +106,12 @@ namespace visilib
 
             std::vector<ShadowCellFacet> facets;
             facets.reserve(cellFacets.size());
+            std::map<size_t, double> sides; // the side of each hyperplane the cell lies on, for the containment of its events
             for (const auto& f : cellFacets)
             {
                 const size_t id = mRegistry->getFeatureId(f.index);
                 facets.push_back(ShadowCellFacet{ f.direction, f.location, f.sign, id == VisibilityEventRegistry::cNoFeature ? VisibilityEventRegistry::cNoFeature : mRegistry->getGroupId(id) });
+                sides[f.index] = f.sign;
             }
 
             // the directional family: its rays all have the direction of any vertex of the cell
@@ -125,6 +128,22 @@ namespace visilib
                 }
             }
 
+            /* A line inside the cell: the sum of its vertices, each brought to a unit norm. Moving a line of an event a little
+            towards it gives a free line of the cell next to the event (see addFreeRanges). */
+            mCellCenter = MathPlucker6d::Zero();
+            if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
+            {
+                for (size_t vertex : aPolytope->getVertices())
+                {
+                    const MathPlucker6d x = convert<MathPlucker6d>(aPolyhedron->get(vertex));
+                    const double norm = std::sqrt(x.scalarDot(x));
+                    if (norm > 0.0)
+                    {
+                        mCellCenter += x * (1.0 / norm);
+                    }
+                }
+            }
+
             std::set<std::vector<size_t>> candidates;
             for (size_t vertex : aPolytope->getVertices())
             {
@@ -136,6 +155,7 @@ namespace visilib
             {
                 mCandidateCount++;
                 std::vector<size_t> features;
+                std::vector<EventPlane> planes;
                 bool known = true;
                 for (size_t hyperplane : candidate)
                 {
@@ -146,6 +166,13 @@ namespace visilib
                         break;
                     }
                     features.push_back(id);
+                    // the hyperplane as the cell was split with, and the side the cell lies on (0 when unknown); the
+                    // directional events are not classified
+                    if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
+                    {
+                        const auto side = sides.find(hyperplane);
+                        planes.push_back(EventPlane{ convert<MathPlucker6d>(aPolyhedron->get(hyperplane)), side == sides.end() ? 0.0 : side->second });
+                    }
                 }
                 if (!known)
                 {
@@ -170,7 +197,7 @@ namespace visilib
                 }
                 else
                 {
-                    addEvent(features, facets);
+                    addEvent(features, planes, facets);
                 }
             }
         }
@@ -215,6 +242,13 @@ namespace visilib
         size_t getEventCount() const { return mEvents.size(); }
 
     private:
+        /** @brief A hyperplane of an event, and the side of it the cell lies on (see PluckerPolytope::CellFacet).*/
+        struct EventPlane
+        {
+            MathPlucker6d mPlane;
+            double mSign;
+        };
+
         /** @brief An event and the free ranges of its family gathered over the cells.*/
         struct EventRecord
         {
@@ -222,6 +256,19 @@ namespace visilib
             ShadowEventFamily mFamily;
             std::vector<MathVector3d> mEdges;   // the three lines (two points each) the conic of an EEE event is made of, or the edges of a VE event
             std::vector<std::pair<double, double>> mRanges;
+            /* The containment of the event, gathered over the cells that hold it (see addFreeRanges): a cell with free lines on
+            both sides of it, the side of the free lines of the one sided cells, a cell the test did not apply to.*/
+            bool mTwoSided = false;
+            int mSide = 0;
+            bool mIndeterminate = false;
+
+            ShadowDiscontinuityArc::Containment getContainment() const
+            {
+                if (mTwoSided) return ShadowDiscontinuityArc::INTERNAL;
+                if (mSide != 0) return ShadowDiscontinuityArc::UMBRA_BOUNDARY;
+                if (mIndeterminate) return ShadowDiscontinuityArc::INDETERMINATE;
+                return ShadowDiscontinuityArc::UNCLASSIFIED;
+            }
         };
 
         /** @brief The key of an event: its kind, then the ids and coordinates that make its family.*/
@@ -233,7 +280,7 @@ namespace visilib
         facet stands for: the event is read for each choice of one piece per facet, the clipping keeping the lines that
         lean on the piece itself. Two facets on the same line are one constraint, not two: their lines meet along all
         of it, and the triple is not an event.*/
-        void addEvent(const std::vector<size_t>& someFeatures, const std::vector<ShadowCellFacet>& someFacets)
+        void addEvent(const std::vector<size_t>& someFeatures, const std::vector<EventPlane>& somePlanes, const std::vector<ShadowCellFacet>& someFacets)
         {
             size_t group[3];
             for (int i = 0; i < 3; i++)
@@ -268,16 +315,18 @@ namespace visilib
                 {
                     for (size_t c : mRegistry->getCollinearFeatures(someFeatures[2]))
                     {
-                        // the event of the pieces, identified by their ids in a canonical order
-                        std::vector<size_t> pieces = { a, b, c };
-                        std::sort(pieces.begin(), pieces.end());
-                        addSegmentEvent(pieces, facets);
+                        // the event of the pieces, identified by their ids in a canonical order; each keeps its hyperplane
+                        std::vector<std::pair<size_t, size_t>> order = { { a, 0 }, { b, 1 }, { c, 2 } };
+                        std::sort(order.begin(), order.end());
+                        const std::vector<size_t> pieces = { order[0].first, order[1].first, order[2].first };
+                        const EventPlane planes[3] = { somePlanes[order[0].second], somePlanes[order[1].second], somePlanes[order[2].second] };
+                        addSegmentEvent(pieces, planes, facets);
                     }
                 }
             }
         }
 
-        void addSegmentEvent(const std::vector<size_t>& someFeatures, const std::vector<ShadowCellFacet>& someFacets)
+        void addSegmentEvent(const std::vector<size_t>& someFeatures, const EventPlane somePlanes[3], const std::vector<ShadowCellFacet>& someFacets)
         {
             const VisibilityFeature* f[3];
             for (int i = 0; i < 3; i++)
@@ -336,7 +385,8 @@ namespace visilib
                         record.mEdges = { f[i]->mEndpoints[0], f[i]->mEndpoints[1], f[j]->mEndpoints[0], f[j]->mEndpoints[1], edge.mEndpoints[0], edge.mEndpoints[1] };
                         iter = mEvents.insert(std::make_pair(key, record)).first;
                     }
-                    iter->second.mFamily.getFreeIntervals(someFacets, cTolerance, iter->second.mRanges);
+                    // the events of a vertex of the light are left unclassified: the containment does not hold there yet
+                    addFreeRanges(iter->second, somePlanes, someFacets, !lightVertex);
                 }
             }
             if (hasVertex)
@@ -392,7 +442,121 @@ namespace visilib
                 record.mEdges = { b[0], e[0], b[1], e[1], b[2], e[2] };
                 iter = mEvents.insert(std::make_pair(key, record)).first;
             }
-            iter->second.mFamily.getFreeIntervals(someFacets, cTolerance, iter->second.mRanges);
+            addFreeRanges(iter->second, somePlanes, someFacets, true);
+        }
+
+        /** @brief Add the free ranges of the event in the cell, and classify the event from a line L of them.
+
+        The containment function of Teller (see ShadowContainment) assumes the free lines near L make one convex set, as
+        they do through a sequence of holes. Past occluders they need not: around a vertex of an occluder they fill three
+        of the four quadrants of its two edges, and several cells hold the event, each one convex. Each cell is classified
+        on its own, and the event gathers them:
+        - a cell whose vectors can be contained holds free lines on both sides of the event: the event is internal;
+        - a cell whose vectors cannot holds free lines on one side only. That side is read from a free line of the cell
+          next to L, L moved a little towards the inside of the cell, by the side of the trace of the event it crosses
+          the receiver plane on;
+        - two cells with free lines on opposite sides make the event internal as well. An event every cell of which is
+          one sided, on the same side, bounds the umbra: on its other side no line reaches the light.
+        The events of a vertex of the light (aClassify false) only gather their ranges, and stay UNCLASSIFIED: checked
+        against the light seen from the receiver, the test disagrees on many of them, and is not trusted there yet. */
+        void addFreeRanges(EventRecord& aRecord, const EventPlane somePlanes[3], const std::vector<ShadowCellFacet>& someFacets, bool aClassify)
+        {
+            std::vector<std::pair<double, double>> ranges;
+            aRecord.mFamily.getFreeIntervals(someFacets, cTolerance, ranges);
+            if (ranges.empty() || !aClassify)
+            {
+                aRecord.mRanges.insert(aRecord.mRanges.end(), ranges.begin(), ranges.end());
+                return;
+            }
+            aRecord.mRanges.insert(aRecord.mRanges.end(), ranges.begin(), ranges.end());
+
+            const double t = 0.5 * (ranges[0].first + ranges[0].second);
+            MathPlucker6d line;
+            if (!aRecord.mFamily.getLine(t, line))
+            {
+                return;
+            }
+            const MathPlucker6d planes[3] = { somePlanes[0].mPlane, somePlanes[1].mPlane, somePlanes[2].mPlane };
+            const double signs[3] = { somePlanes[0].mSign, somePlanes[1].mSign, somePlanes[2].mSign };
+            const ShadowDiscontinuityArc::Containment containment = ShadowContainment::classify(line, planes, signs);
+
+            if (containment == ShadowDiscontinuityArc::INTERNAL)
+            {
+                aRecord.mTwoSided = true;
+            }
+            else if (containment == ShadowDiscontinuityArc::UMBRA_BOUNDARY)
+            {
+                const int side = getFreeSide(aRecord, t, line);
+                if (side == 0)
+                {
+                    aRecord.mIndeterminate = true;
+                }
+                else if (aRecord.mSide == 0)
+                {
+                    aRecord.mSide = side;
+                }
+                else if (aRecord.mSide != side)
+                {
+                    aRecord.mTwoSided = true;
+                }
+            }
+            else
+            {
+                aRecord.mIndeterminate = true;
+            }
+        }
+
+        /** @brief The point where aLine crosses the receiver plane. False when it is parallel to the plane.*/
+        bool getReceiverPoint(const MathPlucker6d& aLine, MathVector3d& aPoint) const
+        {
+            const MathVector3d d = aLine.getDirection();
+            const double dn = d.dot(mFrame.getNormal());
+            if (!(std::fabs(dn) > 1e-12 * d.getNorm()))
+            {
+                return false;
+            }
+            // the point of the line closest to the origin, slid along the line to the plane
+            const MathVector3d p = MathVector3d::cross(d, aLine.getLocation()) * (1.0 / d.getSquaredNorm());
+            aPoint = p - d * (mFrame.getSignedDistance(p) / dn);
+            return true;
+        }
+
+        /** @brief The side of the trace of the event, on the receiver plane, the free lines of the current cell next to the
+        line aLine = L(t) cross it on: +1 or -1 (relative to the direction of the trace as t grows), 0 when it cannot be told.*/
+        int getFreeSide(const EventRecord& aRecord, double t, const MathPlucker6d& aLine) const
+        {
+            const double h = 1e-4;
+            MathPlucker6d before, after;
+            MathVector3d x, x0, x1;
+            if (!getReceiverPoint(aLine, x) || !aRecord.mFamily.getLine(t - h, before) || !aRecord.mFamily.getLine(t + h, after)
+                || !getReceiverPoint(before, x0) || !getReceiverPoint(after, x1))
+            {
+                return 0;
+            }
+            const MathVector3d normal = MathVector3d::cross(mFrame.getNormal(), x1 - x0); // across the trace, in the plane
+
+            // L moved a little towards the cell: the cell holds its points with one orientation, the line is taken in it
+            const double centerNorm = std::sqrt(mCellCenter.scalarDot(mCellCenter));
+            const double lineNorm = std::sqrt(aLine.scalarDot(aLine));
+            if (!(centerNorm > 0.0) || !(lineNorm > 0.0))
+            {
+                return 0;
+            }
+            const double orientation = mCellCenter.getDirection().dot(mOrientation) < 0.0 ? -1.0 : 1.0;
+            const double epsilon = 1e-3;
+            const MathPlucker6d moved = MathGeometry::getProjectionOnQuadric<MathPlucker6d, double>(
+                aLine * (orientation / lineNorm) + mCellCenter * (epsilon / centerNorm));
+            MathVector3d y;
+            if (!getReceiverPoint(moved, y))
+            {
+                return 0;
+            }
+            const double across = (y - x).dot(normal);
+            if (!(std::fabs(across) > 1e-9 * (y - x).getNorm() * normal.getNorm()))
+            {
+                return 0;
+            }
+            return across > 0.0 ? 1 : -1;
         }
 
         void addDirectionalEvent(size_t aFeature, const MathVector3d& aRayDirection, const std::vector<ShadowCellFacet>& someFacets)
@@ -430,6 +594,7 @@ namespace visilib
         bool traceArc(const EventRecord& aRecord, double t0, double t1, ShadowDiscontinuityArc& arc) const
         {
             arc.mEvent = aRecord.mEvent;
+            arc.mContainment = aRecord.getContainment();
             arc.mType = aRecord.mEvent == ShadowDiscontinuityArc::EEE ? ShadowDiscontinuityArc::CONIC : ShadowDiscontinuityArc::SEGMENT;
             arc.mFrame = mFrame;
             arc.mT0 = t0;
@@ -470,5 +635,6 @@ namespace visilib
         size_t mVisibleCellCount;
         size_t mCandidateCount;
         size_t mDegenerateCount;
+        MathPlucker6d mCellCenter;   /**< @brief A line inside the current cell (see addVisibleCell)*/
     };
 }

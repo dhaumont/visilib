@@ -333,6 +333,7 @@ std::string writeTestImage(const std::string& aLabel, GeometryOccluderSet* aScen
         stabbing.segments.push_back(stabbingLines.back());
     }
     Layer shadows{ toSegments(aDebugger.getShadowDiscontinuities()), {}, {}, "#f08a00", 1.2 };
+    Layer umbra{ toSegments(aDebugger.getUmbraBoundaries()), {}, {}, "#c2185b", 1.8 }; // the discontinuities bounding the umbra
 
     // the side view: across the axis from the source to the receiver
     MathVector3d axis = centroid(receiver) - centroid(source);
@@ -393,9 +394,10 @@ std::string writeTestImage(const std::string& aLabel, GeometryOccluderSet* aScen
     out << "<text x='" << cMargin << "' y='16' font-size='12' font-weight='bold'>" << escape(gSuite + " #" + std::to_string(gIndex)) << "</text>\n";
     out << "<text x='" << cMargin << "' y='31' font-size='10' fill='#444'>" << escape(aLabel.substr(0, 110)) << "</text>\n";
     out << "<text x='" << cMargin << "' y='50' font-size='14' font-weight='bold' fill='" << color << "'>" << answer << "</text>\n";
-    if (!shadows.segments.empty())
+    if (!shadows.segments.empty() || !umbra.segments.empty())
     {
-        out << "<text x='" << cMargin + 200 << "' y='50' font-size='12' fill='#f08a00'>" << shadows.segments.size() << " shadow segments</text>\n";
+        out << "<text x='" << cMargin + 200 << "' y='50' font-size='12' fill='#f08a00'>" << shadows.segments.size() << " internal</text>\n";
+        out << "<text x='" << cMargin + 280 << "' y='50' font-size='12' fill='#c2185b'>" << umbra.segments.size() << " umbra boundary segments</text>\n";
     }
     if (!stabbing.segments.empty())
     {
@@ -406,7 +408,7 @@ std::string writeTestImage(const std::string& aLabel, GeometryOccluderSet* aScen
     drawPanel(out, cMargin, "side", side, up, { occluders, sourceLayer, receiverLayer, stabbing }, { true, true, true, true });
     Layer projected = occluders;
     projected.color = "#ccc";
-    drawPanel(out, 2.0 * cMargin + cPanelSize, "receiver plane", ru, rv, { projected, receiverLayer, shadows, stabbing }, { false, true, true, false });
+    drawPanel(out, 2.0 * cMargin + cPanelSize, "receiver plane", ru, rv, { projected, receiverLayer, shadows, umbra, stabbing }, { false, true, true, true, false });
     out << "</svg>\n";
 
     if (aPrint)

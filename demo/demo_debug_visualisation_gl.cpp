@@ -318,6 +318,10 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
         glLineWidth(2);
         glColor3f(1.0f, 0.0f, 1.0f);
         DemoDebugVisualisationGl::drawLines(debugger->getShadowDiscontinuities());
+        // the discontinuities that bound the umbra (see ShadowContainment), thicker and in their own colour
+        glLineWidth(3);
+        glColor3f(1.0f, 0.2f, 0.0f);
+        DemoDebugVisualisationGl::drawLines(debugger->getUmbraBoundaries());
         glLineWidth(1);
     }
 
