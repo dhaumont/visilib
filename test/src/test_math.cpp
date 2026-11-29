@@ -408,6 +408,236 @@ namespace
 
         return true;
     }
+    /* The algebra of the pencil, read against the parallel family's checks and
+    turned to the point: the rays are built from the light and one of their own
+    points, the screen is the plane of directions, and the sums of rays close
+    within the pencil without a correction, the pencil being a plane of the
+    six dimensional space. */
+    template<class P, class S>
+    bool checkPerspectiveAlgebra(bool checkSqrt)
+    {
+        const S tolerance = MathArithmetic<S>::Tolerance();
+
+        // The light, off the origin so that its rays carry a moment of their own.
+        const MathVector3_<S> o = v3<S>(0, 0, 1);
+
+        // The rays of the pencil, from the light through three points.
+        const P ray1(o, v3<S>(2, 3, 5));
+        const P ray2(o, v3<S>(2, -1, 4));
+
+        // The direction is the screen point, the moment is the light crossed with it,
+        // and the quadric is identically nought.
+        if (!sameVector(ray1.getDirection(), v3<S>(2, 3, 4), tolerance)) return fail(__LINE__);
+        if (!sameVector(ray1.getLocation(), v3<S>(-3, 2, 0), tolerance)) return fail(__LINE__);
+        if (!sameVector(ray1.getScreenPoint(), v3<S>(2, 3, 4), tolerance)) return fail(__LINE__);
+        if (!isNought(ray1.getQuadric(), tolerance)) return fail(__LINE__);
+
+        // An edge carried by the class: its plane against the rays of the pencil.
+        const P edge = P::throughEdge(v3<S>(2, 0, 0), v3<S>(2, 2, 0));
+        const P meetRay(o, v3<S>(2, 1, 0));
+
+        if (!sameVector(edge.getDirection(), v3<S>(0, 2, 0), tolerance)) return fail(__LINE__);
+        if (!sameVector(edge.getLocation(), v3<S>(0, 0, 4), tolerance)) return fail(__LINE__);
+        if (!isNought(edge.getQuadric(), tolerance)) return fail(__LINE__);
+        if (!isNought(edge.dot(edge), tolerance)) return fail(__LINE__);
+        if (!isNought(edge.dot(meetRay), tolerance)) return fail(__LINE__);
+        if (!isNought(edge.dot(ray1) - S(20.0), tolerance)) return fail(__LINE__);
+
+        // Two rays of the pencil meet at the light: their Klein form is nought, which
+        // is the pencil drawn whole within the quadric.
+        if (!isNought(ray1.dot(ray2), tolerance)) return fail(__LINE__);
+
+        // The accumulation of the rays from the zero: the pencil is a plane of the six
+        // dimensional space, and the sum of two rays is a ray exactly, no projection
+        // having anything to correct.
+        P acc = P::Zero();
+        if (!acc.isZero(tolerance)) return fail(__LINE__);
+        acc += ray1;
+        acc += ray2;
+
+        if (!sameVector(acc.getDirection(), v3<S>(4, 2, 7), tolerance)) return fail(__LINE__);
+        if (!sameVector(acc.getLocation(), v3<S>(-2, 4, 0), tolerance)) return fail(__LINE__);
+        if (!isNought(acc.getQuadric(), tolerance)) return fail(__LINE__);
+
+        // A sum across pencils, where the projection of the moment is what keeps the
+        // result a line at all.
+        const P rayFromElsewhere(v3<S>(1, 0, 0), v3<S>(3, 1, -4));
+        const P mixed = ray1 + rayFromElsewhere;
+        if (!sameVector(mixed.getDirection(), v3<S>(4, 4, 0), tolerance)) return fail(__LINE__);
+        if (!sameVector(mixed.getLocation(), v3<S>(-4.5, 4.5, 1), tolerance)) return fail(__LINE__);
+        if (!isNought(mixed.getQuadric(), tolerance)) return fail(__LINE__);
+
+        // Scaling both parts renormalizes the coordinates and does not move the line,
+        // the screen point being homogeneous: twice the direction is the same point.
+        const P doubled = ray1 * S(2.0);
+        if (!sameVector(doubled.getLocation(), v3<S>(-6, 4, 0), tolerance)) return fail(__LINE__);
+        if (!sameVector(doubled.getScreenPoint(), v3<S>(4, 6, 8), tolerance)) return fail(__LINE__);
+        if (!isNought(doubled.getQuadric(), tolerance)) return fail(__LINE__);
+
+        // The gradient of the quadric swaps the parts, and satisfies the same invariant.
+        const P grad = ray1.quadricGradient();
+        if (!sameVector(grad.getDirection(), ray1.getLocation(), tolerance)) return fail(__LINE__);
+        if (!sameVector(grad.getLocation(), ray1.getDirection(), tolerance)) return fail(__LINE__);
+        if (!isNought(grad.getQuadric(), tolerance)) return fail(__LINE__);
+
+        // The ordinary six dimensional norm: 4 + 9 + 16 + 9 + 4.
+        if (!isNought(ray1.scalarDot(ray1) - S(42.0), tolerance)) return fail(__LINE__);
+
+        // A copy, and the output operator the assertions read through.
+        const P copy(ray1);
+        if (!sameVector(copy.getLocation(), ray1.getLocation(), tolerance)) return fail(__LINE__);
+        if (!sameVector(copy.getDirection(), ray1.getDirection(), tolerance)) return fail(__LINE__);
+
+        // the norm and the distance take a square root, which the exact arithmetics do not have
+        if constexpr (!MathIsExact<S>::value)
+        if (checkSqrt)
+        {
+            const P one = ray1.getNormalized();
+            if (!isNought(one.scalarDot(one) - S(1.0), tolerance * 100)) return fail(__LINE__);
+            // The normalization does not move the line: the distance to itself is nought.
+            if (!isNought(ray1.getDistance(one), tolerance * 100)) return fail(__LINE__);
+
+            // Two rays of the pencil meet at the light, however far apart they turn.
+            if (!isNought(ray1.getDistance(ray2), tolerance * 100)) return fail(__LINE__);
+
+            // Two parallel edges, one unit apart on the x axis.
+            const P nextEdge = P::throughEdge(v3<S>(3, 0, 0), v3<S>(3, 2, 0));
+            if (!isNought(edge.getDistance(nextEdge) - S(1.0), tolerance * 100)) return fail(__LINE__);
+        }
+
+        return true;
+    }
+
+    /* The supporting types of the exact query, taken with the pencil as their point
+    type, the query itself instantiated: what is checked here is that the machinery
+    of the space accepts the class, and keeps its predicates and its containers honest
+    on the values of the pencil. */
+    bool checkPerspectiveQueryTypes()
+    {
+        typedef MathPluckerPerspective6d PerspectiveLine;
+        typedef PluckerPolyhedron<PerspectiveLine> PerspectivePolyhedron;
+        typedef PluckerPolytope<PerspectiveLine> PerspectivePolytope;
+        typedef VisibilityExactQuery_<PerspectiveLine, double> PerspectiveQuery;
+
+        const double tolerance = MathArithmetic<double>::Tolerance();
+
+        PerspectivePolyhedron polyhedron;
+        const PerspectiveLine edge = PerspectiveLine::throughEdge(MathVector3d(0, 1, 1), MathVector3d(0, -1, 1));
+        const PerspectiveLine ray(MathVector3d(0, 0, 0), MathVector3d(1, 0, 2));
+
+        const size_t index = polyhedron.add(edge, ON_BOUNDARY, false, tolerance);
+        if (index != 0) return fail(__LINE__);
+        if (polyhedron.getLinesCount() != 1) return fail(__LINE__);
+        if (polyhedron.getQuadricRelativePosition(0) != ON_BOUNDARY) return fail(__LINE__);
+        if (polyhedron.get(0).dot(ray) <= tolerance) return fail(__LINE__);
+
+        PerspectivePolytope polytope;
+        polytope.addExtremalStabbingLine(ray);
+        if (polytope.getExtremalStabbingLinesCount() != 1) return fail(__LINE__);
+        if (polytope.getExtremalStabbingLine(0).getLocation() != ray.getLocation()) return fail(__LINE__);
+
+        // The predicates of the space, read on the planes and the rays of the pencil.
+        if (MathPredicates::getVertexPlaneRelativePosition(edge, ray, tolerance) != ON_POSITIVE_SIDE) return fail(__LINE__);
+        if (MathPredicates::getQuadricRelativePosition(ray, tolerance) != ON_BOUNDARY) return fail(__LINE__);
+
+        // A ray going through the edge, incidence answered by the Klein form.
+        const PerspectiveLine meetRay(MathVector3d(0, 0, 0), MathVector3d(0, 0, 1));
+        if (MathPredicates::getVertexPlaneRelativePosition(edge, meetRay, tolerance) != ON_BOUNDARY) return fail(__LINE__);
+
+        // The query takes the pencil as its point type: the instantiation stands, the
+        // running of the pipeline is the screen cell's and the visibility suite's.
+        (void)sizeof(PerspectiveQuery);
+
+        return true;
+    }
+
+    /* The perspective initialization: the cell of the pencil of a point light, built
+    from the shadow of the receiver on the screen of directions. No pair of vertices
+    is ever taken for a line here, which is what the general builder does, and the
+    padding edges of the point source, which every ray meets, stand aside from the
+    facets. */
+    bool checkPerspectiveScreenCell()
+    {
+        typedef MathPluckerPerspective6d PerspectiveLine;
+        typedef PluckerPolyhedron<PerspectiveLine> PerspectivePolyhedron;
+        typedef PluckerPolytope<PerspectiveLine> PerspectivePolytope;
+
+        const double tolerance = MathArithmetic<double>::Tolerance();
+
+        // The light at the origin, and the unit square it shines on at x = 2.
+        const float light[] = { 0, 0, 0 };
+        const float squareB[] = { 2, -1, -1, 2, 1, -1, 2, 1, 1, 2, -1, 1 };
+
+        // The whole fan of the square: four corners, each held by the two edges of
+        // the receiver it stands between, and the center ray answers for the cell.
+        {
+            GeometryConvexPolygon a(light, 1);
+            GeometryConvexPolygon b(squareB, 4);
+
+            PerspectivePolyhedron polyhedron;
+            PluckerPolytopeBuilder<PerspectiveLine, double> builder(MathPluckerNormalization<PerspectiveLine, double>(), tolerance);
+            PerspectivePolytope* polytope = builder.build(a, b, &polyhedron);
+
+            if (polytope->getVertices().size() != 4) return fail(__LINE__);
+            if (polytope->getEdgeCount() != 4) return fail(__LINE__);
+            if (polytope->getExtremalStabbingLinesCount() != 4) return fail(__LINE__);
+            if (!polytope->containsRealLines()) return fail(__LINE__);
+
+            // The four rays sum to the center ray, pointing at the heart of the square.
+            const RepresentativeLine<PerspectiveLine> rep = MathGeometry::representativeLine<PerspectiveLine, double>(polytope, &polyhedron, tolerance, true);
+            if (!rep.insideCell) return fail(__LINE__);
+            if (!sameVector(rep.line.getScreenPoint(), MathVector3d(8, 0, 0), tolerance)) return fail(__LINE__);
+            if (!sameVector(rep.line.getLocation(), MathVector3d(0, 0, 0), tolerance)) return fail(__LINE__);
+
+            delete polytope;
+        }
+
+        /* A silhouette plane through the light cuts the fan in two, the very split of
+        the solver, and both children keep a certified representative. */
+        {
+            GeometryConvexPolygon a(light, 1);
+            GeometryConvexPolygon b(squareB, 4);
+
+            PerspectivePolyhedron polyhedron;
+            PluckerPolytopeBuilder<PerspectiveLine, double> builder(MathPluckerNormalization<PerspectiveLine, double>(), tolerance);
+            PerspectivePolytope* polytope = builder.build(a, b, &polyhedron);
+
+            // The screen line y = 0, carried by an edge standing in the beam.
+            const PerspectiveLine silPlane = PerspectiveLine::throughEdge(MathVector3d(1, 0, 0), MathVector3d(1, 0, 5));
+            const size_t silIndex = polyhedron.add(silPlane, ON_BOUNDARY, false, tolerance);
+
+            PerspectivePolytope* left = new PerspectivePolytope();
+            PerspectivePolytope* right = new PerspectivePolytope();
+
+            const GeometryPositionType position = PluckerPolytopeSplitter<PerspectiveLine, double>::split(&polyhedron, silPlane, polytope, left, right, silIndex, MathPluckerNormalization<PerspectiveLine, double>(), tolerance);
+            if (position != ON_BOTH_SIDES) return fail(__LINE__);
+
+            left->computeEdgesIntersectingQuadric(&polyhedron, tolerance);
+            right->computeEdgesIntersectingQuadric(&polyhedron, tolerance);
+
+            if (!left->containsRealLines()) return fail(__LINE__);
+            if (!right->containsRealLines()) return fail(__LINE__);
+            if (left->getVertices().size() != 4) return fail(__LINE__);
+            if (right->getVertices().size() != 4) return fail(__LINE__);
+
+            const RepresentativeLine<PerspectiveLine> repLeft = MathGeometry::representativeLine<PerspectiveLine, double>(left, &polyhedron, tolerance, true);
+            const RepresentativeLine<PerspectiveLine> repRight = MathGeometry::representativeLine<PerspectiveLine, double>(right, &polyhedron, tolerance, true);
+            if (!repLeft.insideCell) return fail(__LINE__);
+            if (!repRight.insideCell) return fail(__LINE__);
+
+            // The children stand on either side of the plane that split them.
+            const GeometryPositionType leftSide = MathPredicates::getRelativePosition(left, &polyhedron, silPlane, tolerance);
+            const GeometryPositionType rightSide = MathPredicates::getRelativePosition(right, &polyhedron, silPlane, tolerance);
+            if (!((leftSide == ON_NEGATIVE_SIDE && rightSide == ON_POSITIVE_SIDE)
+               || (leftSide == ON_POSITIVE_SIDE && rightSide == ON_NEGATIVE_SIDE))) return fail(__LINE__);
+
+            delete polytope;
+            delete left;
+            delete right;
+        }
+
+        return true;
+    }
 }
 
 bool MathPluckerParallelTest(std::string& )
@@ -1594,14 +1824,33 @@ static bool checkExactTolerance(const char* aName)
 			EXACT_CHECK(representative.onQuadric);
 			EXACT_CHECK(representative.insideCell);
 		}
-		// the extremal stabbing lines: found in double (no square root in the exact arithmetic), and exactly real
-		polytope->computeExtremalStabbingLines(&polyhedron, tolerance);
-		EXACT_CHECK(polytope->getExtremalStabbingLinesCount() > 0);
-		for (size_t i = 0; i < polytope->getExtremalStabbingLinesCount(); i++)
+		// the crossings of an edge with the quadric (the extremal stabbing lines): found in double, with no square root
+		// in the exact arithmetic, and exactly real
+		srand(29);
+		auto r = []() { return rand() / (double)RAND_MAX - 0.5; };
+		size_t found = 0;
+		for (int k = 0; k < 50; k++)
 		{
-			const L esl = polytope->getExtremalStabbingLine(i);
-			EXACT_CHECK(getExactSign(esl.dot(esl)) == 0);
+			const MathPlucker6d a(MathVector3d(r(), r(), r()), MathVector3d(r(), r(), r()));
+			const MathPlucker6d b(MathVector3d(r(), r(), r()), MathVector3d(r(), r(), r()));
+			const L v1 = convert<L>(a) + convert<L>(b) * Q(0.5);
+			const L v2 = convert<L>(a) - convert<L>(b) * Q(0.5);
+			const int s1 = getExactSign(v1.dot(v1)), s2 = getExactSign(v2.dot(v2));
+			if (s1 == 0 || s2 == 0 || s1 == s2)
+			{
+				continue;
+			}
+			std::vector<L> crossings;
+			const bool crosses = MathGeometry::findPluckerEdgeWithQuadricIntersection<L, Q>(v1, v2, s1 > 0 ? ON_POSITIVE_SIDE : ON_NEGATIVE_SIDE,
+			                                                                                 s2 > 0 ? ON_POSITIVE_SIDE : ON_NEGATIVE_SIDE, crossings, true, tolerance);
+			EXACT_CHECK(crosses);
+			for (const L& c : crossings)
+			{
+				EXACT_CHECK(getExactSign(c.dot(c)) == 0);
+				found++;
+			}
 		}
+		EXACT_CHECK(found > 0);
 		delete polytope;
 	}
 #undef EXACT_CHECK
@@ -1623,4 +1872,40 @@ bool MathExactToleranceTest(std::string&)
 	}
 #endif
 	return true;
+}
+
+bool MathPluckerPerspectiveTest(std::string& )
+{
+    if (!checkPerspectiveAlgebra<MathPluckerPerspective6f, float>(true))
+        return false;
+    if (!checkPerspectiveAlgebra<MathPluckerPerspective6d, double>(true))
+        return false;
+#ifdef ENABLE_GMP
+    if (!checkPerspectiveAlgebra<MathPluckerPerspective6<MathGmpRational>, MathGmpRational>(false))
+        return false;
+    if (!checkPerspectiveAlgebra<MathPluckerPerspective6<MathGmpFloat>, MathGmpFloat>(false))
+        return false;
+#endif
+#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+    if (!checkPerspectiveAlgebra<MathPluckerPerspective6<MathLazyRational>, MathLazyRational>(false))
+        return false;
+#endif
+#ifdef ENABLE_LEDA
+    if (!checkPerspectiveAlgebra<MathPluckerPerspective6<MathLedaReal>, MathLedaReal>(false))
+        return false;
+#endif
+#ifdef ENABLE_MPFR
+    MathMpfr::set_default_precision(MathArithmetic<MathMpfr>::bitsCount());
+    if (!checkPerspectiveAlgebra<MathPluckerPerspective6<MathMpfr>, MathMpfr>(false))
+        return false;
+#endif
+
+    if (!checkPerspectiveQueryTypes())
+        return false;
+    if (!checkPerspectiveScreenCell())
+        return false;
+
+    std::cout << "MathPluckerPerspectiveTest SUCCESS" << std::endl;
+
+    return true;
 }

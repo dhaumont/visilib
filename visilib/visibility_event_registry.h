@@ -21,6 +21,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <map>
 #include <tuple>
 #include <unordered_map>
@@ -49,6 +50,8 @@ namespace visilib
         void clear()
         {
             mProjection = MathVector3d::Zero();
+            mProjectionCenter = MathVector3d::Zero();
+            mCentralProjection = false;
             mFeatures.clear();
             mHyperplanes.clear();
             mFeatureOfHyperplane.clear();
@@ -66,6 +69,18 @@ namespace visilib
         void setProjection(const MathVector3d& aDirection)
         {
             mProjection = aDirection;
+            mCentralProjection = false;
+        }
+
+        /** @brief For a point light: its point, and anAxis from it towards the receiver. Two edges whose projections from the
+        point lie on one line of the screen (the plane across anAxis at a unit distance from the point) lie in one plane
+        through the point, and carry the same constraint on its rays: they are gathered in one group, as for
+        setProjection.*/
+        void setCentralProjection(const MathVector3d& aPoint, const MathVector3d& anAxis)
+        {
+            mProjection = anAxis;
+            mProjectionCenter = aPoint;
+            mCentralProjection = true;
         }
 
         /** @brief Record that the hyperplane anIndex carries aFeature. Return the feature id.*/
@@ -180,6 +195,22 @@ namespace visilib
                 return aFeature;
             }
             VisibilityFeature projected = aFeature;
+            if (mCentralProjection)
+            {
+                // onto the screen at a unit distance along the axis; an edge not in front of the point keeps its place
+                const double scale = std::sqrt(length);
+                for (int i = 0; i < 2; i++)
+                {
+                    const MathVector3d v = aFeature.mEndpoints[i] - mProjectionCenter;
+                    const double depth = v.dot(mProjection) / scale;
+                    if (!(depth > 1e-12 * v.getNorm()))
+                    {
+                        return aFeature;
+                    }
+                    projected.mEndpoints[i] = v * (1.0 / depth);
+                }
+                return projected;
+            }
             for (int i = 0; i < 2; i++)
             {
                 projected.mEndpoints[i] = aFeature.mEndpoints[i] - mProjection * (aFeature.mEndpoints[i].dot(mProjection) / length);
@@ -209,7 +240,9 @@ namespace visilib
 
         static constexpr double cCollinearTolerance = 1e-6; /**< @brief The distance, relative to the length, under which a point is on a line*/
 
-        MathVector3d mProjection = MathVector3d::Zero();           /**< @brief The direction of the rays of a directional light, or zero (see setProjection)*/
+        MathVector3d mProjection = MathVector3d::Zero();           /**< @brief The direction of the rays of a directional light, the axis of a point light, or zero (see setProjection)*/
+        MathVector3d mProjectionCenter = MathVector3d::Zero();     /**< @brief The point of a point light (see setCentralProjection)*/
+        bool mCentralProjection = false;                           /**< @brief Whether the projection is from mProjectionCenter (see setCentralProjection)*/
         std::vector<VisibilityFeature> mFeatures;                  /**< @brief The distinct edges, by feature id*/
         std::vector<size_t> mHyperplanes;                          /**< @brief The registered hyperplane indices*/
         std::unordered_map<size_t, size_t> mFeatureOfHyperplane;   /**< @brief The feature id of each registered hyperplane*/

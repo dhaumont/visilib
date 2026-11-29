@@ -53,134 +53,57 @@ inline void configureArithmeticPrecision()
     S::set_default_precision(MathArithmetic<S>::bitsCount());
 }
 
-/* The query of the arithmetic and of the line family the configuration asks for. */
-inline VisibilityExactQuery* createExactQuery(GeometryOccluderSet* scene, const VisibilityExactQueryConfiguration& configuration)
+/* The query of the arithmetic the configuration asks for, its lines of the family Family: the general space
+(MathPlucker6), the rays of a directional light (MathPluckerParallel6) or of a point light (MathPluckerPerspective6). */
+template<template<class> class Family>
+inline VisibilityExactQuery* createExactQueryOfFamily(GeometryOccluderSet* scene, const VisibilityExactQueryConfiguration& configuration)
 {
-    VisibilityExactQuery* query = nullptr;
-
-    if (configuration.directionalLight)
-    {
-        /* The directional light: the query holds rays of a family, all parallel to
-        the direction the two source centers tell, and the initialization of the
-        polytopes reads the screen of that family rather than the pairs of vertices
-        of the general space. */
-        switch (configuration.precision)
-        {
-#ifdef ENABLE_LEDA
-        case VisibilityExactQueryConfiguration::LEDA_REAL:
-            query = new VisibilityExactQuery_<MathPluckerParallel6<MathLedaReal>, MathLedaReal>(
-                scene,
-                configuration,
-                getComputationTolerance<MathLedaReal>(configuration));
-            break;
-#endif
-#ifdef ENABLE_GMP
-        case VisibilityExactQueryConfiguration::GMP_FLOAT:
-            configureArithmeticPrecision<MathGmpFloat>();
-            query = new VisibilityExactQuery_<MathPluckerParallel6<MathGmpFloat>, MathGmpFloat>(
-                scene,
-                configuration,
-                getComputationTolerance<MathGmpFloat>(configuration));
-            break;
-        case VisibilityExactQueryConfiguration::GMP_RATIONAL:
-            query = new VisibilityExactQuery_<MathPluckerParallel6<MathGmpRational>, MathGmpRational>(
-                scene,
-                configuration,
-                getComputationTolerance<MathGmpRational>(configuration));
-            break;
-#endif
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
-        case VisibilityExactQueryConfiguration::LAZY_RATIONAL:
-            query = new VisibilityExactQuery_<MathPluckerParallel6<MathLazyRational>, MathLazyRational>(
-                scene,
-                configuration,
-                getComputationTolerance<MathLazyRational>(configuration));
-            break;
-#endif
-#ifdef ENABLE_MPFR
-        case VisibilityExactQueryConfiguration::MPFR:
-            configureArithmeticPrecision<MathMpfr>();
-            query = new VisibilityExactQuery_<MathPluckerParallel6<MathMpfr>, MathMpfr>(
-                scene,
-                configuration,
-                getComputationTolerance<MathMpfr>(configuration));
-            break;
-#endif
-        case VisibilityExactQueryConfiguration::DOUBLE:
-            query = new VisibilityExactQuery_<MathPluckerParallel6<double>, double>(
-                scene,
-                configuration,
-                getComputationTolerance<double>(configuration));
-            break;
-
-        default:
-            query = new VisibilityExactQuery_<MathPluckerParallel6<float>, float>(
-                scene,
-                configuration,
-                getComputationTolerance<float>(configuration));
-            break;
-        }
-    }
-    else
     switch (configuration.precision)
     {
 #ifdef ENABLE_LEDA
-      case VisibilityExactQueryConfiguration::LEDA_REAL:
-        query = new VisibilityExactQuery_<MathPlucker6<MathLedaReal>, MathLedaReal>(
-            scene,
-            configuration,
-            getComputationTolerance<MathLedaReal>(configuration));
-        break;
+    case VisibilityExactQueryConfiguration::LEDA_REAL:
+        return new VisibilityExactQuery_<Family<MathLedaReal>, MathLedaReal>(scene, configuration, getComputationTolerance<MathLedaReal>(configuration));
 #endif
 #ifdef ENABLE_GMP
     case VisibilityExactQueryConfiguration::GMP_FLOAT:
         configureArithmeticPrecision<MathGmpFloat>();
-        query = new VisibilityExactQuery_<MathPlucker6<MathGmpFloat>, MathGmpFloat>(
-            scene,
-            configuration,
-            getComputationTolerance<MathGmpFloat>(configuration));
-        break;
+        return new VisibilityExactQuery_<Family<MathGmpFloat>, MathGmpFloat>(scene, configuration, getComputationTolerance<MathGmpFloat>(configuration));
     case VisibilityExactQueryConfiguration::GMP_RATIONAL:
-        query = new VisibilityExactQuery_<MathPlucker6<MathGmpRational>,  MathGmpRational>(
-             scene,
-             configuration,
-             getComputationTolerance<MathGmpRational>(configuration));
-        break;
+        return new VisibilityExactQuery_<Family<MathGmpRational>, MathGmpRational>(scene, configuration, getComputationTolerance<MathGmpRational>(configuration));
 #endif
 #if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
     case VisibilityExactQueryConfiguration::LAZY_RATIONAL:
-        query = new VisibilityExactQuery_<MathPlucker6<MathLazyRational>, MathLazyRational>(
-             scene,
-             configuration,
-             getComputationTolerance<MathLazyRational>(configuration));
-        break;
+        return new VisibilityExactQuery_<Family<MathLazyRational>, MathLazyRational>(scene, configuration, getComputationTolerance<MathLazyRational>(configuration));
 #endif
 #ifdef ENABLE_MPFR
     case VisibilityExactQueryConfiguration::MPFR:
         configureArithmeticPrecision<MathMpfr>();
-        query = new VisibilityExactQuery_<MathPlucker6<MathMpfr>, MathMpfr>(
-            scene,
-            configuration,
-            getComputationTolerance<MathMpfr>(configuration));
-        break;
+        return new VisibilityExactQuery_<Family<MathMpfr>, MathMpfr>(scene, configuration, getComputationTolerance<MathMpfr>(configuration));
 #endif
     case VisibilityExactQueryConfiguration::DOUBLE:
-        query = new VisibilityExactQuery_<MathPlucker6<double>, double>(
-            scene,
-            configuration,
-            getComputationTolerance<double>(configuration));
-        break;
-
+        return new VisibilityExactQuery_<Family<double>, double>(scene, configuration, getComputationTolerance<double>(configuration));
     default:
-        float tolerance = configuration.tolerance == -1 ? MathArithmetic<float>::Tolerance() : configuration.tolerance;
-        query = new VisibilityExactQuery_<MathPlucker6<float>, float>(
-            scene,
-            configuration,
-            getComputationTolerance<float>(configuration));
-        break;
+        return new VisibilityExactQuery_<Family<float>, float>(scene, configuration, getComputationTolerance<float>(configuration));
     }
+}
 
-    return query;
+/* The query of the arithmetic and of the light the configuration asks for:
+- a directional light: rays all parallel to the direction the two source centers tell, the initial cell read on the
+  screen of that family rather than on the pairs of vertices of the general space;
+- a point light: the rays from the point (the light given as its point, see runExactQuery), the initial cell the
+  shadow of the receiver on the screen of directions from it;
+- an area light: every line through the two sources, the general space. */
+inline VisibilityExactQuery* createExactQuery(GeometryOccluderSet* scene, const VisibilityExactQueryConfiguration& configuration)
+{
+    switch (configuration.getLightType())
+    {
+    case VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT:
+        return createExactQueryOfFamily<MathPluckerParallel6>(scene, configuration);
+    case VisibilityExactQueryConfiguration::POINT_LIGHT:
+        return createExactQueryOfFamily<MathPluckerPerspective6>(scene, configuration);
+    default:
+        return createExactQueryOfFamily<MathPlucker6>(scene, configuration);
+    }
 }
 
 /* Run one query, and hand back its shadow discontinuities when someArcs is given. */
@@ -204,7 +127,34 @@ inline VisibilityResult runExactQuery(GeometryOccluderSet* scene, const float* v
         return FAILURE;
     }
 
-    VisibilityExactQuery* query = createExactQuery(scene, configuration);
+    /* A point light is its point: the single vertex of the light, or its center. The pencil of a point light draws the
+    shadow of a polygon on the screen of its directions: a receiver of a point or a segment keeps the general path,
+    with the point as its light. */
+    VisibilityExactQueryConfiguration myConfiguration(configuration);
+    float myLightPoint[3] = { 0.0f, 0.0f, 0.0f };
+    if (configuration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT)
+    {
+        for (size_t i = 0; i < numVertices0; i++)
+        {
+            for (int c = 0; c < 3; c++)
+            {
+                myLightPoint[c] += vertices0[3 * i + c] / float(numVertices0);
+            }
+        }
+        if (numVertices0 == 1)
+        {
+            std::copy(vertices0, vertices0 + 3, myLightPoint);
+        }
+        vertices0 = myLightPoint;
+        numVertices0 = 1;
+        if (numVertices1 < 3)
+        {
+            myConfiguration.lightType = VisibilityExactQueryConfiguration::AREA_LIGHT;
+            myConfiguration.directionalLight = false;
+        }
+    }
+
+    VisibilityExactQuery* query = createExactQuery(scene, myConfiguration);
 
     query->attachVisualisationDebugger(debugger);
 
@@ -257,11 +207,25 @@ inline VisibilityResult visilib::computeShadowDiscontinuities(GeometryOccluderSe
     shadowConfiguration.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
 
     arcs.clear();
+    // a point light is its point (see runExactQuery): its center, for the rays through the occluders too
+    float myLightPoint[3] = { 0.0f, 0.0f, 0.0f };
+    if (configuration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT && lightVertices != nullptr && numLightVertices > 1)
+    {
+        for (size_t i = 0; i < numLightVertices; i++)
+        {
+            for (int c = 0; c < 3; c++)
+            {
+                myLightPoint[c] += lightVertices[3 * i + c] / float(numLightVertices);
+            }
+        }
+        lightVertices = myLightPoint;
+        numLightVertices = 1;
+    }
     if (configuration.infiniteReceiver)
     {
         std::vector<float> receiver;
         if (scene != nullptr && lightVertices != nullptr && receiverVertices != nullptr
-            && ShadowReceiver::computeInfiniteReceiver(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, configuration.directionalLight, receiver))
+            && ShadowReceiver::computeInfiniteReceiver(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, configuration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT, receiver))
         {
             return runExactQuery(scene, lightVertices, numLightVertices, &receiver[0], receiver.size() / 3, shadowConfiguration, debugger, &arcs);
         }

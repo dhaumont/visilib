@@ -543,11 +543,16 @@ namespace visilib
 
         mShadowDiscontinuities.clear();
         mEventRegistry.clear();
-        if (mConfiguration.directionalLight)
+        if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
         {
             // the rays run along the axis of the query: the edges are grouped by their trace on the screen across them (see
             // VisibilityEventRegistry::setProjection)
             mEventRegistry.setProjection(mSourceAxis);
+        }
+        else if (MathPluckerCellTraits<P>::cPerspectiveScreen)
+        {
+            // the rays leave the point of the light: the edges are grouped by their trace on the screen seen from it
+            mEventRegistry.setCentralProjection(MathGeometry::getGravityCenter(*mQueryPolygon[0]), mSourceAxis);
         }
         delete mShadowExtractor;
         mShadowExtractor = nullptr;

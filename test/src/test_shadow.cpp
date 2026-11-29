@@ -60,6 +60,7 @@ namespace
         case ShadowDiscontinuityArc::VE_OCCLUDER_VERTEX: return "VE_OCCLUDER_VERTEX";
         case ShadowDiscontinuityArc::EEE: return "EEE";
         case ShadowDiscontinuityArc::DIRECTIONAL: return "DIRECTIONAL";
+        case ShadowDiscontinuityArc::POINT_LIGHT: return "POINT_LIGHT";
         }
         return "?";
     }
@@ -86,8 +87,10 @@ namespace
       to its two ends is not occluded, which the point to point query of the library tells. The free lines can be a
       thin wedge of the neighbourhood (a line through the corner of a hole, leaning on a farther edge, has a few
       percent of them), hence the number of tries.
-    The trace must lie on the curve it is stored with: the line of a segment, the conic of an EEE event. */
-    bool checkCase(const ShadowCase& c, std::string& message)
+    The trace must lie on the curve it is stored with: the line of a segment, the conic of an EEE event.
+    With aPencil, a point light case runs in the family of its rays (POINT_LIGHT): every arc is then a POINT_LIGHT
+    event. The arcs are returned in someArcs. */
+    bool checkCase(const ShadowCase& c, std::string& message, bool aPencil = false, std::vector<ShadowDiscontinuityArc>* someArcs = nullptr)
     {
         std::vector<float> v0, v1;
         DemoHelper::generatePolygon(v0, c.mLightVertices, c.mLightSize, -3.14519f, 1.0f);
@@ -100,6 +103,10 @@ namespace
         config.precision = VisibilityExactQueryConfiguration::DOUBLE;
         config.directionalLight = c.mDirectional;
         config.infiniteReceiver = c.mInfinite;
+        if (aPencil)
+        {
+            config.lightType = VisibilityExactQueryConfiguration::POINT_LIGHT;
+        }
 
         HelperVisualDebugger debugger;
         debugger.getTimeout().setMaximumDuration(60.0);
@@ -109,7 +116,7 @@ namespace
         const VisibilityResult result = computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, arcs, config, &debugger);
 
         std::ostringstream out;
-        out << DemoConfiguration::sceneName(c.mScene) << " light=" << c.mLightVertices << (c.mDirectional ? " directional" : "")
+        out << DemoConfiguration::sceneName(c.mScene) << " light=" << c.mLightVertices << (c.mDirectional ? " directional" : "") << (aPencil ? " pencil" : "")
             << " size=" << c.mLightSize << "/" << c.mReceiverSize << (c.mInfinite ? " infinite" : "") << ": ";
         writeTestImage(out.str(), occluderSet, v0, v1, result, debugger.getTimeout().isOver(), false, debugger);
 
@@ -144,7 +151,8 @@ namespace
                 out << "a directional light gave a " << eventName(arc.mEvent) << " arc; ";
                 ok = false;
             }
-            if (c.mOnlyLightVertex && arc.mEvent != ShadowDiscontinuityArc::VE_LIGHT_VERTEX)
+            const ShadowDiscontinuityArc::Event pointEvent = aPencil ? ShadowDiscontinuityArc::POINT_LIGHT : ShadowDiscontinuityArc::VE_LIGHT_VERTEX;
+            if (c.mOnlyLightVertex && arc.mEvent != pointEvent)
             {
                 out << "a point light gave a " << eventName(arc.mEvent) << " arc; ";
                 ok = false;
@@ -256,6 +264,10 @@ namespace
             ok = false;
         }
 
+        if (someArcs != nullptr)
+        {
+            *someArcs = arcs;
+        }
         out << " arcs=" << arcs.size() << " EEE=" << eee << (ok ? " OK" : " FAILED");
         std::cout << "  " << out.str() << std::endl;
         if (!ok)
@@ -639,7 +651,7 @@ namespace
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
         VisibilityExactQueryConfiguration config;
         config.precision = aPrecision;
-        config.directionalLight = c.directionalLight;
+        config.lightType = c.lightType;
         config.silhouetteOptimization = c.silhouetteOptimisation;
         HelperVisualDebugger debugger;
         debugger.getTimeout().setMaximumDuration(60.0);
@@ -704,6 +716,65 @@ namespace
     }
 }
 
+namespace
+{
+    /* The distance from x to the segment [a, b]. */
+    double distanceToSegment(const MathVector3d& x, const MathVector3d& a, const MathVector3d& b)
+    {
+        const MathVector3d e = b - a;
+        const double length = e.getSquaredNorm();
+        const double t = length > 0.0 ? std::max(0.0, std::min(1.0, (x - a).dot(e) / length)) : 0.0;
+        return (a + e * t - x).getNorm();
+    }
+
+    /* Whether every sample of the arcs of one set lies on a trace of the other: a point light traces the same
+    discontinuities in the general space and in the family of its rays, joined in pieces that may differ. */
+    bool coversTraces(const std::vector<ShadowDiscontinuityArc>& someArcs, const std::vector<ShadowDiscontinuityArc>& someTraces, double aTolerance)
+    {
+        for (const ShadowDiscontinuityArc& arc : someArcs)
+        {
+            const MathVector3d a = arc.toPoint3D(arc.mEndpoints[0]);
+            const MathVector3d b = arc.toPoint3D(arc.mEndpoints[1]);
+            for (int i = 0; i <= 8; i++)
+            {
+                const MathVector3d x = a + (b - a) * (double(i) / 8.0);
+                bool found = false;
+                for (const ShadowDiscontinuityArc& trace : someTraces)
+                {
+                    if (distanceToSegment(x, trace.toPoint3D(trace.mEndpoints[0]), trace.toPoint3D(trace.mEndpoints[1])) <= aTolerance)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    bool checkSameTraces(const ShadowCase& c, const std::vector<ShadowDiscontinuityArc>& aGeneral, const std::vector<ShadowDiscontinuityArc>& aPencil, std::string& message)
+    {
+        const double tolerance = 1e-5 * c.mReceiverSize;
+        const bool pencilOnGeneral = coversTraces(aPencil, aGeneral, tolerance);
+        const bool generalOnPencil = coversTraces(aGeneral, aPencil, tolerance);
+        const bool ok = pencilOnGeneral && generalOnPencil;
+        std::ostringstream out;
+        out << DemoConfiguration::sceneName(c.mScene) << " point light, pencil against the general path: arcs " << aPencil.size() << " and " << aGeneral.size()
+            << (pencilOnGeneral ? "" : ", a pencil trace is not traced by the general path") << (generalOnPencil ? "" : ", a general trace is not traced by the pencil")
+            << (ok ? " OK" : " FAILED");
+        std::cout << "  " << out.str() << std::endl;
+        if (!ok)
+        {
+            message += out.str() + "\n";
+        }
+        return ok;
+    }
+}
+
 bool ShadowDiscontinuityTest(std::string& message)
 {
     const ShadowCase cases[] =
@@ -730,7 +801,15 @@ bool ShadowDiscontinuityTest(std::string& message)
     bool ok = true;
     for (const ShadowCase& c : cases)
     {
-        ok = checkCase(c, message) && ok;
+        std::vector<ShadowDiscontinuityArc> general;
+        ok = checkCase(c, message, false, &general) && ok;
+        if (c.mOnlyLightVertex)
+        {
+            // the same point light in the family of its rays: the same discontinuities
+            std::vector<ShadowDiscontinuityArc> pencil;
+            ok = checkCase(c, message, true, &pencil) && ok;
+            ok = checkSameTraces(c, general, pencil, message) && ok;
+        }
     }
 
     ok = checkDirectionalReceiverSize(message) && ok;

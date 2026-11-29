@@ -717,7 +717,7 @@ void DemoConfiguration::displaySettings()
     std::cout << "  [Early stop: " << getStatusString(detectApertureOnly) << "]";
     std::cout << "[Silhouette: " << getStatusString(silhouetteOptimisation) << "]";
     std::cout << "[Normalization: " << normalizationName(normalization) << "]";
-    std::cout << "[Light: " << (directionalLight ? "DIRECTIONAL" : "POINT") << "]";
+    std::cout << "[Light: " << lightName(lightType) << "]";
     std::cout << "[Rep. line: " << (optimisedRepresentativeLine ? "OPTIMISED" : "GRAVITY CENTER") << "]";
     std::cout << "[SolverType: " << toStr(solverType)<< "]";
   
@@ -737,7 +737,7 @@ namespace
         "vertexCount0", "vertexCount1", "silhouetteOptimisation", "detectApertureOnly",
         "normalization", "normalizationType", "scaling", "scaling0", "scaling1", "phi", "eta", "sceneIndex", "globalScaling",
         "precisionType", "solverType", "tolerance", "minimumApertureSize", "confidenceValue",
-        "expected", "directionalLight", "occluderOrdering", "largeOccluders"
+        "expected", "directionalLight", "lightType", "occluderOrdering", "largeOccluders"
 #if EMBREE
         , "embree"
 #endif
@@ -959,10 +959,13 @@ std::string DemoConfiguration::jsonString() const
     if (!expected.empty())
         root["expected"] = expected;
 
-    /* Same sparingness for the light: the point light is what every file written
-    before the directional query means, and it says nothing. */
-    if (directionalLight)
-        root["directionalLight"] = directionalLight;
+    /* Same sparingness for the light: the area light is what every file written
+    before the directional query means, and it says nothing. A directional light keeps
+    the key the files of before the light type have, which the older demos read. */
+    if (lightType == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
+        root["directionalLight"] = true;
+    else if (lightType != VisibilityExactQueryConfiguration::AREA_LIGHT)
+        root["lightType"] = int(lightType);
 #if EMBREE
     root["embree"] = embree;
 #endif
@@ -1051,10 +1054,12 @@ std::string DemoConfiguration::caseFileName() const
         << "__ap" << fileNameTag(minimumApertureSize)
         << "__cf" << fileNameTag(confidenceValue);
 
-    /* The point light needs no mark: the cases written before the directional query
-    keep the names they have, and only the sun takes a segment of its own. */
-    if (directionalLight)
+    /* The area light needs no mark: the cases written before the directional query
+    keep the names they have, and only the sun and the bulb take a segment of their own. */
+    if (lightType == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
         file << "__dir1";
+    else if (lightType == VisibilityExactQueryConfiguration::POINT_LIGHT)
+        file << "__pt1";
 #if EMBREE
     file << "__emb" << (embree ? "1" : "0");
 #endif
@@ -1135,7 +1140,24 @@ void DemoConfiguration::readConfig(const std::string& filename)
             std::cerr << "config: unknown normalizationType " << myType << ", kept " << normalizationName(normalization) << std::endl;
         }
     }
-    readBool(root, "directionalLight", directionalLight);
+    bool myDirectional = false;
+    readBool(root, "directionalLight", myDirectional);
+    if (myDirectional)
+    {
+        lightType = VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
+    }
+    if (root.contains("lightType") && root["lightType"].is_number_integer())
+    {
+        const int myType = root["lightType"].get<int>();
+        if (myType >= int(VisibilityExactQueryConfiguration::AREA_LIGHT) && myType < int(VisibilityExactQueryConfiguration::LIGHT_TYPE_COUNT))
+        {
+            lightType = VisibilityExactQueryConfiguration::LightType(myType);
+        }
+        else
+        {
+            std::cerr << "config: unknown lightType " << myType << ", kept " << lightName(lightType) << std::endl;
+        }
+    }
 
     /* A file of before the per-source sizes gives one "scaling" to the two of them: it
     fills both, where the per-source keys, which a newer file carries, have the last word. */

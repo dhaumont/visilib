@@ -110,12 +110,23 @@ namespace visilibDemo
             default: return "NONE";
             }
         }
-        /* The directional light: the rays all run parallel to the line joining the
-        centers of the two query polygons, and the solver works on the screen of that
-        family rather than the full six dimensional space. It is a light of the
-        configuration, not of the scene: the same walls, the same squares, and the
-        query answers for the sun instead of the lamp. */
-        bool directionalLight = false;
+        /* The light. The directional light: the rays all run parallel to the line joining
+        the centers of the two query polygons, and the solver works on the screen of that
+        family rather than the full six dimensional space. The point light: the rays all
+        leave the center of the first polygon, and the solver works on the screen of their
+        pencil. It is a light of the configuration, not of the scene: the same walls, the
+        same squares, and the query answers for the sun or the bulb instead of the lamp. */
+        VisibilityExactQueryConfiguration::LightType lightType = VisibilityExactQueryConfiguration::AREA_LIGHT;
+
+        static const char* lightName(VisibilityExactQueryConfiguration::LightType aType)
+        {
+            switch (aType)
+            {
+            case VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT: return "DIRECTIONAL";
+            case VisibilityExactQueryConfiguration::POINT_LIGHT: return "POINT";
+            default: return "AREA";
+            }
+        }
         /* Trace the shadow discontinuities of the light (the first source) on the receiver (the second one), and
         whether on the whole plane of the receiver. Interface switches only, not part of a test case file. */
         bool shadowDiscontinuities = false;

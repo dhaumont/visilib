@@ -73,6 +73,16 @@ namespace visilib
         the initialization asks for. */
         void addDirectionalScreenCell(PluckerPolytope<P>* polytope, GeometryConvexPolygon& a, GeometryConvexPolygon& b, PluckerPolyhedron<P>* polyhedron);
 
+        /** @brief Create the initial cell of the pencil of a point light, the shadow of the receiver on the screen of directions.
+
+        The rays of the pencil that go through both sources are the rays whose direction points into the receiver: the
+        point light is the pencil itself and constrains no half plane, so the cell is the fan of the rays through the
+        vertices of the receiver, with no clipping, and no pair of vertices is ever taken for a line. The point is padded
+        to a triangle by addSourcePolygonEdgesAsHyperplanes: two of the padding edges run through it and meet every ray of
+        the pencil, the third bounds the half space of the rays going to the receiver; the facets of the corners are the
+        receiver's own planes, which come after them. */
+        void addPerspectiveScreenCell(PluckerPolytope<P>* polytope, GeometryConvexPolygon& a, GeometryConvexPolygon& b, PluckerPolyhedron<P>* polyhedron);
+
         /** @brief Create the edges from the facets representation to obtain the polytope skeleton*/
         void addEdges(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* aPolyhedron);
 
@@ -268,7 +278,14 @@ namespace visilib
 
         if constexpr (MathPluckerCellTraits<P>::cAllLinesReal)
         {
-            addDirectionalScreenCell(myPolytope, a, b, aPolyhedron);
+            if constexpr (MathPluckerCellTraits<P>::cPerspectiveScreen)
+            {
+                addPerspectiveScreenCell(myPolytope, a, b, aPolyhedron);
+            }
+            else
+            {
+                addDirectionalScreenCell(myPolytope, a, b, aPolyhedron);
+            }
 
             if (myPolytope->getVertices().empty())
             {
@@ -288,6 +305,77 @@ namespace visilib
         V_ASSERT(myPolytope->isValid(aPolyhedron, mNormalization.isUnitNorm(), mTolerance));
 
         return myPolytope;
+    }
+
+    template<class P, class S>
+    inline void PluckerPolytopeBuilder<P, S>::addPerspectiveScreenCell(PluckerPolytope<P>* polytope, GeometryConvexPolygon & a, GeometryConvexPolygon & b, PluckerPolyhedron<P> * aPolyhedron)
+    {
+        const size_t countA = a.getVertexCount();
+        const size_t countB = b.getVertexCount();
+
+        // the light is the single vertex of the first source (see runExactQuery); a pencil aimed at a point or a segment
+        // draws a point or a line on the screen, and keeps the general path
+        V_ASSERT(countA == 1);
+        V_ASSERT(countB >= 3);
+        if (countA != 1 || countB < 3)
+        {
+            return;
+        }
+
+        const MathVector3_<S> myO = convert<MathVector3_<S>>(a.getVertex(0));
+
+        // the ray through each vertex of the receiver; two names of one ray (a receiver seen edge on) come down to one
+        std::vector<P> cell;
+        for (size_t i = 0; i < countB; i++)
+        {
+            const P ray(myO, convert<MathVector3_<S>>(b.getVertex(i)));
+            if (!cell.empty() && MathPredicates::isEdgeCollapsed(cell.back(), ray, mTolerance))
+            {
+                continue;
+            }
+            cell.push_back(ray);
+        }
+        if (cell.size() > 1 && MathPredicates::isEdgeCollapsed(cell.front(), cell.back(), mTolerance))
+        {
+            cell.pop_back();
+        }
+        if (cell.size() < 3)
+        {
+            // less than a polygon on the screen: the light has no cell to show
+            return;
+        }
+
+        /* A corner lies on the planes of the receiver's edges through its vertex: the incidence asks the Klein form of
+        the receiver's planes, which follow the three padding edges of the point light. */
+        const size_t firstReceiverPlane = 3;
+        const size_t planeCount = firstReceiverPlane + countB;
+
+        std::vector<size_t> indices;
+        for (size_t i = 0; i < cell.size(); i++)
+        {
+            std::vector<size_t> facets;
+            for (size_t f = firstReceiverPlane; f < planeCount; f++)
+            {
+                if (MathPredicates::getRelativePosition(aPolyhedron->get(f).dot(cell[i]), mTolerance) == ON_BOUNDARY)
+                {
+                    facets.push_back(f);
+                }
+            }
+            V_ASSERT(!facets.empty());
+
+            const size_t vertexIndex = aPolyhedron->add(cell[i], ON_BOUNDARY, mNormalization.isUnitNorm(), mTolerance);
+            aPolyhedron->initFacetsDescription(vertexIndex, facets);
+
+            // the rays of the pencil are real: the extremal stabbing lines of the cell are its corners
+            polytope->addExtremalStabbingLine(cell[i]);
+            indices.push_back(vertexIndex);
+        }
+
+        // the edges join consecutive corners of the fan, each pair held by the receiver's edge between them
+        for (size_t i = 0; i < indices.size(); i++)
+        {
+            polytope->addEdge(indices[i], indices[(i + 1) % indices.size()], aPolyhedron);
+        }
     }
 
     template<class P, class S>

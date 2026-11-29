@@ -44,6 +44,7 @@ set(MathSrc
     math_matrix_4.h
     math_plucker_2.h
     math_plucker_6.h
+    math_plucker_perspective_6.h
     math_vector_2.h
     math_vector_3.h
     math_plane_3.h

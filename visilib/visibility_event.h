@@ -85,6 +85,8 @@ namespace visilib
     - EEE (three edges): the transversals of three skew lines, a regulus. Its trace on the receiver plane is a conic arc.
     - DIRECTIONAL (a directional light and an edge): the rays of the light meeting the edge, a strip of a plane. Its trace
       is a segment.
+    - POINT_LIGHT (a point light and an edge): the rays from the point meeting the edge, a pencil in a plane. Its trace
+      is a segment.
 
     The coordinates (u, v) of the trace are those of the receiver frame; the arc holds the polynomial coefficients of its
     family so that it can be sampled on the right branch of its conic (see toPolyline).*/
@@ -92,7 +94,7 @@ namespace visilib
     {
         enum Type
         {
-            SEGMENT,  /**< @brief The trace is a segment: VE and DIRECTIONAL events*/
+            SEGMENT,  /**< @brief The trace is a segment: VE, DIRECTIONAL and POINT_LIGHT events*/
             CONIC     /**< @brief The trace is a conic arc: EEE events*/
         };
 
@@ -101,13 +103,14 @@ namespace visilib
             VE_LIGHT_VERTEX,    /**< @brief A vertex of the light and an occluder edge*/
             VE_OCCLUDER_VERTEX, /**< @brief A vertex of an occluder and an edge of the light or of an occluder*/
             EEE,                /**< @brief Three edges, at least two of them occluder edges*/
-            DIRECTIONAL         /**< @brief The rays of a directional light meeting an occluder edge*/
+            DIRECTIONAL,        /**< @brief The rays of a directional light meeting an occluder edge*/
+            POINT_LIGHT         /**< @brief The rays of a point light meeting an occluder edge*/
         };
 
         /** @brief What the event separates (the containment function of Teller, see ShadowContainment).*/
         enum Containment
         {
-            UNCLASSIFIED,       /**< @brief Not classified: the directional events, and for now the events of a vertex of the light*/
+            UNCLASSIFIED,       /**< @brief Not classified: the directional and point light events, and for now the events of a vertex of the light*/
             UMBRA_BOUNDARY,     /**< @brief The free lines lie on one side only: the other side sees none of the light*/
             INTERNAL,           /**< @brief Free lines on both sides: a discontinuity inside the penumbra*/
             INDETERMINATE       /**< @brief Two of the edges coplanar, or an edge along the lines: the test does not apply*/

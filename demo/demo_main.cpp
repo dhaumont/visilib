@@ -120,7 +120,7 @@ namespace visilibDemo
             config.silhouetteOptimization = mDemoConfiguration.silhouetteOptimisation;
             config.normalization = mDemoConfiguration.normalization;
             config.optimisedRepresentativeLine = mDemoConfiguration.optimisedRepresentativeLine;
-            config.directionalLight = mDemoConfiguration.directionalLight;
+            config.lightType = mDemoConfiguration.lightType;
             config.precision = mDemoConfiguration.precisionType;
             config.solverType = mDemoConfiguration.solverType;
             config.occluderOrdering = mDemoConfiguration.occluderOrdering;
@@ -320,7 +320,15 @@ namespace visilibDemo
                         forceDisplay = true;
                     }
                 }
-                forceDisplay |= ImGui::Checkbox("directional light", &mDemoConfiguration.directionalLight);
+                {
+                    const char* light_items[] = { "Area", "Directional", "Point" };
+                    int light = int(mDemoConfiguration.lightType);
+                    if (ImGui::Combo("Light", &light, light_items, IM_ARRAYSIZE(light_items)))
+                    {
+                        mDemoConfiguration.lightType = VisibilityExactQueryConfiguration::LightType(light);
+                        forceDisplay = true;
+                    }
+                }
                 forceDisplay |= ImGui::Checkbox("shadow discontinuities", &mDemoConfiguration.shadowDiscontinuities);
                 if (mDemoConfiguration.shadowDiscontinuities)
                 {
@@ -680,7 +688,7 @@ namespace visilibDemo
                 forceDisplay = true;
                 break;
             case 'l':
-                mDemoConfiguration.directionalLight = !mDemoConfiguration.directionalLight;
+                mDemoConfiguration.lightType = VisibilityExactQueryConfiguration::LightType((int(mDemoConfiguration.lightType) + 1) % int(VisibilityExactQueryConfiguration::LIGHT_TYPE_COUNT));
                 displaySettings();
                 forceDisplay = true;
                 break;

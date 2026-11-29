@@ -68,7 +68,7 @@ namespace visilib
     public:
         /** @brief Prepare the extraction for aLight and aReceiver, the hyperplanes being described by aRegistry; anAxis runs
         from the center of the light to the center of the receiver (see VisibilityExactQuery_::mSourceAxis), the direction
-        of the rays of a directional light.*/
+        of the rays of a directional light. The center of the light is the point of a point light.*/
         ShadowDiscontinuityExtractor(const VisibilityEventRegistry* aRegistry, const GeometryConvexPolygon& aLight, const GeometryConvexPolygon& aReceiver, const MathVector3d& anAxis)
             : mRegistry(aRegistry),
             mVisibleCellCount(0),
@@ -77,6 +77,7 @@ namespace visilib
         {
             const MathVector3d receiverCenter = MathGeometry::getGravityCenter(aReceiver);
             mOrientation = anAxis;
+            mLightPoint = MathGeometry::getGravityCenter(aLight);
 
             MathVector3d axis = MathVector3d::X();
             if (aReceiver.getVertexCount() >= 2)
@@ -114,9 +115,6 @@ namespace visilib
                 facets.push_back(ShadowCellFacet{ f.direction, f.location, f.sign, id == VisibilityEventRegistry::cNoFeature ? VisibilityEventRegistry::cNoFeature : mRegistry->getGroupId(id) });
                 sides[f.index] = f.sign;
             }
-
-            // the directional family: its rays have the direction of the axis of the query
-            const MathVector3d rayDirection = mOrientation;
 
             /* A line inside the cell: the sum of its vertices, each brought to a unit norm. Moving a line of an event a little
             towards it gives a free line of the cell next to the event (see addFreeRanges). */
@@ -182,7 +180,7 @@ namespace visilib
                     }
                     for (size_t piece : mRegistry->getCollinearFeatures(features[0]))
                     {
-                        addDirectionalEvent(piece, rayDirection, others);
+                        addLightEvent(piece, others);
                     }
                 }
                 else
@@ -549,27 +547,36 @@ namespace visilib
             return across > 0.0 ? 1 : -1;
         }
 
-        void addDirectionalEvent(size_t aFeature, const MathVector3d& aRayDirection, const std::vector<ShadowCellFacet>& someFacets)
+        /** @brief The event of an occluder edge in a family of real lines: the rays of the light meeting it, those of a
+        directional light (the direction of the axis of the query) or those from a point light (the pencil of its point).*/
+        void addLightEvent(size_t aFeature, const std::vector<ShadowCellFacet>& someFacets)
         {
             const VisibilityFeature& feature = mRegistry->getFeature(aFeature);
             if (feature.mKind != VisibilityFeature::OCCLUDER_EDGE || feature.mFlat)
             {
                 return; // the rays along the outline of the light or of the receiver
             }
+            constexpr bool perspective = MathPluckerCellTraits<P>::cPerspectiveScreen;
             /* An edge along the rays (within a sine of 1e-6: the direction of the rays is read from a cell, to the rounding
-            of its vertices) traces a point on the receiver, not a discontinuity. */
+            of its vertices), or whose line goes through the point of the light, traces a point on the receiver, not a
+            discontinuity. */
             const MathVector3d edge = feature.mEndpoints[1] - feature.mEndpoints[0];
-            if (MathVector3d::cross(edge, aRayDirection).getSquaredNorm() <= 1e-12 * edge.getSquaredNorm() * aRayDirection.getSquaredNorm())
+            const MathVector3d along = perspective ? feature.mEndpoints[0] - mLightPoint : mOrientation;
+            if (MathVector3d::cross(edge, along).getSquaredNorm() <= 1e-12 * edge.getSquaredNorm() * along.getSquaredNorm())
             {
                 return;
             }
-            EventKey key = { double(ShadowDiscontinuityArc::DIRECTIONAL), double(aFeature) };
+            const ShadowDiscontinuityArc::Event event = perspective ? ShadowDiscontinuityArc::POINT_LIGHT : ShadowDiscontinuityArc::DIRECTIONAL;
+            EventKey key = { double(event), double(aFeature) };
             auto iter = mEvents.find(key);
             if (iter == mEvents.end())
             {
                 EventRecord record;
-                record.mEvent = ShadowDiscontinuityArc::DIRECTIONAL;
-                if (!record.mFamily.buildDirectional(aRayDirection, feature.mEndpoints[0], feature.mEndpoints[1]))
+                record.mEvent = event;
+                const bool built = perspective
+                    ? record.mFamily.buildVertexPencil(mLightPoint, feature.mEndpoints[0], feature.mEndpoints[1], mOrientation)
+                    : record.mFamily.buildDirectional(mOrientation, feature.mEndpoints[0], feature.mEndpoints[1]);
+                if (!built)
                 {
                     mDegenerateCount++;
                     return;
@@ -580,12 +587,12 @@ namespace visilib
             iter->second.mFamily.getFreeIntervals(someFacets, cTolerance, iter->second.mRanges);
         }
 
-        /** @brief Whether a directional arc traces the same segment as one already given, in either direction: the edges of
-        one line of the screen (see VisibilityEventRegistry::setProjection), the front and the back edge of a box seen
-        along an axis say, trace the same discontinuity.*/
+        /** @brief Whether a directional (or point light) arc traces the same segment as one already given, in either
+        direction: the edges of one line of the screen (see VisibilityEventRegistry::setProjection), the front and the back
+        edge of a box seen along an axis say, trace the same discontinuity.*/
         static bool isDirectionalDuplicate(const ShadowDiscontinuityArc& anArc, const std::vector<ShadowDiscontinuityArc>& someArcs)
         {
-            if (anArc.mEvent != ShadowDiscontinuityArc::DIRECTIONAL)
+            if (anArc.mEvent != ShadowDiscontinuityArc::DIRECTIONAL && anArc.mEvent != ShadowDiscontinuityArc::POINT_LIGHT)
             {
                 return false;
             }
@@ -593,7 +600,7 @@ namespace visilib
             const double tolerance = 1e-6 * (1.0 + anArc.mEndpoints[0].getNorm() + anArc.mEndpoints[1].getNorm());
             for (const ShadowDiscontinuityArc& other : someArcs)
             {
-                if (other.mEvent != ShadowDiscontinuityArc::DIRECTIONAL)
+                if (other.mEvent != anArc.mEvent)
                 {
                     continue;
                 }
@@ -655,6 +662,7 @@ namespace visilib
         const VisibilityEventRegistry* mRegistry;
         MathFrame3d mFrame;
         MathVector3d mOrientation;
+        MathVector3d mLightPoint;      /**< @brief The center of the light, the point of a point light*/
         std::map<EventKey, EventRecord> mEvents;
         size_t mVisibleCellCount;
         size_t mCandidateCount;

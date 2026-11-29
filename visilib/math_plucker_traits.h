@@ -36,13 +36,20 @@ namespace visilib
     here rather than carry the general numbers everywhere.
 
     cAllLinesReal tells whether every value of the class is a real line, which is what
-    makes the quadric corrections of the general space nullities on such a family. */
+    makes the quadric corrections of the general space nullities on such a family.
+
+    cPerspectiveScreen tells which screen the family draws its cells on: the parallel family
+    (a directional light) projects the sources along its direction, and its initial cell is
+    the shadow of one source clipped by the half planes of the other; the pencil of a point
+    light (MathPluckerPerspective6) screens the receiver by the directions from the point, and
+    its cell is the shadow of the receiver alone. */
 
     template<class P>
     struct MathPluckerCellTraits
     {
         static constexpr size_t cCommonFacetsForEdge = 3;
         static constexpr bool cAllLinesReal = false;
+        static constexpr bool cPerspectiveScreen = false;
     };
 
     /** @brief Carry a 3D edge, given by its two endpoints, as a plane of the space of P

@@ -23,6 +23,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "math_plucker_2.h"
 #include "math_plucker_6.h"
 #include "math_plucker_parallel_6.h"
+#include "math_plucker_perspective_6.h"
 #include "math_predicates.h"
 #include "silhouette_mesh_face.h"
 #include "geometry_position_type.h"

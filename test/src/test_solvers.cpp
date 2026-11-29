@@ -883,7 +883,7 @@ namespace
         query.silhouetteOptimization = configuration.silhouetteOptimisation;
         query.normalization = configuration.normalization;
         query.optimisedRepresentativeLine = configuration.optimisedRepresentativeLine;
-        query.directionalLight = configuration.directionalLight;
+        query.lightType = configuration.lightType;
         query.precision = configuration.precisionType;
         query.solverType = solver;
         query.detectApertureOnly = detectApertureOnly;

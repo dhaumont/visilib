@@ -366,6 +366,7 @@ namespace visilib
     {
         static constexpr size_t cCommonFacetsForEdge = 1;
         static constexpr bool cAllLinesReal = true;
+        static constexpr bool cPerspectiveScreen = false;
     };
 
     /* A 3D edge is not a ray of the family, its direction is its own: the edge comes

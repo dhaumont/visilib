@@ -69,6 +69,15 @@ namespace visilib
             OCCLUDER_ORDERING_COUNT
         };
 
+        /** @brief The light (query polygon 0): which lines of it the query is about.*/
+        enum LightType
+        {
+            AREA_LIGHT,         /**< @brief Every line through the light polygon (or segment, or point): the general space*/
+            DIRECTIONAL_LIGHT,  /**< @brief The rays parallel to the line joining the two source centers (MathPluckerParallel6)*/
+            POINT_LIGHT,        /**< @brief The rays from one point: the single vertex of the light, or its center (MathPluckerPerspective6)*/
+            LIGHT_TYPE_COUNT
+        };
+
         enum SolverType
         {
             EXACT_APERTURE_FINDER,
@@ -91,6 +100,7 @@ namespace visilib
             confidenceValue = 0.99;
             displaySplitOccurence = 10000;
             directionalLight = false;
+            lightType = AREA_LIGHT;
             maximumRecursionDepth = 2000;
             computeShadowDiscontinuities = false;
             infiniteReceiver = false;
@@ -118,6 +128,7 @@ namespace visilib
             confidenceValue = other.confidenceValue;
             displaySplitOccurence = other.displaySplitOccurence;
             directionalLight = other.directionalLight;
+            lightType = other.lightType;
             maximumRecursionDepth = other.maximumRecursionDepth;
             computeShadowDiscontinuities = other.computeShadowDiscontinuities;
             infiniteReceiver = other.infiniteReceiver;
@@ -142,7 +153,14 @@ namespace visilib
         double minimumNormalizedApertureSize;
         double confidenceValue;
         int displaySplitOccurence;                        /**< @brief The split count periodicity for which the statistics are displayed*/
-        bool directionalLight;                            /**< @brief Solve the query for a directional light, whose rays are all parallel to the line joining the two source centers*/
+        bool directionalLight;                            /**< @brief Deprecated, see lightType: a directional light, when lightType is AREA_LIGHT*/
+        LightType lightType;                              /**< @brief The light: an area light, a directional light or a point light (see LightType)*/
+
+        /** @brief The light of the query: lightType, or a directional light when the deprecated flag asks for one.*/
+        LightType getLightType() const
+        {
+            return lightType == AREA_LIGHT && directionalLight ? DIRECTIONAL_LIGHT : lightType;
+        }
         int maximumRecursionDepth;                        /**< @brief Recursion depth beyond which the aperture finder reports an overflow and fails the query*/
         bool computeShadowDiscontinuities;                /**< @brief Trace the shadow discontinuities of the light (polygon 0) on the receiver (polygon 1): needs the aperture finder with detectApertureOnly off (see computeShadowDiscontinuities)*/
         bool infiniteReceiver;                            /**< @brief Trace the shadows on the whole plane of the receiver, not only inside the receiver polygon (see computeShadowDiscontinuities)*/

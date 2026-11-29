@@ -21,6 +21,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 bool MathCombinatorialTest(std::string&);
 bool MathPluckerParallelTest(std::string&);
+bool MathPluckerPerspectiveTest(std::string&);
 bool MathBeamCapsuleTest(std::string&);
 bool MathShadowGeometryTest(std::string&);
 bool MathIncidenceTest(std::string&);
@@ -35,6 +36,7 @@ bool SolverOrderingTest(std::string&);
 bool testConfiguration(bool& retflag);
 bool VisibilityTest(std::string&);
 bool DirectionalVisibilityTest(std::string&);
+bool PointVisibilityTest(std::string&);
 bool SolverConsistencyTest(std::string&);
 bool SolverFatRayTest(std::string&);
 bool SolverEdgeCases(std::string&);

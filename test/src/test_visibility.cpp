@@ -227,6 +227,90 @@ namespace
     }
 }
 
+namespace
+{
+    /* One query of the pencil pipeline: a point light at the origin shining on a unit square at x = 2, solved by one of
+    the two exact solvers, in an arithmetic and a normalization. */
+    VisibilityResult runPointQuery(GeometryOccluderSet* scene, VisibilityExactQueryConfiguration::SolverType solverType,
+                                   VisibilityExactQueryConfiguration::PrecisionType precision, NormalizationType normalization)
+    {
+        std::vector<float> v0 = { 0, 0, 0 };
+        std::vector<float> v1 = { 2, -1, -1, 2, -1, 1, 2, 1, 1, 2, 1, -1 };
+
+        VisibilityExactQueryConfiguration config;
+        config.lightType = VisibilityExactQueryConfiguration::POINT_LIGHT;
+        config.precision = precision;
+        config.solverType = solverType;
+        config.normalization = normalization;
+        config.detectApertureOnly = false;
+
+        HelperVisualDebugger debugger;
+        debugger.getTimeout().setMaximumDuration(queryBudgetSeconds());
+        debugger.setDisplayStatistics(false);
+
+        return visilib::areVisible(scene, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, config, &debugger);
+    }
+
+    bool checkPointCase(const char* name, const std::vector<HelperTriangleMesh*>& walls, VisibilityResult expected)
+    {
+        bool result = true;
+        std::vector<VisibilityExactQueryConfiguration::PrecisionType> precisions = { VisibilityExactQueryConfiguration::DOUBLE };
+#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+        precisions.push_back(VisibilityExactQueryConfiguration::LAZY_RATIONAL);
+#endif
+        for (auto precision : precisions)
+        {
+            for (auto normalization : { NO_NORMALIZATION, CHART_NORMALIZATION, HYPERSPHERE_NORMALIZATION })
+            {
+                for (auto solverType : { VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER, VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER })
+                {
+                    GeometryOccluderSet* scene = createWallScene(walls);
+                    const VisibilityResult answer = runPointQuery(scene, solverType, precision, normalization);
+                    if (answer != expected)
+                    {
+                        std::cout << "PointVisibilityTest: " << name << " with solver "
+                                  << (solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER ? "SEQUENTIAL" : "APERTURE")
+                                  << ", precision " << int(precision) << ", normalization " << int(normalization)
+                                  << " answered " << (int)answer << ", expected " << (int)expected << std::endl;
+                        result = false;
+                    }
+                }
+            }
+        }
+        return result;
+    }
+}
+
+/* The pencil pipeline, end to end: a point light (VisibilityExactQueryConfiguration::POINT_LIGHT) runs the query with the
+rays from its point as the point type (MathPluckerPerspective6). The scenes are the four shapes a wall can take across the
+beam, as for the directional light. */
+bool PointVisibilityTest(std::string&)
+{
+    bool result = true;
+
+    // no occluder: the point sees the square
+    if (!checkPointCase("empty scene", {}, VISIBLE))
+        result = false;
+
+    // a wall wider than the cone of the square: nothing of the light gets through
+    if (!checkPointCase("full wall", { createWall(1.0f, -3.0f, 3.0f, -3.0f, 3.0f) }, HIDDEN))
+        result = false;
+
+    // a wall covering half of the cone: the other half passes
+    if (!checkPointCase("half wall", { createWall(1.0f, -3.0f, 0.0f, -3.0f, 3.0f) }, VISIBLE))
+        result = false;
+
+    // a patch outside the cone of the receiver: it hides nothing
+    if (!checkPointCase("off beam patch", { createWall(1.0f, 2.0f, 3.0f, 2.0f, 3.0f) }, VISIBLE))
+        result = false;
+
+    if (result)
+    {
+        std::cout << "PointVisibilityTest SUCCESS" << std::endl;
+    }
+    return result;
+}
+
 /* The directional pipeline, end to end: the query of VisibilityExactQuery_ run with
 the family as its point type, from the factory of visilib.hpp to the answer. The
 scenes are the four shapes a wall can take across the light between two squares. */

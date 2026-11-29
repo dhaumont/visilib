@@ -67,6 +67,7 @@ const TestDefinition cTests[] =
 {
     { "MathCombinatorialTest", &MathCombinatorialTest },
     { "MathPluckerParallelTest", &MathPluckerParallelTest },
+    { "MathPluckerPerspectiveTest", &MathPluckerPerspectiveTest },
     { "MathBeamCapsuleTest", &MathBeamCapsuleTest },
     { "MathShadowGeometryTest", &MathShadowGeometryTest },
     { "MathIncidenceTest", &MathIncidenceTest },
@@ -79,6 +80,7 @@ const TestDefinition cTests[] =
     { "MathExactToleranceTest", &MathExactToleranceTest },
     { "VisibilityTest", &VisibilityTest },
     { "DirectionalVisibilityTest", &DirectionalVisibilityTest },
+    { "PointVisibilityTest", &PointVisibilityTest },
     { "SolverConsistencyTest", &SolverConsistencyTest },
     { "SolverFatRayTest", &SolverFatRayTest },
     { "SolverEdgeCases", &SolverEdgeCases },
