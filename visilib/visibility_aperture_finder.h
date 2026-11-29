@@ -212,9 +212,30 @@ namespace visilib
 
         bool hasEdge = false;
         bool isVisible = false;
-        hasEdge = VisibilitySolver<P, S>::mQuery->findNextEdge(mySilhouetteEdgeIndex, mySilhouette, aPolytope, occlusionTreeNodeSymbol);
 
-        if (hasEdge) // a candidate edge has been found. we will split the polytope with the hyperplane of this edge.
+        /* The edges are tried one after the other on the cell. An edge that does not cross it, or whose hyperplane leaves
+        it whole, is set aside (inactive, and processed when the cell lies on its negative side) and the next one is tried
+        on the same cell: in place of a recursive call on the same cell, which made the depth count the edges examined
+        rather than the splits, and overflowed in scenes of many silhouettes. An edge that splits the cell sends the search
+        into the two children, and ends the loop. The edges set aside are put back when the call returns. */
+        std::vector<std::pair<Silhouette*, size_t>> myExaminedEdges;
+        std::vector<std::pair<Silhouette*, size_t>> myProcessedEdges;
+        auto restoreEdges = [&]()
+        {
+            for (auto it = myProcessedEdges.rbegin(); it != myProcessedEdges.rend(); ++it)
+            {
+                it->first->popEdgeProcessed(it->second);
+            }
+            for (auto it = myExaminedEdges.rbegin(); it != myExaminedEdges.rend(); ++it)
+            {
+                it->first->setEdgeActive(it->second, true);
+            }
+            myProcessedEdges.clear();
+            myExaminedEdges.clear();
+        };
+
+        // a candidate edge: the polytope is split with its hyperplane
+        while ((hasEdge = VisibilitySolver<P, S>::mQuery->findNextEdge(mySilhouetteEdgeIndex, mySilhouette, aPolytope, occlusionTreeNodeSymbol)))
         {
             SilhouetteEdge& myVisibilitySilhouetteEdge = mySilhouette->getEdge(mySilhouetteEdgeIndex);
             SilhouetteMeshFace* face = myVisibilitySilhouetteEdge.mFace;
@@ -330,13 +351,34 @@ namespace visilib
                 else
                 {
 #ifdef OUTPUT_DEBUG_FILE
-                    V_LOG(debugOutput, "NO SPLIT OCCURS -> recurse again on the same polytope", occlusionTreeNodeSymbol);
+                    V_LOG(debugOutput, "NO SPLIT OCCURS -> next edge on the same polytope", occlusionTreeNodeSymbol);
 #endif
-                    reuseOccluders.push_back(true);
-                    myPolytopes.push_back(aPolytope);
-                    postFix.push_back("*");
                     delete myPolytopeLeft;  myPolytopeLeft = nullptr;
                     delete myPolytopeRight; myPolytopeRight = nullptr;
+
+                    // the cell lies on one side: the edge is processed for it when that side is its negative side
+                    if (myVisibilitySilhouetteEdge.getEdgeSide(myResult) == ON_NEGATIVE_SIDE)
+                    {
+                        mySilhouette->pushEdgeProcessed(mySilhouetteEdgeIndex);
+                        myProcessedEdges.push_back(std::make_pair(mySilhouette, mySilhouetteEdgeIndex));
+                    }
+                    myExaminedEdges.push_back(std::make_pair(mySilhouette, mySilhouetteEdgeIndex));
+                    if (VisibilitySolver<P, S>::isTimedOut())
+                    {
+                        restoreEdges();
+                        aGlobalResult = FAILURE;
+                        return FAILURE;
+                    }
+                    // the processed edges count in the occlusion test: it is made again, as the recursive call did
+                    {
+                        HelperScopedTimer timer(VisibilitySolver<P, S>::mQuery->getStatistic(), OCCLUDER_TREATMENT);
+                        if (VisibilitySolver<P, S>::mQuery->isOccluded(aPolytope, myPolyhedron, myOccluders, polytopeLines))
+                        {
+                            restoreEdges();
+                            return HIDDEN;
+                        }
+                    }
+                    continue;
                 }
 
                 for (size_t i = 0; i < myPolytopes.size(); i++)
@@ -397,28 +439,21 @@ namespace visilib
             }
             else
             {
-
-                std::stringstream ss;
-#ifdef OUTPUT_DEBUG_FILE
-                ss << occlusionTreeNodeSymbol << "|" << face->getFaceIndex() << "-" << myVisibilitySilhouetteEdge.mEdgeIndex << "*";
-#endif
-                VisibilityResult result = resolveInternal(aGlobalResult, aPolytope, ss.str(), anOccluders, aPolytopeLines, aDepth + 1);
-                if (result == FAILURE)
-                    return result;
-
-                if (result == VISIBLE)
+                // the edge does not cross the cell: the next edge is tried on the same cell
+                myExaminedEdges.push_back(std::make_pair(mySilhouette, mySilhouetteEdgeIndex));
+                if (VisibilitySolver<P, S>::isTimedOut())
                 {
-                    aGlobalResult = VISIBLE;
-                    if (mDetectApertureOnly) // Early stop - an aperture has been found
-                    {
-                        return VISIBLE;
-                    }
+                    restoreEdges();
+                    aGlobalResult = FAILURE;
+                    return FAILURE;
                 }
+                continue;
             }
-            // reactivate the  edge
-
+            // reactivate the edge: the cell was split, and its children have been searched
             mySilhouette->setEdgeActive(mySilhouetteEdgeIndex, true);
+            break;
         }
+        restoreEdges();
 
         // No valid candidate edge has been found in the occluder set: all the set of lines represented by the polytope are blocked by at least one occluder: the recursion can stops.
         // When it is the case for all the sub-polytopes created during the recursive traversal, the two polygons are mutually hidden.
