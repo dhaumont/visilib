@@ -1592,6 +1592,14 @@ static bool checkExactTolerance(const char* aName)
 			EXACT_CHECK(representative.onQuadric);
 			EXACT_CHECK(representative.insideCell);
 		}
+		// the extremal stabbing lines: found in double (no square root in the exact arithmetic), and exactly real
+		polytope->computeExtremalStabbingLines(&polyhedron, tolerance);
+		EXACT_CHECK(polytope->getExtremalStabbingLinesCount() > 0);
+		for (size_t i = 0; i < polytope->getExtremalStabbingLinesCount(); i++)
+		{
+			const L esl = polytope->getExtremalStabbingLine(i);
+			EXACT_CHECK(getExactSign(esl.dot(esl)) == 0);
+		}
 		delete polytope;
 	}
 #undef EXACT_CHECK

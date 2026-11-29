@@ -640,6 +640,25 @@ namespace visilib
         {
             return true;
         }
+
+        /* In an exact arithmetic, the crossings are roots of a quadratic: square roots, which have no exact value. They
+        are found in double, and each line is built again exactly real (see toRealLine): the extremal stabbing lines are
+        output and candidates, never a decision of the CSG. No square root is taken in the exact arithmetic. */
+        if constexpr (MathIsExact<S>::value && std::is_same<P, MathPlucker6<S>>::value)
+        {
+            std::vector<MathPlucker6d> approximate;
+            if (!findPluckerEdgeWithQuadricIntersection<MathPlucker6d, double>(convert<MathPlucker6d>(v1), convert<MathPlucker6d>(v2), p1, p2, approximate,
+                                                                                 newtonRaphson, MathArithmetic<double>::Tolerance()))
+            {
+                return false;
+            }
+            for (const MathPlucker6d& line : approximate)
+            {
+                result.push_back(toRealLine<P, S>(line));
+            }
+            return !result.empty();
+        }
+
         P  F = v2 - v1;
 
         S a = F.dot(F);
