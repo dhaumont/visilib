@@ -124,6 +124,7 @@ namespace visilibDemo
             config.precision = mDemoConfiguration.precisionType;
             config.solverType = mDemoConfiguration.solverType;
             config.occluderOrdering = mDemoConfiguration.occluderOrdering;
+            config.largeOccluders = mDemoConfiguration.largeOccluders;
             config.detectApertureOnly = mDemoConfiguration.detectApertureOnly;
             config.tolerance = mDemoConfiguration.tolerance;
             config.confidenceValue = mDemoConfiguration.confidenceValue;
@@ -338,6 +339,7 @@ namespace visilibDemo
                 int ordering = int(mDemoConfiguration.occluderOrdering);
                 forceDisplay |= ImGui::Combo("Occluder ordering", &ordering, ordering_items, IM_ARRAYSIZE(ordering_items));
                 mDemoConfiguration.occluderOrdering = (VisibilityExactQueryConfiguration::OccluderOrderingType)ordering;
+                forceDisplay |= ImGui::Checkbox("large occluders", &mDemoConfiguration.largeOccluders);
 #if EMBREE
                 if (ImGui::Checkbox("embree ray tracing", mDemoConfiguration.embree)) {
                     initScene(mDemoConfiguration.sceneIndex);

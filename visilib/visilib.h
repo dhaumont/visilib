@@ -99,6 +99,9 @@ namespace visilib
             occluderOrdering = GEOMETRY_ID_ORDERING;
             orderingSeed = 0;
             customOccluderOrdering = nullptr;
+            largeOccluders = false;
+            largeOccluderMinimumHidden = 2;
+            largeOccluderMaximumCount = 64;
         }
 
         VisibilityExactQueryConfiguration(const VisibilityExactQueryConfiguration& other)
@@ -123,6 +126,9 @@ namespace visilib
             occluderOrdering = other.occluderOrdering;
             orderingSeed = other.orderingSeed;
             customOccluderOrdering = other.customOccluderOrdering;
+            largeOccluders = other.largeOccluders;
+            largeOccluderMinimumHidden = other.largeOccluderMinimumHidden;
+            largeOccluderMaximumCount = other.largeOccluderMaximumCount;
         }
 
         bool silhouetteOptimization;                  /**< @brief Use silhouette optimization*/
@@ -145,6 +151,9 @@ namespace visilib
         OccluderOrderingType occluderOrdering;            /**< @brief EXACT_SEQUENTIAL_SOLVER: the order the occluders and their faces are subtracted in (see VisibilityOccluderOrdering)*/
         unsigned int orderingSeed;                        /**< @brief The seed of RANDOM_ORDERING*/
         const VisibilityOccluderOrdering* customOccluderOrdering; /**< @brief EXACT_SEQUENTIAL_SOLVER: an ordering of the caller, which overrides occluderOrdering when set (the caller keeps it alive during the query)*/
+        bool largeOccluders;                              /**< @brief EXACT_SEQUENTIAL_SOLVER: take first the occluder patches that hide the most silhouette edges, and leave the edges they hide out (see VisibilityLargeOccluderOrdering); combined with the ordering above*/
+        size_t largeOccluderMinimumHidden;                /**< @brief The fewest silhouette edges a patch must hide to be taken as a large occluder*/
+        size_t largeOccluderMaximumCount;                 /**< @brief The most large occluders taken*/
     };
 
 

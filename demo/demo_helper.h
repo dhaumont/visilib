@@ -99,6 +99,7 @@ namespace visilibDemo
         bool detectApertureOnly = false;
         NormalizationType normalization = NO_NORMALIZATION;
         VisibilityExactQueryConfiguration::OccluderOrderingType occluderOrdering = VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING; // the sequential solver
+        bool largeOccluders = false; // the sequential solver: the occluders hiding the most silhouette edges first
 
         static const char* normalizationName(NormalizationType aType)
         {

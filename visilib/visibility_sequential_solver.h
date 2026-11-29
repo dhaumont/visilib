@@ -37,6 +37,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "plucker_polytope_splitter.h"
 #include "visibility_exact_query.h"
 #include "visibility_occluder_ordering.h"
+#include "visibility_large_occluders.h"
 #include "silhouette.h"
 #include <fstream>
 #include <sstream>
@@ -177,8 +178,10 @@ namespace visilib
         /* The order the occluders and their faces are subtracted in (see VisibilityOccluderOrdering): the caller's, or
         the built-in one the configuration names, and what it reads of the query. */
         std::unique_ptr<VisibilityOccluderOrdering> mOwnedOrdering;
+        std::unique_ptr<VisibilityOccluderOrdering> mLargeOccluderOrdering;  /**< @brief Wrapping the ordering when the large occluders are asked for*/
         const VisibilityOccluderOrdering* mOrdering;
         VisibilityOrderingContext mOrderingContext;
+        VisibilityOrderingStorage mOrderingStorage;   /**< @brief The occluders the ordering adds, for the time of the query*/
     };
 
     template <class P, class S>
@@ -201,6 +204,11 @@ namespace visilib
         {
             mOwnedOrdering = makeOccluderOrdering(configuration.occluderOrdering, configuration.orderingSeed);
             mOrdering = mOwnedOrdering.get();
+        }
+        if (configuration.largeOccluders)
+        {
+            mLargeOccluderOrdering.reset(new VisibilityLargeOccluderOrdering(mOrdering, configuration.largeOccluderMinimumHidden, configuration.largeOccluderMaximumCount));
+            mOrdering = mLargeOccluderOrdering.get();
         }
         mOrderingContext = VisibilityOrderingContext{ nullptr, nullptr, MathVector3d::Zero(), MathVector3d::Zero() };
     }
@@ -942,6 +950,8 @@ namespace visilib
         mOrderingContext.receiver = VisibilitySolver<P, S>::mQuery->getQueryPolygon(1);
         mOrderingContext.lightCenter = MathGeometry::getGravityCenter(*mOrderingContext.light);
         mOrderingContext.receiverCenter = MathGeometry::getGravityCenter(*mOrderingContext.receiver);
+        mOrderingStorage = VisibilityOrderingStorage();
+        mOrderingContext.storage = &mOrderingStorage;
 
         std::vector<VisibilityOccluderCandidate> myCandidates;
         for (auto occluder = myOccluders.begin(); occluder != myOccluders.end(); occluder++)
@@ -964,7 +974,16 @@ namespace visilib
             const double radius = empty ? 0.0 : (maximum - minimum).getNorm() * 0.5;
             myCandidates.push_back(VisibilityOccluderCandidate{ occluder->first, &occluder->second, center, radius });
         }
+        mOrdering->selectOccluders(myCandidates, mOrderingContext);
         mOrdering->orderOccluders(myCandidates, mOrderingContext);
+        for (const VisibilityOccluderCandidate &candidate : myCandidates)
+        {
+            if (candidate.added)
+            {
+                VisibilitySolver<P, S>::mQuery->getStatistic()->inc(LARGE_OCCLUDER_COUNT);
+            }
+            VisibilitySolver<P, S>::mQuery->getStatistic()->add(HIDDEN_EDGE_DROPPED_COUNT, candidate.skippedEdges.size());
+        }
 
         /* The beam, kept whole: the cell the complex starts from is the set of lines through
         the two query polygons, and every cell the pass will cut is a piece of it. Held aside,
@@ -996,7 +1015,9 @@ namespace visilib
             {
                 for (SilhouetteEdge &myEdge : myPatches[patch]->getEdges())
                 {
-                    if (mySeen.insert(std::make_pair(myEdge.mFace, myEdge.mEdgeIndex)).second)
+                    // an edge the ordering proved useless (hidden behind an occluder taken first) is left out
+                    if (mySeen.insert(std::make_pair(myEdge.mFace, myEdge.mEdgeIndex)).second
+                        && candidate.skippedEdges.count(std::make_pair(static_cast<const SilhouetteMeshFace*>(myEdge.mFace), myEdge.mEdgeIndex)) == 0)
                     {
                         myEdges.push_back(myEdge);
                     }

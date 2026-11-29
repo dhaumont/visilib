@@ -24,6 +24,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <cmath>
 #include <memory>
 #include <random>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include "geometry_convex_polygon.h"
@@ -42,6 +44,21 @@ namespace visilib
         const std::vector<Silhouette*>* patches;
         MathVector3d center;
         double radius;
+        /** @brief Silhouette edges (a face and an edge index) the solver leaves out: an ordering marks the edges it has
+        proved useless, for instance hidden behind an occluder it takes first (see VisibilityLargeOccluderOrdering).*/
+        std::set<std::pair<const SilhouetteMeshFace*, size_t>> skippedEdges;
+        /** @brief An occluder an ordering added (see VisibilityOccluderOrdering::selectOccluders), not one of the scene.*/
+        bool added = false;
+    };
+
+    /** @brief What the occluders an ordering adds are made of: their vertices, faces and silhouettes, kept by the solver for
+    the time of the query (an ordering is const, and may serve several queries).*/
+    struct VisibilityOrderingStorage
+    {
+        std::vector<std::unique_ptr<std::vector<MathVector3f>>> vertices;
+        std::vector<std::unique_ptr<std::vector<SilhouetteMeshFace>>> faces;
+        std::vector<std::unique_ptr<Silhouette>> silhouettes;
+        std::vector<std::unique_ptr<std::vector<Silhouette*>>> patches;
     };
 
     /** @brief What an ordering may read of the query: the two polygons, and the centers the beam axis runs between.*/
@@ -51,6 +68,7 @@ namespace visilib
         const GeometryConvexPolygon* receiver;
         MathVector3d lightCenter;
         MathVector3d receiverCenter;
+        VisibilityOrderingStorage* storage = nullptr; /**< @brief Where an ordering puts the occluders it adds, owned by the solver*/
 
         /** @brief The distance from a point to the segment from the light center to the receiver center.*/
         double getDistanceToAxis(const MathVector3d& aPoint) const
@@ -87,6 +105,12 @@ namespace visilib
     {
     public:
         virtual ~VisibilityOccluderOrdering()
+        {
+        }
+
+        /** @brief Choose the occluders before they are ordered: add some (with VisibilityOccluderCandidate::added, made in
+        aContext.storage), and mark the edges of others the solver can leave out (skippedEdges). Nothing by default.*/
+        virtual void selectOccluders(std::vector<VisibilityOccluderCandidate>& /*occluders*/, const VisibilityOrderingContext& /*aContext*/) const
         {
         }
 

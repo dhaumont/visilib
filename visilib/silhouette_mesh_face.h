@@ -73,6 +73,13 @@ namespace visilib
             mFaceIndex = aFace;
         }
 
+        /** @brief Point the vertex i of the face at aVertex, which must outlive the face: for a face that is not of a mesh of
+        the scene (see VisibilityLargeOccluderOrdering, whose patches keep their vertices).*/
+        void setVertex(size_t i, const MathVector3f* aVertex)
+        {
+            mVertices[i] = const_cast<MathVector3f*>(aVertex);
+        }
+
         /** @brief Store the neigbour of a face, sharing the edge i */
 
         void setNeighbour(size_t i, int neighbour)

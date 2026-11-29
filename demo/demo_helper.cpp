@@ -737,7 +737,7 @@ namespace
         "vertexCount0", "vertexCount1", "silhouetteOptimisation", "detectApertureOnly",
         "normalization", "normalizationType", "scaling", "scaling0", "scaling1", "phi", "eta", "sceneIndex", "globalScaling",
         "precisionType", "solverType", "tolerance", "minimumApertureSize", "confidenceValue",
-        "expected", "directionalLight", "occluderOrdering"
+        "expected", "directionalLight", "occluderOrdering", "largeOccluders"
 #if EMBREE
         , "embree"
 #endif
@@ -949,6 +949,7 @@ std::string DemoConfiguration::jsonString() const
     root["precisionType"] = precisionType;
     root["solverType"] = solverType;
     root["occluderOrdering"] = int(occluderOrdering);
+    root["largeOccluders"] = largeOccluders;
     root["tolerance"] = tolerance;
     root["minimumApertureSize"] = minimumApertureSize;
     root["confidenceValue"] = confidenceValue;
@@ -1153,6 +1154,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
     readEnum(root, "precisionType", precisionType, VisibilityExactQueryConfiguration::PRECISION_COUNT);
     readEnum(root, "solverType", solverType, VisibilityExactQueryConfiguration::SOLVER_COUNT);
     readEnum(root, "occluderOrdering", occluderOrdering, VisibilityExactQueryConfiguration::OCCLUDER_ORDERING_COUNT);
+    readBool(root, "largeOccluders", largeOccluders);
     readNumber(root, "tolerance", tolerance);
     readNumber(root, "minimumApertureSize", minimumApertureSize);
     readNumber(root, "confidenceValue", confidenceValue);

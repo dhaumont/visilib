@@ -109,6 +109,10 @@ namespace visilib
         SHADOW_UMBRA_BOUNDARY_COUNT,
         SHADOW_INTERNAL_COUNT,
         SHADOW_INDETERMINATE_COUNT,
+        /** @brief The large occluders the sequential solver took first, and the silhouette edges they hide, left out (see
+        VisibilityLargeOccluderOrdering).*/
+        LARGE_OCCLUDER_COUNT,
+        HIDDEN_EDGE_DROPPED_COUNT,
         COUNTER_LAST
     };
 
@@ -292,6 +296,8 @@ namespace visilib
             counts["Shadow umbra boundary arcs"] = mCounts[SHADOW_UMBRA_BOUNDARY_COUNT];
             counts["Shadow internal arcs"] = mCounts[SHADOW_INTERNAL_COUNT];
             counts["Shadow indeterminate arcs"] = mCounts[SHADOW_INDETERMINATE_COUNT];
+            counts["Large occluders"] = mCounts[LARGE_OCCLUDER_COUNT];
+            counts["Hidden edges dropped"] = mCounts[HIDDEN_EDGE_DROPPED_COUNT];
         }
 
         /**@brief The real valued statistics, of which only the smallest seen is kept

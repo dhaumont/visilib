@@ -1053,6 +1053,72 @@ namespace
     };
 }
 
+namespace
+{
+    /* A box between the corners (x0, y0, z0) and (x1, y1, z1), its triangles facing out. */
+    HelperTriangleMesh* createBox(float x0, float y0, float z0, float x1, float y1, float z1)
+    {
+        const std::vector<float> vertices = { x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1 };
+        const std::vector<int> triangles = { 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 0, 4, 7, 0, 7, 3 };
+        return new HelperTriangleMesh(vertices, triangles);
+    }
+
+    /* The scene of the paper (Charneau et al. 2007, section 3.2.1): many small objects behind a large face. A wall at
+    x = 0 leaves a gap above it, so that the light (x = -1) sees the receiver (x = 2); behind the wall, in its shadow,
+    a grid of small cubes. With the large occluders, the wall is taken first and the edges of the cubes it hides are left
+    out: the same answer, with fewer splits. */
+    bool checkHiddenObjectsScene(std::string& errorMessage)
+    {
+        HelperTriangleMeshContainer* container = new HelperTriangleMeshContainer();
+        const std::vector<float> wall = { 0.0f, -0.6f, -0.6f, 0.0f, 0.2f, -0.6f, 0.0f, 0.2f, 0.6f, 0.0f, -0.6f, 0.6f };
+        container->add(new HelperTriangleMesh(wall, { 0, 1, 2, 0, 2, 3 }));
+        for (float x : { 0.15f, 0.3f })
+        {
+            for (float y : { -0.4f, -0.3f, -0.2f, -0.1f })
+            {
+                for (float z : { -0.15f, -0.05f, 0.05f, 0.15f })
+                {
+                    container->add(createBox(x, y, z, x + 0.05f, y + 0.05f, z + 0.05f));
+                }
+            }
+        }
+        GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(container);
+        const std::vector<float> light = { -1.0f, -0.5f, -0.5f, -1.0f, 0.5f, -0.5f, -1.0f, 0.5f, 0.5f, -1.0f, -0.5f, 0.5f };
+        const std::vector<float> receiver = { 2.0f, -0.5f, -0.5f, 2.0f, -0.5f, 0.5f, 2.0f, 0.5f, 0.5f, 2.0f, 0.5f, -0.5f };
+
+        VisibilityResult answers[2];
+        int splits[2], large = 0, dropped = 0;
+        for (int on = 0; on < 2; on++)
+        {
+            VisibilityExactQueryConfiguration query;
+            query.solverType = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
+            query.detectApertureOnly = false;
+            query.largeOccluders = on != 0;
+            HelperVisualDebugger debugger;
+            debugger.getTimeout().setMaximumDuration(60.0);
+            debugger.setDisplayStatistics(false);
+            answers[on] = visilib::areVisible(occluderSet, &light[0], 4, &receiver[0], 4, query, &debugger);
+            splits[on] = debugger.getCounters()["Splits"];
+            if (on)
+            {
+                large = debugger.getCounters()["Large occluders"];
+                dropped = debugger.getCounters()["Hidden edges dropped"];
+            }
+        }
+        std::cout << "    hidden objects scene: without large occluders " << answers[0] << " in " << splits[0] << " splits, with "
+                  << answers[1] << " in " << splits[1] << " splits (" << large << " large occluders, " << dropped << " edges dropped)" << std::endl;
+        delete occluderSet;
+        delete container;
+
+        if (answers[0] != VISIBLE || answers[1] != VISIBLE || large == 0 || dropped == 0 || splits[1] >= splits[0])
+        {
+            errorMessage = "the large occluders of the hidden objects scene: expected VISIBLE twice, large occluders found, edges dropped and fewer splits";
+            return false;
+        }
+        return true;
+    }
+}
+
 /* The occluder orderings of the sequential solver (see VisibilityOccluderOrdering): the answer does not depend on the
 order the occluders and their faces are subtracted in, the work does. Every case of the consistency and degenerate
 folders is solved by the sequential solver with each built-in ordering and with an ordering of the caller; the
@@ -1078,6 +1144,9 @@ bool SolverOrderingTest(std::string& errorMessage)
         const char* name;
         VisibilityExactQueryConfiguration::OccluderOrderingType type;
         const VisibilityOccluderOrdering* custom;
+        bool large = false;
+        long long largeOccluders = 0;
+        long long edgesDropped = 0;
         long long splits = 0;
         double seconds = 0.0;
         size_t timeouts = 0;
@@ -1089,7 +1158,9 @@ bool SolverOrderingTest(std::string& errorMessage)
         { "closest to the beam axis", VisibilityExactQueryConfiguration::BEAM_AXIS_ORDERING, nullptr },
         { "largest apparent size", VisibilityExactQueryConfiguration::APPARENT_SIZE_ORDERING, nullptr },
         { "random", VisibilityExactQueryConfiguration::RANDOM_ORDERING, nullptr },
-        { "reversed (custom)", VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING, &reversed } };
+        { "reversed (custom)", VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING, &reversed },
+        { "large occluders, geometry id", VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING, nullptr, true },
+        { "large occluders, beam axis", VisibilityExactQueryConfiguration::BEAM_AXIS_ORDERING, nullptr, true } };
 
     std::vector<std::string> paths;
     for (const std::string& folder : { DemoHelper::testCaseFolder(), DemoHelper::testCaseFolder() + "/degenerate" })
@@ -1133,6 +1204,7 @@ bool SolverOrderingTest(std::string& errorMessage)
             query.occluderOrdering = runs[r].type;
             query.orderingSeed = 1;
             query.customOccluderOrdering = runs[r].custom;
+            query.largeOccluders = runs[r].large;
 
             HelperVisualDebugger debugger;
             debugger.getTimeout().setMaximumDuration(queryBudgetSeconds());
@@ -1141,6 +1213,8 @@ bool SolverOrderingTest(std::string& errorMessage)
             const VisibilityResult answer = visilib::areVisible(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, query, &debugger);
             runs[r].seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
             runs[r].splits += debugger.getCounters()["Splits"];
+            runs[r].largeOccluders += debugger.getCounters()["Large occluders"];
+            runs[r].edgesDropped += debugger.getCounters()["Hidden edges dropped"];
 
             const bool answered = (answer == VISIBLE || answer == HIDDEN) && !debugger.getTimeout().isOver();
             if (!answered)
@@ -1178,10 +1252,19 @@ bool SolverOrderingTest(std::string& errorMessage)
               << knownDisagreements << " known failures" << std::endl;
     for (const OrderingRun& run : runs)
     {
-        std::cout << "    " << std::left << std::setw(28) << run.name << std::right << " splits " << std::setw(9) << run.splits
+        std::cout << "    " << std::left << std::setw(30) << run.name << std::right << " splits " << std::setw(9) << run.splits
                   << "  time " << std::fixed << std::setprecision(2) << std::setw(7) << run.seconds << "s  timeouts " << run.timeouts
-                  << "  disagreements " << run.disagreements << std::endl;
+                  << "  disagreements " << run.disagreements;
+        if (run.large)
+        {
+            std::cout << "  large occluders " << run.largeOccluders << "  edges dropped " << run.edgesDropped;
+        }
+        std::cout << std::endl;
         disagreements += run.disagreements;
+    }
+    if (!checkHiddenObjectsScene(errorMessage))
+    {
+        return false;
     }
     if (disagreements > 0)
     {

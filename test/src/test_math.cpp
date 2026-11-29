@@ -35,6 +35,8 @@ space are caught in a circle of includes otherwise. */
 #include "math_sos.h"
 #include "shadow_containment.h"
 #include "visibility_occluder_ordering.h"
+#include "visibility_large_occluders.h"
+#include <array>
 
 #include "math_plucker_parallel_6.h"
 #include "plucker_polytope_builder.h"
@@ -1459,5 +1461,87 @@ bool MathOccluderOrderingTest(std::string&)
 	std::sort(sorted.begin(), sorted.end());
 	ORDERING_CHECK((sorted == std::vector<size_t>{ 0, 1, 2 }));
 #undef ORDERING_CHECK
+	return true;
+}
+
+/* The large occluders (see VisibilityLargeOccluderOrdering): the convex patches of an occluder, and the edges a patch hides
+from a source. */
+bool MathLargeOccluderTest(std::string&)
+{
+#define LARGE_CHECK(condition) if (!(condition)) { std::cout << "Error in line " << __LINE__ << ": " #condition << std::endl; return false; }
+	typedef VisibilityLargeOccluderOrdering Large;
+
+	// faces over a vertex array, with the neighbours given by the shared edges
+	auto makeFaces = [](const std::vector<MathVector3f>& vertices, const std::vector<std::array<int, 3>>& triangles)
+	{
+		std::vector<SilhouetteMeshFace> faces(triangles.size(), SilhouetteMeshFace(3));
+		for (size_t t = 0; t < triangles.size(); t++)
+		{
+			for (int k = 0; k < 3; k++)
+			{
+				faces[t].setVertex(k, vertices.data() + triangles[t][k]);
+			}
+		}
+		for (size_t t = 0; t < triangles.size(); t++)
+		{
+			for (int k = 0; k < 3; k++)
+			{
+				const int a = triangles[t][k], b = triangles[t][(k + 1) % 3];
+				for (size_t u = 0; u < triangles.size(); u++)
+				{
+					for (int j = 0; u != t && j < 3; j++)
+					{
+						if (triangles[u][j] == b && triangles[u][(j + 1) % 3] == a)
+						{
+							faces[t].setNeighbour(k, int(u));
+						}
+					}
+				}
+			}
+		}
+		return faces;
+	};
+
+	{//a unit square of two triangles is one patch; an L of three squares is not one convex patch
+		const std::vector<MathVector3f> square = { MathVector3f(0, 0, 0), MathVector3f(1, 0, 0), MathVector3f(1, 1, 0), MathVector3f(0, 1, 0) };
+		const std::vector<SilhouetteMeshFace> faces = makeFaces(square, { { 0, 1, 2 }, { 0, 2, 3 } });
+		const std::vector<VisibilityOccluderPatch> patches = Large::buildPatches(faces, 7);
+		LARGE_CHECK(patches.size() == 1);
+		LARGE_CHECK(patches[0].polygon.size() == 4);
+		LARGE_CHECK(patches[0].faces.size() == 2);
+		LARGE_CHECK(patches[0].geometryId == 7);
+
+		const std::vector<MathVector3f> l = { MathVector3f(0, 0, 0), MathVector3f(1, 0, 0), MathVector3f(2, 0, 0), MathVector3f(0, 1, 0),
+		                                      MathVector3f(1, 1, 0), MathVector3f(2, 1, 0), MathVector3f(0, 2, 0), MathVector3f(1, 2, 0) };
+		const std::vector<SilhouetteMeshFace> lFaces = makeFaces(l, { { 0, 1, 4 }, { 0, 4, 3 }, { 1, 2, 5 }, { 1, 5, 4 }, { 3, 4, 7 }, { 3, 7, 6 } });
+		const std::vector<VisibilityOccluderPatch> lPatches = Large::buildPatches(lFaces, 0);
+		LARGE_CHECK(lPatches.size() >= 2);
+		size_t covered = 0;
+		for (const auto& p : lPatches) covered += p.faces.size();
+		LARGE_CHECK(covered == 6);
+	}
+
+	{//the edges a square hides from a source square
+		const std::vector<MathVector3f> square = { MathVector3f(0, -1, -1), MathVector3f(0, 1, -1), MathVector3f(0, 1, 1), MathVector3f(0, -1, 1) };
+		const std::vector<SilhouetteMeshFace> faces = makeFaces(square, { { 0, 1, 2 }, { 0, 2, 3 } });
+		const VisibilityOccluderPatch patch = Large::buildPatches(faces, 0)[0];
+		const float light[] = { -1.0f, -0.2f, -0.2f, -1.0f, 0.2f, -0.2f, -1.0f, 0.2f, 0.2f, -1.0f, -0.2f, 0.2f };
+		const float receiver[] = { 3.0f, -0.2f, -0.2f, 3.0f, 0.2f, -0.2f, 3.0f, 0.2f, 0.2f, 3.0f, -0.2f, 0.2f };
+		const GeometryConvexPolygon source(light, 4);
+		const GeometryConvexPolygon other(receiver, 4);
+		const double margin = Large::cMargin;
+		// a short edge just behind the square, in its middle: hidden
+		LARGE_CHECK(Large::isHiddenFrom(MathVector3d(0.5, -0.1, 0.0), MathVector3d(0.5, 0.1, 0.0), patch, source, margin));
+		// an edge sticking out of the cone of the square: not hidden
+		LARGE_CHECK(!Large::isHiddenFrom(MathVector3d(0.5, -0.1, 0.0), MathVector3d(0.5, 3.0, 0.0), patch, source, margin));
+		// an edge in front of the square: not hidden
+		LARGE_CHECK(!Large::isHiddenFrom(MathVector3d(-0.5, -0.1, 0.0), MathVector3d(-0.5, 0.1, 0.0), patch, source, margin));
+		// an edge whose line from a corner of the source grazes the border of the square: not hidden (strict)
+		LARGE_CHECK(!Large::isHiddenFrom(MathVector3d(1.0, 1.8, 0.0), MathVector3d(1.0, 1.7, 0.0), patch, source, margin));
+		// an edge just in front of the light: the square is not between them, but it is between the edge and the receiver
+		LARGE_CHECK(!Large::isHiddenFrom(MathVector3d(-0.9, -0.1, 0.0), MathVector3d(-0.9, 0.1, 0.0), patch, source, margin));
+		LARGE_CHECK(Large::isHiddenFrom(MathVector3d(-0.9, -0.1, 0.0), MathVector3d(-0.9, 0.1, 0.0), patch, other, margin));
+	}
+#undef LARGE_CHECK
 	return true;
 }
