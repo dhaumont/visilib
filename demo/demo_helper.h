@@ -98,6 +98,7 @@ namespace visilibDemo
         VisibilityExactQueryConfiguration::PrecisionType precisionType = VisibilityExactQueryConfiguration::DOUBLE;
         bool detectApertureOnly = false;
         NormalizationType normalization = NO_NORMALIZATION;
+        VisibilityExactQueryConfiguration::OccluderOrderingType occluderOrdering = VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING; // the sequential solver
 
         static const char* normalizationName(NormalizationType aType)
         {

@@ -33,6 +33,8 @@ namespace visilib
 {
     /** @brief Configuration of a visibility query.*/
 
+    class VisibilityOccluderOrdering;
+
     struct VisibilityExactQueryConfiguration
     {
         /** @brief Arithmetic model presision  */
@@ -54,6 +56,17 @@ namespace visilib
             , LAZY_RATIONAL /**< @brief The values of GMP_RATIONAL, decided by double and MPFI intervals before the exact rationals (see MathLazyRational) */
 #endif
             , PRECISION_COUNT
+        };
+
+        /** @brief The order in which the sequential solver subtracts the occluders and their faces (see VisibilityOccluderOrdering)*/
+        enum OccluderOrderingType
+        {
+            GEOMETRY_ID_ORDERING,     /**< @brief The occluders by geometry id, the faces as the silhouettes give them (the order of before)*/
+            LIGHT_DISTANCE_ORDERING,  /**< @brief The closest to the plane of the light first*/
+            BEAM_AXIS_ORDERING,       /**< @brief The closest to the axis of the beam (the light center to the receiver center) first*/
+            APPARENT_SIZE_ORDERING,   /**< @brief The largest seen from the axis of the beam first*/
+            RANDOM_ORDERING,          /**< @brief A shuffle, reproducible from orderingSeed*/
+            OCCLUDER_ORDERING_COUNT
         };
 
         enum SolverType
@@ -83,6 +96,9 @@ namespace visilib
             infiniteReceiver = false;
             integerPredicates = false;
             simulationOfSimplicity = true;
+            occluderOrdering = GEOMETRY_ID_ORDERING;
+            orderingSeed = 0;
+            customOccluderOrdering = nullptr;
         }
 
         VisibilityExactQueryConfiguration(const VisibilityExactQueryConfiguration& other)
@@ -104,6 +120,9 @@ namespace visilib
             infiniteReceiver = other.infiniteReceiver;
             integerPredicates = other.integerPredicates;
             simulationOfSimplicity = other.simulationOfSimplicity;
+            occluderOrdering = other.occluderOrdering;
+            orderingSeed = other.orderingSeed;
+            customOccluderOrdering = other.customOccluderOrdering;
         }
 
         bool silhouetteOptimization;                  /**< @brief Use silhouette optimization*/
@@ -123,6 +142,9 @@ namespace visilib
         bool infiniteReceiver;                            /**< @brief Trace the shadows on the whole plane of the receiver, not only inside the receiver polygon (see computeShadowDiscontinuities)*/
         bool integerPredicates;                           /**< @brief Snap the occluders and the query polygons to an integer grid (MathIntegerGrid), so that the predicates between the input lines are exact: the geometry moves by at most half a step of the grid, about 2^-24 of the size of the scene*/
         bool simulationOfSimplicity;                      /**< @brief With an exact arithmetic (GMP_RATIONAL, LAZY_RATIONAL), decide the predicates of the CSG exactly and break their ties by Simulation of Simplicity (see MathSoS); off, the exact arithmetic still compares with the tolerance. Ignored by the other precisions and by a directional light*/
+        OccluderOrderingType occluderOrdering;            /**< @brief EXACT_SEQUENTIAL_SOLVER: the order the occluders and their faces are subtracted in (see VisibilityOccluderOrdering)*/
+        unsigned int orderingSeed;                        /**< @brief The seed of RANDOM_ORDERING*/
+        const VisibilityOccluderOrdering* customOccluderOrdering; /**< @brief EXACT_SEQUENTIAL_SOLVER: an ordering of the caller, which overrides occluderOrdering when set (the caller keeps it alive during the query)*/
     };
 
 

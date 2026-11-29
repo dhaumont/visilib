@@ -34,6 +34,7 @@ space are caught in a circle of includes otherwise. */
 #include "math_plucker_normalization.h"
 #include "math_sos.h"
 #include "shadow_containment.h"
+#include "visibility_occluder_ordering.h"
 
 #include "math_plucker_parallel_6.h"
 #include "plucker_polytope_builder.h"
@@ -1414,5 +1415,49 @@ bool MathLazyRationalTest(std::string&)
 	}
 #undef LAZY_CHECK
 #endif
+	return true;
+}
+
+/* The built-in occluder orderings of the sequential solver (see VisibilityOccluderOrdering), on three occluders placed by
+hand in a beam along x, from a light at x = -1 to a receiver at x = 1:
+- A on the axis, far from the light, small;
+- B off the axis, close to the light, small;
+- C close to the axis, in the middle, large. */
+bool MathOccluderOrderingTest(std::string&)
+{
+#define ORDERING_CHECK(condition) if (!(condition)) { std::cout << "Error in line " << __LINE__ << ": " #condition << std::endl; return false; }
+	const float light[] = { -1.0f, 0.0f, 0.2f, -1.0f, 0.2f, -0.1f, -1.0f, -0.2f, -0.1f };
+	const float receiver[] = { 1.0f, 0.0f, 0.2f, 1.0f, -0.2f, -0.1f, 1.0f, 0.2f, -0.1f };
+	GeometryConvexPolygon lightPolygon(light, 3);
+	GeometryConvexPolygon receiverPolygon(receiver, 3);
+	const VisibilityOrderingContext context{ &lightPolygon, &receiverPolygon, MathVector3d(-1.0, 0.0, 0.0), MathVector3d(1.0, 0.0, 0.0) };
+
+	const std::vector<VisibilityOccluderCandidate> candidates = {
+		{ 0, nullptr, MathVector3d(0.5, 0.0, 0.0), 0.1 },   // A
+		{ 1, nullptr, MathVector3d(-0.5, 0.5, 0.0), 0.1 },  // B
+		{ 2, nullptr, MathVector3d(0.0, 0.2, 0.0), 0.3 } }; // C
+	auto order = [&](VisibilityExactQueryConfiguration::OccluderOrderingType aType, unsigned int aSeed)
+	{
+		std::vector<VisibilityOccluderCandidate> ordered = candidates;
+		makeOccluderOrdering(aType, aSeed)->orderOccluders(ordered, context);
+		std::vector<size_t> ids;
+		for (const auto& c : ordered) ids.push_back(c.geometryId);
+		return ids;
+	};
+
+	ORDERING_CHECK((order(VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING, 0) == std::vector<size_t>{ 0, 1, 2 }));
+	// distance to the light plane, less the radius: B 0.4, C 0.7, A 1.4
+	ORDERING_CHECK((order(VisibilityExactQueryConfiguration::LIGHT_DISTANCE_ORDERING, 0) == std::vector<size_t>{ 1, 2, 0 }));
+	// distance to the axis, less the radius: A 0, C 0 (A first: a tie keeps the order), B 0.4
+	ORDERING_CHECK((order(VisibilityExactQueryConfiguration::BEAM_AXIS_ORDERING, 0) == std::vector<size_t>{ 0, 2, 1 }));
+	// radius over the distance to the axis: A on the axis (unbounded), C 1.5, B 0.2
+	ORDERING_CHECK((order(VisibilityExactQueryConfiguration::APPARENT_SIZE_ORDERING, 0) == std::vector<size_t>{ 0, 2, 1 }));
+	// the random ordering: the same seed, the same order; a permutation of the three
+	const std::vector<size_t> shuffled = order(VisibilityExactQueryConfiguration::RANDOM_ORDERING, 7);
+	ORDERING_CHECK(shuffled == order(VisibilityExactQueryConfiguration::RANDOM_ORDERING, 7));
+	std::vector<size_t> sorted = shuffled;
+	std::sort(sorted.begin(), sorted.end());
+	ORDERING_CHECK((sorted == std::vector<size_t>{ 0, 1, 2 }));
+#undef ORDERING_CHECK
 	return true;
 }

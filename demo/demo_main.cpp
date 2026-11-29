@@ -123,6 +123,7 @@ namespace visilibDemo
             config.directionalLight = mDemoConfiguration.directionalLight;
             config.precision = mDemoConfiguration.precisionType;
             config.solverType = mDemoConfiguration.solverType;
+            config.occluderOrdering = mDemoConfiguration.occluderOrdering;
             config.detectApertureOnly = mDemoConfiguration.detectApertureOnly;
             config.tolerance = mDemoConfiguration.tolerance;
             config.confidenceValue = mDemoConfiguration.confidenceValue;
@@ -331,6 +332,12 @@ namespace visilibDemo
                 int solverType = mDemoConfiguration.solverType;
                 forceDisplay |= ImGui::Combo("Solver type", &solverType, solver_type, IM_ARRAYSIZE(solver_type));
                 mDemoConfiguration.solverType = (VisibilityExactQueryConfiguration::SolverType)solverType;
+
+                // the order the sequential solver subtracts the occluders and their faces in
+                const char* ordering_items[] = { "Geometry id", "Closest to the light", "Closest to the beam axis", "Largest apparent size", "Random" };
+                int ordering = int(mDemoConfiguration.occluderOrdering);
+                forceDisplay |= ImGui::Combo("Occluder ordering", &ordering, ordering_items, IM_ARRAYSIZE(ordering_items));
+                mDemoConfiguration.occluderOrdering = (VisibilityExactQueryConfiguration::OccluderOrderingType)ordering;
 #if EMBREE
                 if (ImGui::Checkbox("embree ray tracing", mDemoConfiguration.embree)) {
                     initScene(mDemoConfiguration.sceneIndex);

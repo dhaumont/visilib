@@ -28,6 +28,8 @@ bool MathIntegerPredicateTest(std::string&);
 bool MathNormalizationTest(std::string&);
 bool MathSimulationOfSimplicityTest(std::string&);
 bool MathLazyRationalTest(std::string&);
+bool MathOccluderOrderingTest(std::string&);
+bool SolverOrderingTest(std::string&);
 bool testConfiguration(bool& retflag);
 bool VisibilityTest(std::string&);
 bool DirectionalVisibilityTest(std::string&);

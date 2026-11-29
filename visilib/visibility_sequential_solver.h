@@ -36,6 +36,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "plucker_polytope_complex.h"
 #include "plucker_polytope_splitter.h"
 #include "visibility_exact_query.h"
+#include "visibility_occluder_ordering.h"
 #include "silhouette.h"
 #include <fstream>
 #include <sstream>
@@ -172,6 +173,12 @@ namespace visilib
         predicate: a face no line of the beam touches cannot decide anything for any cell, and
         the arrangement keeps the planes of every face it does cast. */
         std::unordered_set<const SilhouetteMeshFace *> mUnreachableFaces;
+
+        /* The order the occluders and their faces are subtracted in (see VisibilityOccluderOrdering): the caller's, or
+        the built-in one the configuration names, and what it reads of the query. */
+        std::unique_ptr<VisibilityOccluderOrdering> mOwnedOrdering;
+        const VisibilityOccluderOrdering* mOrdering;
+        VisibilityOrderingContext mOrderingContext;
     };
 
     template <class P, class S>
@@ -184,6 +191,18 @@ namespace visilib
         /* How the representative line of a cell is found belongs to the query, not to the caller: the interface
         switches it to compare the two procedures, everything else runs the one the configuration asks for. */
         mOptimisedRepresentativeLine = mQuery->getConfiguration().optimisedRepresentativeLine;
+
+        const VisibilityExactQueryConfiguration& configuration = mQuery->getConfiguration();
+        if (configuration.customOccluderOrdering != nullptr)
+        {
+            mOrdering = configuration.customOccluderOrdering;
+        }
+        else
+        {
+            mOwnedOrdering = makeOccluderOrdering(configuration.occluderOrdering, configuration.orderingSeed);
+            mOrdering = mOwnedOrdering.get();
+        }
+        mOrderingContext = VisibilityOrderingContext{ nullptr, nullptr, MathVector3d::Zero(), MathVector3d::Zero() };
     }
 
     template <class P, class S>
@@ -556,29 +575,35 @@ namespace visilib
 
         earlyBlocked = false;
 
-        /* The pass walks the edges grouped by face when the shadows are there: the three
-        planes of a face then come one after the other, and a cell dies at the third of them
-        instead of living through the pass to be buried by the classification one by one.
-        Without shadows, the edges are taken as they were given. */
+        /* The pass walks the edges grouped by face: the three planes of a face then come one
+        after the other, and a cell dies at the third of them instead of living through the pass
+        to be buried by the classification one by one. The faces come in the order the occluder
+        ordering gives them (see VisibilityOccluderOrdering), by default the order they first
+        appear in among the edges; the edges of a face keep their order. */
+        (void)shadows;
+
+        std::vector<const SilhouetteMeshFace *> faces;
+        std::map<const SilhouetteMeshFace *, size_t> faceRank;
+        for (const SilhouetteEdge &edge : edges)
+        {
+            if (faceRank.insert(std::make_pair(edge.mFace, faces.size())).second)
+            {
+                faces.push_back(edge.mFace);
+            }
+        }
+        mOrdering->orderFaces(faces, mOrderingContext);
+        for (size_t f = 0; f < faces.size(); f++)
+        {
+            faceRank[faces[f]] = f;
+        }
 
         std::vector<size_t> orderedEdges(edges.size());
         for (size_t e = 0; e < orderedEdges.size(); e++)
         {
             orderedEdges[e] = e;
         }
-
-        if (!shadows.empty())
-        {
-            std::sort(orderedEdges.begin(), orderedEdges.end(),
-                      [&edges](size_t a, size_t b)
-                      {
-                          if (edges[a].mFace != edges[b].mFace)
-                          {
-                              return std::less<const SilhouetteMeshFace *>()(edges[a].mFace, edges[b].mFace);
-                          }
-                          return a < b;
-                      });
-        }
+        std::stable_sort(orderedEdges.begin(), orderedEdges.end(),
+                         [&](size_t a, size_t b) { return faceRank[edges[a].mFace] < faceRank[edges[b].mFace]; });
 
         for (size_t orderedIndex = 0; orderedIndex < orderedEdges.size(); orderedIndex++)
         {
@@ -911,6 +936,36 @@ namespace visilib
             myOccluders[(*iter)->getGeometryId()].push_back(*iter);
         }
 
+        /* The order the occluders are subtracted in (see VisibilityOccluderOrdering): each one described by the bounding
+        sphere of the vertices of its silhouette faces, read by the ordering with the two query polygons. */
+        mOrderingContext.light = VisibilitySolver<P, S>::mQuery->getQueryPolygon(0);
+        mOrderingContext.receiver = VisibilitySolver<P, S>::mQuery->getQueryPolygon(1);
+        mOrderingContext.lightCenter = MathGeometry::getGravityCenter(*mOrderingContext.light);
+        mOrderingContext.receiverCenter = MathGeometry::getGravityCenter(*mOrderingContext.receiver);
+
+        std::vector<VisibilityOccluderCandidate> myCandidates;
+        for (auto occluder = myOccluders.begin(); occluder != myOccluders.end(); occluder++)
+        {
+            MathVector3d minimum(1e300, 1e300, 1e300), maximum(-1e300, -1e300, -1e300);
+            for (Silhouette *patch : occluder->second)
+            {
+                for (const SilhouetteMeshFace &face : patch->getMeshFaces())
+                {
+                    for (size_t i = 0; i < face.getVertexCount(); i++)
+                    {
+                        const MathVector3f &v = face.getVertex(i);
+                        minimum = MathVector3d(std::min(minimum.x, double(v.x)), std::min(minimum.y, double(v.y)), std::min(minimum.z, double(v.z)));
+                        maximum = MathVector3d(std::max(maximum.x, double(v.x)), std::max(maximum.y, double(v.y)), std::max(maximum.z, double(v.z)));
+                    }
+                }
+            }
+            const bool empty = minimum.x > maximum.x;
+            const MathVector3d center = empty ? MathVector3d::Zero() : (minimum + maximum) * 0.5;
+            const double radius = empty ? 0.0 : (maximum - minimum).getNorm() * 0.5;
+            myCandidates.push_back(VisibilityOccluderCandidate{ occluder->first, &occluder->second, center, radius });
+        }
+        mOrdering->orderOccluders(myCandidates, mOrderingContext);
+
         /* The beam, kept whole: the cell the complex starts from is the set of lines through
         the two query polygons, and every cell the pass will cut is a piece of it. Held aside,
         it answers what a silhouette face can ever mean to this query, before the arrangement
@@ -922,7 +977,7 @@ namespace visilib
             beam = new PluckerPolytope<P>(*complex->getPolytope(0));
         }
 
-        for (auto occluder = myOccluders.begin(); occluder != myOccluders.end(); occluder++)
+        for (const VisibilityOccluderCandidate &candidate : myCandidates)
         {
             if (VisibilitySolver<P, S>::isTimedOut())
             {
@@ -931,7 +986,7 @@ namespace visilib
                 return FAILURE;
             }
 
-            std::vector<Silhouette*> &myPatches = occluder->second;
+            const std::vector<Silhouette*> &myPatches = *candidate.patches;
             Silhouette *mySilhouette = myPatches[0];
 
             std::vector<SilhouetteEdge> myEdges;

@@ -74,6 +74,7 @@ const TestDefinition cTests[] =
     { "MathNormalizationTest", &MathNormalizationTest },
     { "MathSimulationOfSimplicityTest", &MathSimulationOfSimplicityTest },
     { "MathLazyRationalTest", &MathLazyRationalTest },
+    { "MathOccluderOrderingTest", &MathOccluderOrderingTest },
     { "VisibilityTest", &VisibilityTest },
     { "DirectionalVisibilityTest", &DirectionalVisibilityTest },
     { "SolverConsistencyTest", &SolverConsistencyTest },
@@ -82,6 +83,7 @@ const TestDefinition cTests[] =
     { "SolverDegenerateTests", &SolverDegenerateTests },
     { "SolverModelTests", &SolverModelTests },
     { "SolverPrecisionTests", &SolverPrecisionTests },
+    { "SolverOrderingTest", &SolverOrderingTest },
     { "ShadowDiscontinuityTest", &ShadowDiscontinuityTest }
 };
 
