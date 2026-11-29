@@ -48,6 +48,14 @@ namespace visilib
         */
         PluckerPolytope<P>* build(GeometryConvexPolygon& a, GeometryConvexPolygon& b, PluckerPolyhedron<P>* polyhedron);
 
+        /** @brief The axis of the query, from the center of the first source to the center of the second, as the query
+        computed it once: the direction of the rays of a directional light. Without it, it is read from the polygons.*/
+        void setSourceAxis(const MathVector3d& anAxis)
+        {
+            mSourceAxis = anAxis;
+            mHasSourceAxis = true;
+        }
+
     private:
         /** @brief Add the edges of polygon a and b as hyperplanes of the polyhedron. The approximate normal is used when the polygon is degenerated */
         void addSourcePolygonEdgesAsHyperplanes(PluckerPolyhedron<P>* aPolyhedron, const GeometryConvexPolygon& aPolygon, bool clockWise, const MathVector3d& approximateNormal, VisibilityFeature::Kind aKind);
@@ -72,6 +80,8 @@ namespace visilib
         S mTolerance;         /** < @brief Tolerance used to compute the intersection with the Plucker quadric */
         VisibilityEventRegistry* mRegistry; /** < @brief Where the edges of the polygons are recorded, if any*/
         MathIntegerGrid mGrid;              /** < @brief The grid the polygons are snapped to: the lines through its points get exact predicates*/
+        MathVector3d mSourceAxis;           /** < @brief The axis of the query, when given (see setSourceAxis)*/
+        bool mHasSourceAxis = false;
 
         /** @brief Record in the polyhedron that the point anIndex is the line from a to b, when both are grid points*/
         void setInputLine(PluckerPolyhedron<P>* aPolyhedron, size_t anIndex, const MathVector3d& a, const MathVector3d& b)
@@ -283,10 +293,10 @@ namespace visilib
     template<class P, class S>
     inline void PluckerPolytopeBuilder<P, S>::addDirectionalScreenCell(PluckerPolytope<P>* polytope, GeometryConvexPolygon & a, GeometryConvexPolygon & b, PluckerPolyhedron<P> * aPolyhedron)
     {
-        // The light runs from the center of the first source to the center of the second.
+        // The light runs from the center of the first source to the center of the second: the axis of the query, when given.
         MathVector3d ga = MathGeometry::getGravityCenter(a);
         MathVector3d gb = MathGeometry::getGravityCenter(b);
-        MathVector3d d = gb - ga;
+        MathVector3d d = mHasSourceAxis ? mSourceAxis : gb - ga;
         V_ASSERT(!d.isZero(MathArithmetic<double>::Tolerance()));
 
         size_t countA = a.getVertexCount();

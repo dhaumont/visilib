@@ -621,6 +621,89 @@ namespace
     }
 }
 
+namespace
+{
+    /* The traces of the shadow discontinuities of a case file, as the demo computes them, as segments in 3D. */
+    bool traceCase(const std::string& aPath, VisibilityExactQueryConfiguration::PrecisionType aPrecision, std::vector<std::pair<MathVector3d, MathVector3d>>& traces)
+    {
+        DemoConfiguration c;
+        c.readConfig(aPath);
+        if (c.vertexCount0 == 0 || c.vertexCount1 == 0)
+        {
+            return false;
+        }
+        std::vector<float> v0, v1;
+        DemoHelper::generatePolygon(v0, c.vertexCount0, c.scaling0, c.phi - float(M_PI), c.globalScaling);
+        DemoHelper::generatePolygon(v1, c.vertexCount1, c.scaling1, c.phi, c.globalScaling);
+        auto meshContainer = DemoHelper::createScene(c.sceneIndex, c.globalScaling);
+        GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
+        VisibilityExactQueryConfiguration config;
+        config.precision = aPrecision;
+        config.directionalLight = c.directionalLight;
+        config.silhouetteOptimization = c.silhouetteOptimisation;
+        HelperVisualDebugger debugger;
+        debugger.getTimeout().setMaximumDuration(60.0);
+        debugger.setDisplayStatistics(false);
+        std::vector<ShadowDiscontinuityArc> arcs;
+        computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, arcs, config, &debugger);
+        for (const ShadowDiscontinuityArc& arc : arcs)
+        {
+            traces.push_back(std::make_pair(arc.toPoint3D(arc.mEndpoints[0]), arc.toPoint3D(arc.mEndpoints[1])));
+        }
+        delete occluderSet;
+        delete meshContainer;
+        return true;
+    }
+
+    /* Two cracked cubes seen along an axis by a directional light: the front and the back edges of each box, and the
+    diagonals of its faces, lie on the same lines of the screen across the rays. Changing only the size of the receiver
+    used to lose an edge of the outline (the cell along it recorded the hyperplane of a diagonal, whose group held none of
+    the edges of the outline): both sizes must trace the same outline, the eight edges of the two boxes, each once. */
+    bool checkDirectionalReceiverSize(std::string& message)
+    {
+        const std::string folder = DemoHelper::testCaseFolder() + "/";
+        const std::string small = folder + "degenerate_cracked_cubes__s4_4__sc0_582_0_757__phi0__eta0__gs1__f100__DP__finder__tol_1__ap0_01__cf0_99__dir1.json";
+        const std::string large = folder + "degenerate_cracked_cubes__s4_4__sc0_582_0_781__phi0__eta0__gs1__f100__DP__finder__tol_1__ap0_01__cf0_99__dir1.json";
+        bool ok = true;
+        for (VisibilityExactQueryConfiguration::PrecisionType precision : { VisibilityExactQueryConfiguration::DOUBLE
+#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+                                                                             , VisibilityExactQueryConfiguration::LAZY_RATIONAL
+#endif
+             })
+        {
+            std::vector<std::pair<MathVector3d, MathVector3d>> a, b;
+            if (!traceCase(small, precision, a) || !traceCase(large, precision, b))
+            {
+                message += "directional receiver size: case files missing\n";
+                return false;
+            }
+            // every trace of one size is a trace of the other, in either direction
+            auto contains = [](const std::vector<std::pair<MathVector3d, MathVector3d>>& set, const std::pair<MathVector3d, MathVector3d>& t)
+            {
+                for (const auto& u : set)
+                {
+                    const bool same = (u.first - t.first).getNorm() < 1e-6 && (u.second - t.second).getNorm() < 1e-6;
+                    const bool reversed = (u.first - t.second).getNorm() < 1e-6 && (u.second - t.first).getNorm() < 1e-6;
+                    if (same || reversed) return true;
+                }
+                return false;
+            };
+            size_t missing = 0;
+            for (const auto& t : a) missing += contains(b, t) ? 0 : 1;
+            for (const auto& t : b) missing += contains(a, t) ? 0 : 1;
+            const bool caseOk = a.size() == 8 && b.size() == 8 && missing == 0;
+            std::cout << "  directional receiver size" << (precision == VisibilityExactQueryConfiguration::DOUBLE ? "" : " exact") << ": arcs "
+                      << a.size() << " and " << b.size() << ", " << missing << " not in both" << (caseOk ? " OK" : " FAILED") << std::endl;
+            if (!caseOk)
+            {
+                message += "directional receiver size: the outline differs between the two receiver sizes\n";
+                ok = false;
+            }
+        }
+        return ok;
+    }
+}
+
 bool ShadowDiscontinuityTest(std::string& message)
 {
     const ShadowCase cases[] =
@@ -649,6 +732,8 @@ bool ShadowDiscontinuityTest(std::string& message)
     {
         ok = checkCase(c, message) && ok;
     }
+
+    ok = checkDirectionalReceiverSize(message) && ok;
 
     const DemoConfiguration::SCENE_TYPE planarScenes[] =
     {

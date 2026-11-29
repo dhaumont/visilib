@@ -66,16 +66,17 @@ namespace visilib
     class ShadowDiscontinuityExtractor
     {
     public:
-        /** @brief Prepare the extraction for aLight and aReceiver, the hyperplanes being described by aRegistry.*/
-        ShadowDiscontinuityExtractor(const VisibilityEventRegistry* aRegistry, const GeometryConvexPolygon& aLight, const GeometryConvexPolygon& aReceiver)
+        /** @brief Prepare the extraction for aLight and aReceiver, the hyperplanes being described by aRegistry; anAxis runs
+        from the center of the light to the center of the receiver (see VisibilityExactQuery_::mSourceAxis), the direction
+        of the rays of a directional light.*/
+        ShadowDiscontinuityExtractor(const VisibilityEventRegistry* aRegistry, const GeometryConvexPolygon& aLight, const GeometryConvexPolygon& aReceiver, const MathVector3d& anAxis)
             : mRegistry(aRegistry),
             mVisibleCellCount(0),
             mCandidateCount(0),
             mDegenerateCount(0)
         {
-            const MathVector3d lightCenter = MathGeometry::getGravityCenter(aLight);
             const MathVector3d receiverCenter = MathGeometry::getGravityCenter(aReceiver);
-            mOrientation = receiverCenter - lightCenter;
+            mOrientation = anAxis;
 
             MathVector3d axis = MathVector3d::X();
             if (aReceiver.getVertexCount() >= 2)
@@ -114,19 +115,8 @@ namespace visilib
                 sides[f.index] = f.sign;
             }
 
-            // the directional family: its rays all have the direction of any vertex of the cell
-            MathVector3d rayDirection = MathVector3d::Zero();
-            if constexpr (MathPluckerCellTraits<P>::cAllLinesReal)
-            {
-                if (!aPolytope->getVertices().empty())
-                {
-                    rayDirection = convert<MathVector3d>(aPolyhedron->get(*aPolytope->getVertices().begin()).getDirection());
-                    if (rayDirection.dot(mOrientation) < 0.0)
-                    {
-                        rayDirection *= -1.0;
-                    }
-                }
-            }
+            // the directional family: its rays have the direction of the axis of the query
+            const MathVector3d rayDirection = mOrientation;
 
             /* A line inside the cell: the sum of its vertices, each brought to a unit norm. Moving a line of an event a little
             towards it gives a free line of the cell next to the event (see addFreeRanges). */
@@ -227,7 +217,7 @@ namespace visilib
                 for (const auto& range : joined)
                 {
                     ShadowDiscontinuityArc arc;
-                    if (traceArc(record, range.first, range.second, arc))
+                    if (traceArc(record, range.first, range.second, arc) && !isDirectionalDuplicate(arc, arcs))
                     {
                         arcs.push_back(arc);
                     }
@@ -566,6 +556,13 @@ namespace visilib
             {
                 return; // the rays along the outline of the light or of the receiver
             }
+            /* An edge along the rays (within a sine of 1e-6: the direction of the rays is read from a cell, to the rounding
+            of its vertices) traces a point on the receiver, not a discontinuity. */
+            const MathVector3d edge = feature.mEndpoints[1] - feature.mEndpoints[0];
+            if (MathVector3d::cross(edge, aRayDirection).getSquaredNorm() <= 1e-12 * edge.getSquaredNorm() * aRayDirection.getSquaredNorm())
+            {
+                return;
+            }
             EventKey key = { double(ShadowDiscontinuityArc::DIRECTIONAL), double(aFeature) };
             auto iter = mEvents.find(key);
             if (iter == mEvents.end())
@@ -581,6 +578,33 @@ namespace visilib
                 iter = mEvents.insert(std::make_pair(key, record)).first;
             }
             iter->second.mFamily.getFreeIntervals(someFacets, cTolerance, iter->second.mRanges);
+        }
+
+        /** @brief Whether a directional arc traces the same segment as one already given, in either direction: the edges of
+        one line of the screen (see VisibilityEventRegistry::setProjection), the front and the back edge of a box seen
+        along an axis say, trace the same discontinuity.*/
+        static bool isDirectionalDuplicate(const ShadowDiscontinuityArc& anArc, const std::vector<ShadowDiscontinuityArc>& someArcs)
+        {
+            if (anArc.mEvent != ShadowDiscontinuityArc::DIRECTIONAL)
+            {
+                return false;
+            }
+            // the direction of the rays is read from a cell: the traces of the edges of one screen line agree to its rounding
+            const double tolerance = 1e-6 * (1.0 + anArc.mEndpoints[0].getNorm() + anArc.mEndpoints[1].getNorm());
+            for (const ShadowDiscontinuityArc& other : someArcs)
+            {
+                if (other.mEvent != ShadowDiscontinuityArc::DIRECTIONAL)
+                {
+                    continue;
+                }
+                const bool same = (other.mEndpoints[0] - anArc.mEndpoints[0]).getNorm() <= tolerance && (other.mEndpoints[1] - anArc.mEndpoints[1]).getNorm() <= tolerance;
+                const bool reversed = (other.mEndpoints[0] - anArc.mEndpoints[1]).getNorm() <= tolerance && (other.mEndpoints[1] - anArc.mEndpoints[0]).getNorm() <= tolerance;
+                if (same || reversed)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         static bool isCoplanar(const MathPlucker6d& a, const MathPlucker6d& b)

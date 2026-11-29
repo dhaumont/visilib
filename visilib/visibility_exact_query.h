@@ -310,6 +310,7 @@ namespace visilib
         PluckerPolytopeComplex<P>* mComplex;                   /**< @brief The polytope complex encoding the occlusion tree*/
         GeometryOccluderSet* mScene;                                         /**< @brief The scene containing the triangle mesh occluders*/
         GeometryConvexPolygon* mQueryPolygon[2];               /**< @brief The two convex polygonal sources*/
+        MathVector3d mSourceAxis;                              /**< @brief From the center of query polygon 0 to the center of query polygon 1, computed once with the polygons: the direction of the rays of a directional light*/
         HelperVisualDebugger* mDebugger;                             /**< @brief The visual debugging information of the query*/
         HelperStatisticCollector mStatistic;                   /**< @brief The statistics of the query*/
         SilhouetteProcessor* mSilhouetteProcessor;   /**< @brief The silhouette processor for silhouette optimization heuristic*/
@@ -496,6 +497,8 @@ namespace visilib
                 return FAILURE;
             }
         }
+        // the axis of the query, once: the separation of the polygons, and the direction of the rays of a directional light
+        mSourceAxis = MathGeometry::getGravityCenter(*mQueryPolygon[1]) - MathGeometry::getGravityCenter(*mQueryPolygon[0]);
 
         /* The normalization of the points of the query. The chart needs the source and the receiver well apart: each one
         lies on the positive side of the plane of the other after the clipping, and the chart normal is the one of the
@@ -522,7 +525,7 @@ namespace visilib
             {
                 double myMargin = 0.0;
                 myChartNormal = MathPluckerNormalization<P, S>::computeChartNormal(*mQueryPolygon[0], *mQueryPolygon[1], myMargin);
-                const double mySeparation = (MathGeometry::getGravityCenter(*mQueryPolygon[1]) - MathGeometry::getGravityCenter(*mQueryPolygon[0])).getNorm();
+                const double mySeparation = mSourceAxis.getNorm();
                 if (!(myMargin > 1e-6 * mySeparation))
                 {
                     // the hypersphere, or nothing in the rationals of the symbolic perturbation
@@ -536,6 +539,12 @@ namespace visilib
 
         mShadowDiscontinuities.clear();
         mEventRegistry.clear();
+        if (mConfiguration.directionalLight)
+        {
+            // the rays run along the axis of the query: the edges are grouped by their trace on the screen across them (see
+            // VisibilityEventRegistry::setProjection)
+            mEventRegistry.setProjection(mSourceAxis);
+        }
         delete mShadowExtractor;
         mShadowExtractor = nullptr;
         if (mConfiguration.computeShadowDiscontinuities)
@@ -552,7 +561,7 @@ namespace visilib
             }
             else
             {
-                mShadowExtractor = new ShadowDiscontinuityExtractor<P, S>(&mEventRegistry, *mQueryPolygon[0], *mQueryPolygon[1]);
+                mShadowExtractor = new ShadowDiscontinuityExtractor<P, S>(&mEventRegistry, *mQueryPolygon[0], *mQueryPolygon[1], mSourceAxis);
             }
         }
 
@@ -590,6 +599,7 @@ namespace visilib
                 HelperScopedTimer timerBuild(&mStatistic, POLYTOPE_BUILD);
 
                 PluckerPolytopeBuilder<P, S> builder(mNormalization, mTolerance, mShadowExtractor != nullptr ? &mEventRegistry : nullptr, mScene->getGrid());
+                builder.setSourceAxis(mSourceAxis);
                 PluckerPolytope<P>* myPolytope = builder.build(*mQueryPolygon[0], *mQueryPolygon[1], getComplex()->getPolyhedron());
                 getComplex()->appendPolytope(myPolytope);
             }

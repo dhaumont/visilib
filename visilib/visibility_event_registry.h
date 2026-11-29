@@ -48,12 +48,24 @@ namespace visilib
 
         void clear()
         {
+            mProjection = MathVector3d::Zero();
             mFeatures.clear();
             mHyperplanes.clear();
             mFeatureOfHyperplane.clear();
             mFeatureOfEdge.clear();
             mGroupOfFeature.clear();
             mGroups.clear();
+        }
+
+        /** @brief For a directional light: the direction of its rays. Two edges whose projections along it lie on one line of
+        the screen (the plane across the rays) carry the same constraint on the rays, whatever their depth: the front and
+        back edges of a box seen along an axis, the diagonal of a face parallel to the rays. Their hyperplanes are not the
+        same point of the space (they carry the 3D edge, see MathPluckerParallel6::throughEdge), and a cell bounded by one
+        of them is bounded by all: they are gathered in one group, as the collinear edges of the general space are, so
+        that an event is read on every one of them. Zero (the default) keeps the grouping by 3D line.*/
+        void setProjection(const MathVector3d& aDirection)
+        {
+            mProjection = aDirection;
         }
 
         /** @brief Record that the hyperplane anIndex carries aFeature. Return the feature id.*/
@@ -142,7 +154,7 @@ namespace visilib
             {
                 for (size_t other = 0; other < id; other++)
                 {
-                    if (mFeatures[other].mKind == VisibilityFeature::OCCLUDER_EDGE && isCollinear(mFeatures[other], aFeature))
+                    if (mFeatures[other].mKind == VisibilityFeature::OCCLUDER_EDGE && isCollinear(project(mFeatures[other]), project(aFeature)))
                     {
                         group = mGroupOfFeature[other];
                         break;
@@ -156,6 +168,23 @@ namespace visilib
             mGroups[group].push_back(id);
             mGroupOfFeature.push_back(group);
             return id;
+        }
+
+        /** @brief The edge projected along the direction of the rays onto the screen through the origin (see setProjection),
+        or the edge itself when there is none.*/
+        VisibilityFeature project(const VisibilityFeature& aFeature) const
+        {
+            const double length = mProjection.getSquaredNorm();
+            if (!(length > 0.0))
+            {
+                return aFeature;
+            }
+            VisibilityFeature projected = aFeature;
+            for (int i = 0; i < 2; i++)
+            {
+                projected.mEndpoints[i] = aFeature.mEndpoints[i] - mProjection * (aFeature.mEndpoints[i].dot(mProjection) / length);
+            }
+            return projected;
         }
 
         /** @brief Whether both endpoints of b lie on the line of a, within a relative tolerance of the length of a.*/
@@ -180,6 +209,7 @@ namespace visilib
 
         static constexpr double cCollinearTolerance = 1e-6; /**< @brief The distance, relative to the length, under which a point is on a line*/
 
+        MathVector3d mProjection = MathVector3d::Zero();           /**< @brief The direction of the rays of a directional light, or zero (see setProjection)*/
         std::vector<VisibilityFeature> mFeatures;                  /**< @brief The distinct edges, by feature id*/
         std::vector<size_t> mHyperplanes;                          /**< @brief The registered hyperplane indices*/
         std::unordered_map<size_t, size_t> mFeatureOfHyperplane;   /**< @brief The feature id of each registered hyperplane*/
