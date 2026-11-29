@@ -153,6 +153,16 @@ namespace visilib
         exactly a real line, with the orientation of aLine. Otherwise the line is converted as it is.*/
         template<class P, class S> static P toRealLine(const MathPlucker6d& aLine);
 
+        /** @brief toRealLine, for a flat cell: a line that also lies exactly in the planes the whole cell lies in.
+
+        Such a plane (a facet of sign 0) is the hyperplane of a real line l, an edge of a source of fewer than three
+        vertices say (the cell of a segment receiver holds only lines meeting the segment): a line lies in it when it
+        meets l. With one or two of them, the line is built through exact points of l1 (and l2), the points closest to
+        aLine, and through a point of aLine otherwise: it meets them exactly, and it is exactly real. Without, or with
+        more (the lines through a point, which the exact sum of the vertices already gives), it is toRealLine.*/
+        template<class P, class S> static P toRealLineIn(const MathPlucker6d& aLine, PluckerPolyhedron<P>* aPolyhedron,
+                                                       const std::vector<typename PluckerPolytope<P>::CellFacet>& someFacets);
+
         /** @brief  Get the 3D anchor point of a Plucker point
 
          p105 Jiry Bittner's PHD Thesis
@@ -472,6 +482,95 @@ namespace visilib
             }
         }
         return convert<P>(aLine);
+    }
+
+    template<class P, class S>
+    inline P MathGeometry::toRealLineIn(const MathPlucker6d& aLine, PluckerPolyhedron<P>* aPolyhedron,
+                                        const std::vector<typename PluckerPolytope<P>::CellFacet>& someFacets)
+    {
+        if constexpr (MathIsExact<S>::value && std::is_same<P, MathPlucker6<S>>::value)
+        {
+            std::vector<size_t> flats;
+            for (const auto& facet : someFacets)
+            {
+                if (facet.sign == 0.0)
+                {
+                    flats.push_back(facet.index);
+                }
+            }
+            const MathVector3d dx = aLine.getDirection();
+            const double lengthX = dx.getSquaredNorm();
+            if (flats.empty() || flats.size() > 2 || !(lengthX > 0.0))
+            {
+                return toRealLine<P, S>(aLine);
+            }
+            const MathVector3d px = MathVector3d::cross(dx, aLine.getLocation()) * (1.0 / lengthX);
+
+            /* The exact point of the line of the hyperplane anIndex closest to aLine, and the parameter of the point of
+            aLine closest to it.*/
+            auto pointOn = [&](size_t anIndex, MathVector3_<S>& aPoint, double& t)
+            {
+                const P& l = aPolyhedron->get(anIndex);
+                const MathVector3_<S>& d = l.getDirection();
+                const S dd = d.dot(d);
+                if (getExactSign(dd) == 0)
+                {
+                    return false;
+                }
+                const MathVector3_<S> base = MathVector3_<S>::cross(d, l.getLocation()) * (S(1.0) / dd);
+                const MathVector3d dl = convert<MathVector3d>(d);
+                const MathVector3d bl = convert<MathVector3d>(base);
+                const MathVector3d w = bl - px;
+                const double a = dl.dot(dl), b = dl.dot(dx), c = dx.dot(dx), e1 = dl.dot(w), e2 = dx.dot(w);
+                const double denominator = a * c - b * b;
+                double s = -e1 / a;
+                t = 0.0;
+                if (std::fabs(denominator) > 1e-12 * a * c)
+                {
+                    s = (b * e2 - c * e1) / denominator;
+                    t = (a * e2 - b * e1) / denominator;
+                }
+                aPoint = base + d * S(s);
+                return true;
+            };
+
+            MathVector3_<S> a, b;
+            double ta = 0.0, tb = 0.0;
+            if (!pointOn(flats[0], a, ta))
+            {
+                return toRealLine<P, S>(aLine);
+            }
+            if (flats.size() == 2)
+            {
+                if (!pointOn(flats[1], b, tb))
+                {
+                    return toRealLine<P, S>(aLine);
+                }
+            }
+            else
+            {
+                // a point of aLine one direction away from where it passes the line l
+                b = convert<MathVector3_<S>>(px + dx * (ta + 1.0));
+            }
+            MathVector3_<S> direction = b - a;
+            if (getExactSign(direction.dot(direction)) == 0)
+            {
+                return toRealLine<P, S>(aLine);
+            }
+            if (convert<MathVector3d>(direction).dot(dx) < 0.0)
+            {
+                std::swap(a, b);
+                direction = b - a;
+            }
+            const MathVector3_<S> location = MathVector3_<S>::cross(a, b);
+            return P(direction.x, direction.y, direction.z, location.x, location.y, location.z);
+        }
+        else
+        {
+            (void)aPolyhedron;
+            (void)someFacets;
+            return toRealLine<P, S>(aLine);
+        }
     }
 
     template<>
@@ -1410,8 +1509,15 @@ namespace visilib
             }
         }
 
+        /* The facets describe the cell the line is checked in: they are read once here, and the same list goes
+        to the verification and, should it come to it, to the walk.*/
+        std::vector<typename PluckerPolytope<P>::CellFacet> facets;
+        bool flat = false;
+        polytope->getCellFacets(polyhedron, tolerance, facets, flat);
+
         /* In an exact arithmetic, the projection is made in double (a square root has no exact value) and the line is
-        built again exactly real (see toRealLine): it is checked exactly in the cell below. */
+        built again exactly real, and in the planes a flat cell lies in (see toRealLineIn): it is checked exactly in the
+        cell below. */
         P myGravityCenterReal = P::Zero();
         if constexpr (MathIsExact<S>::value && std::is_same<P, MathPlucker6<S>>::value)
         {
@@ -1429,7 +1535,7 @@ namespace visilib
             }
             else
             {
-                myGravityCenterReal = toRealLine<P, S>(getProjectionOnQuadric<MathPlucker6d, double>(convert<MathPlucker6d>(myGravityCenterImaginary)));
+                myGravityCenterReal = toRealLineIn<P, S>(getProjectionOnQuadric<MathPlucker6d, double>(convert<MathPlucker6d>(myGravityCenterImaginary)), polyhedron, facets);
             }
         }
         else
@@ -1437,12 +1543,6 @@ namespace visilib
             myGravityCenterReal = getProjectionOnQuadric<P, S>(myGravityCenterImaginary);
         }
         V_ASSERT(MathPredicates::getQuadricRelativePosition(myGravityCenterReal, tolerance) == ON_BOUNDARY);
-
-        /* The facets describe the cell the line is checked in: they are read once here, and the same list goes
-        to the verification and, should it come to it, to the walk.*/
-        std::vector<typename PluckerPolytope<P>::CellFacet> facets;
-        bool flat = false;
-        polytope->getCellFacets(polyhedron, tolerance, facets, flat);
 
         RepresentativeLine<P> result = verifyRepresentativeLine<P, S>(myGravityCenterReal, polyhedron, tolerance, facets);
         result.direct = true;
@@ -1557,7 +1657,7 @@ namespace visilib
 
         /* The walk took over where the first step failed, so the two steps do not answer the same thing here: the
         direct flag tells the statistics that only the second one can be taken for the cell.*/
-        RepresentativeLine<P> walked = verifyRepresentativeLine<P, S>(toRealLine<P, S>(x), polyhedron, tolerance, facets);
+        RepresentativeLine<P> walked = verifyRepresentativeLine<P, S>(toRealLineIn<P, S>(x, polyhedron, facets), polyhedron, tolerance, facets);
         walked.direct = false;
 
         if (walked.insideCell) return walked;
@@ -1579,7 +1679,7 @@ namespace visilib
             P line = polytope->getExtremalStabbingLine(i);
             if constexpr (MathIsExact<S>::value && std::is_same<P, MathPlucker6<S>>::value)
             {
-                line = toRealLine<P, S>(convert<MathPlucker6d>(line));
+                line = toRealLineIn<P, S>(convert<MathPlucker6d>(line), polyhedron, facets);
             }
             const RepresentativeLine<P> candidate = verifyRepresentativeLine<P, S>(line, polyhedron, tolerance, facets);
 
