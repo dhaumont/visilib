@@ -131,7 +131,11 @@ namespace visilib
         template<class S> bool removeCollapsedEdges(PluckerPolyhedron<P>* polyhedron, S Tolerance, HelperStatisticCollector* aStatistic = nullptr);
 
 
-        /** @brief Compute the extremal stabbing lines of the polytope*/
+        /** @brief Compute the extremal stabbing lines of the polytope.
+
+        They are where the edges cross the quadric: roots of quadratics, square roots that have no exact value in an
+        exact arithmetic. They are approximate there, and only output (the stabbing lines) or candidates (made real before
+        they are checked, see MathGeometry::toRealLine): never a decision of the CSG.*/
         template<class S> void computeExtremalStabbingLines(PluckerPolyhedron<P>* polyhedron, S Tolerance);
 
 
@@ -715,18 +719,13 @@ namespace visilib
                     bool crosses = false;
                     if constexpr (MathSoSSupported<P, S>::value)
                     {
-                        if (polyhedron->isSymbolic())
+                        /* An exact arithmetic, with or without the perturbation: the decision by exact comparisons, with no
+                        square root (the roots of the quadratic have no exact value, and nothing is taken for zero). */
+                        bool tangent = false;
+                        crosses = MathSoS<P, S>::edgeCrossesQuadric(v1, v2, p1, p2, tangent);
+                        if (tangent && aStatistic != nullptr)
                         {
-                            bool tangent = false;
-                            crosses = MathSoS<P, S>::edgeCrossesQuadric(v1, v2, p1, p2, tangent);
-                            if (tangent && aStatistic != nullptr)
-                            {
-                                aStatistic->inc(SOS_TANGENCY_COUNT);
-                            }
-                        }
-                        else
-                        {
-                            crosses = MathGeometry::hasPluckerEdgeWithQuadricIntersection(v1, v2, p1, p2, tolerance);
+                            aStatistic->inc(SOS_TANGENCY_COUNT);
                         }
                     }
                     else

@@ -145,6 +145,14 @@ namespace visilib
         never take of a family the pair constructor of the general point. */
         template<class P> static P createEdgeFromPoints(const MathVector3d& a, const MathVector3d& b);
 
+        /** @brief A line of the arithmetic close to a line in double, and real: exactly on the Plucker quadric.
+
+        In an exact arithmetic, a line converted from double coordinates is on the quadric only to the rounding of
+        the double, and nothing is taken for zero there (the tolerance is 0): the line is built again from two points
+        of it, its point closest to the origin and that point moved by its direction, whose Plucker coordinates are
+        exactly a real line, with the orientation of aLine. Otherwise the line is converted as it is.*/
+        template<class P, class S> static P toRealLine(const MathPlucker6d& aLine);
+
         /** @brief  Get the 3D anchor point of a Plucker point
 
          p105 Jiry Bittner's PHD Thesis
@@ -447,6 +455,23 @@ namespace visilib
     inline P MathGeometry::createEdgeFromPoints(const MathVector3d& a, const MathVector3d& b)
     {
         return PluckerEdgeCarrier<P>::fromPoints(a, b);
+    }
+
+    template<class P, class S>
+    inline P MathGeometry::toRealLine(const MathPlucker6d& aLine)
+    {
+        if constexpr (MathIsExact<S>::value && std::is_same<P, MathPlucker6<S>>::value)
+        {
+            const MathVector3d d = aLine.getDirection();
+            const double length = d.getSquaredNorm();
+            if (length > 0.0)
+            {
+                // the location is p x d for every point p of the line (see MathPlucker6): d x m / |d|^2 is its point closest to the origin
+                const MathVector3d p = MathVector3d::cross(d, aLine.getLocation()) * (1.0 / length);
+                return P(p, p + d);
+            }
+        }
+        return convert<P>(aLine);
     }
 
     template<>
@@ -1385,7 +1410,32 @@ namespace visilib
             }
         }
 
-        P myGravityCenterReal = getProjectionOnQuadric<P, S>(myGravityCenterImaginary);
+        /* In an exact arithmetic, the projection is made in double (a square root has no exact value) and the line is
+        built again exactly real (see toRealLine): it is checked exactly in the cell below. */
+        P myGravityCenterReal = P::Zero();
+        if constexpr (MathIsExact<S>::value && std::is_same<P, MathPlucker6<S>>::value)
+        {
+            /* The sum of the vertices, exactly: when it is a real line already, it is taken as it is. It is the case of
+            the flat cells, every line of which passes through a point (a point source, a vertex of the scene): any
+            combination of them passes through it too, and a line rebuilt from double coordinates would miss the point. */
+            P myExactCenter = P::Zero();
+            for (auto iter = myVertices.begin(); iter != myVertices.end(); iter++)
+            {
+                myExactCenter += polyhedron->get(*iter);
+            }
+            if (getExactSign(myExactCenter.dot(myExactCenter)) == 0 && !myExactCenter.isZero(S(0.0)))
+            {
+                myGravityCenterReal = myExactCenter;
+            }
+            else
+            {
+                myGravityCenterReal = toRealLine<P, S>(getProjectionOnQuadric<MathPlucker6d, double>(convert<MathPlucker6d>(myGravityCenterImaginary)));
+            }
+        }
+        else
+        {
+            myGravityCenterReal = getProjectionOnQuadric<P, S>(myGravityCenterImaginary);
+        }
         V_ASSERT(MathPredicates::getQuadricRelativePosition(myGravityCenterReal, tolerance) == ON_BOUNDARY);
 
         /* The facets describe the cell the line is checked in: they are read once here, and the same list goes
@@ -1507,7 +1557,7 @@ namespace visilib
 
         /* The walk took over where the first step failed, so the two steps do not answer the same thing here: the
         direct flag tells the statistics that only the second one can be taken for the cell.*/
-        RepresentativeLine<P> walked = verifyRepresentativeLine<P, S>(convert<P>(x), polyhedron, tolerance, facets);
+        RepresentativeLine<P> walked = verifyRepresentativeLine<P, S>(toRealLine<P, S>(x), polyhedron, tolerance, facets);
         walked.direct = false;
 
         if (walked.insideCell) return walked;
@@ -1525,7 +1575,13 @@ namespace visilib
 
         for (size_t i = 0; i < polytope->getExtremalStabbingLinesCount(); i++)
         {
-            const RepresentativeLine<P> candidate = verifyRepresentativeLine<P, S>(polytope->getExtremalStabbingLine(i), polyhedron, tolerance, facets);
+            // an extremal stabbing line comes from a square root: in an exact arithmetic it is made real first (see toRealLine)
+            P line = polytope->getExtremalStabbingLine(i);
+            if constexpr (MathIsExact<S>::value && std::is_same<P, MathPlucker6<S>>::value)
+            {
+                line = toRealLine<P, S>(convert<MathPlucker6d>(line));
+            }
+            const RepresentativeLine<P> candidate = verifyRepresentativeLine<P, S>(line, polyhedron, tolerance, facets);
 
             if (candidate.onQuadric && candidate.margin > best.margin) best = candidate;
         }

@@ -1545,3 +1545,72 @@ bool MathLargeOccluderTest(std::string&)
 #undef LARGE_CHECK
 	return true;
 }
+
+/* The exact arithmetics have no tolerance: every sign is exact, and every line they decide with is exactly real.
+- the tolerance of GMP rational and of the lazy rational is 0, and the query uses 0 whatever the configuration asks;
+- toRealLine turns a double line into an exactly real line of the arithmetic, close to it;
+- the representative line of the initial cell of two triangles is exactly on the quadric and inside the cell. */
+template<class Q>
+static bool checkExactTolerance(const char* aName)
+{
+#define EXACT_CHECK(condition) if (!(condition)) { std::cout << "Error in line " << __LINE__ << " (" << aName << "): " #condition << std::endl; return false; }
+	typedef MathPlucker6<Q> L;
+	EXACT_CHECK(getExactSign(MathArithmetic<Q>::Tolerance()) == 0);
+	VisibilityExactQueryConfiguration configuration;
+	configuration.tolerance = 1e-3;
+	EXACT_CHECK(getExactSign(getComputationTolerance<Q>(configuration)) == 0);
+
+	{//toRealLine: exactly real, and close to the double line
+		srand(23);
+		auto r = []() { return rand() / (double)RAND_MAX - 0.5; };
+		for (int k = 0; k < 100; k++)
+		{
+			const MathPlucker6d line(MathVector3d(r(), r(), r()), MathVector3d(r(), r(), r()));
+			const L real = MathGeometry::toRealLine<L, Q>(line);
+			EXACT_CHECK(getExactSign(real.dot(real)) == 0);
+			const MathPlucker6d back = convert<MathPlucker6d>(real);
+			EXACT_CHECK((back.getDirection() - line.getDirection()).getNorm() < 1e-12);
+			EXACT_CHECK((back.getLocation() - line.getLocation()).getNorm() < 1e-12);
+		}
+	}
+
+	{//the representative line of a cell: exactly real, inside the cell
+		const float light[] = { -1.0f, 0.0f, 0.3f, -1.0f, 0.26f, -0.15f, -1.0f, -0.26f, -0.15f };
+		const float receiver[] = { 1.0f, 0.0f, 0.3f, 1.0f, -0.26f, -0.15f, 1.0f, 0.26f, -0.15f };
+		GeometryConvexPolygon lightPolygon(light, 3);
+		GeometryConvexPolygon receiverPolygon(receiver, 3);
+		PluckerPolyhedron<L> polyhedron;
+		const Q tolerance = MathArithmetic<Q>::Tolerance();
+		PluckerPolytopeBuilder<L, Q> builder(MathPluckerNormalization<L, Q>(), tolerance);
+		PluckerPolytope<L>* polytope = builder.build(lightPolygon, receiverPolygon, &polyhedron);
+		polytope->computeEdgesIntersectingQuadric(&polyhedron, tolerance);
+		EXACT_CHECK(polytope->containsRealLines());
+		for (bool optimised : { false, true })
+		{
+			const RepresentativeLine<L> representative = MathGeometry::representativeLine<L, Q>(polytope, &polyhedron, tolerance, optimised);
+			EXACT_CHECK(getExactSign(representative.line.dot(representative.line)) == 0);
+			EXACT_CHECK(representative.onQuadric);
+			EXACT_CHECK(representative.insideCell);
+		}
+		delete polytope;
+	}
+#undef EXACT_CHECK
+	return true;
+}
+
+bool MathExactToleranceTest(std::string&)
+{
+#ifdef ENABLE_GMP
+	if (!checkExactTolerance<MathGmpRational>("GMP rational"))
+	{
+		return false;
+	}
+#endif
+#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+	if (!checkExactTolerance<MathLazyRational>("lazy rational"))
+	{
+		return false;
+	}
+#endif
+	return true;
+}

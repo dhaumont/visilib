@@ -113,9 +113,10 @@ namespace visilib
        int precision(MathArithmetic<MathGmpFloat>::validDecimalsCount()-1);
        return pow(basis, -precision);
     }
+    /* The rationals are exact: a value is zero or it is not, and nothing is taken for zero (see MathIsExact).*/
     template<> inline MathGmpRational MathArithmetic<MathGmpRational>::Tolerance()
     {
-      return  MathGmpRational(1e-200);
+      return  MathGmpRational(0.0);
     }
 #endif
 #ifdef ENABLE_MPFR
@@ -389,7 +390,7 @@ namespace visilib
     /* The lazy exact rational: the values of GMP rational, decided by intervals first (see MathLazyRational).*/
     template<> inline MathLazyRational MathArithmetic<MathLazyRational>::Tolerance()
     {
-        return MathLazyRational(1e-200);
+        return MathLazyRational(0.0);
     }
     template <> inline int MathArithmetic<MathLazyRational>::bitsCount()
     {

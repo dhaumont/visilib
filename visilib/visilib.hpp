@@ -35,6 +35,11 @@ using namespace visilib;
  template<class S>
  S getComputationTolerance(const VisibilityExactQueryConfiguration& configuration)
  {
+     // an exact arithmetic decides every sign exactly: no tolerance, whatever the configuration asks
+     if constexpr (MathIsExact<S>::value)
+     {
+         return S(0.0);
+     }
      if (configuration.tolerance == -1)
      {
         return MathArithmetic<S>::Tolerance();

@@ -515,9 +515,13 @@ namespace visilib
 
         {
             NormalizationType myType = mConfiguration.normalization;
-            if (mySymbolic && myType == HYPERSPHERE_NORMALIZATION)
+            /* An exact arithmetic (with or without the symbolic perturbation) has no square root: the hypersphere would put
+            the points on the sphere only to the rounding of an approximate root, and nothing is taken for zero there (the
+            tolerance is 0). The chart, a division, takes its place; failing it, no normalization. */
+            const bool myExact = MathIsExact<S>::value;
+            if (myExact && myType == HYPERSPHERE_NORMALIZATION)
             {
-                std::cerr << "Simulation of Simplicity: the hypersphere normalization needs a square root, the chart is used instead" << std::endl;
+                std::cerr << "Exact arithmetic: the hypersphere normalization needs a square root, the chart is used instead" << std::endl;
                 myType = CHART_NORMALIZATION;
             }
             MathVector3_<S> myChartNormal = MathVector3_<S>::Zero();
@@ -528,10 +532,10 @@ namespace visilib
                 const double mySeparation = mSourceAxis.getNorm();
                 if (!(myMargin > 1e-6 * mySeparation))
                 {
-                    // the hypersphere, or nothing in the rationals of the symbolic perturbation
-                    myType = mySymbolic ? NO_NORMALIZATION : HYPERSPHERE_NORMALIZATION;
+                    // the hypersphere, or nothing in an exact arithmetic
+                    myType = myExact ? NO_NORMALIZATION : HYPERSPHERE_NORMALIZATION;
                     std::cerr << "Chart normalization: the source and the receiver are too close to their planes (margin " << myMargin
-                              << "), falling back to " << (mySymbolic ? "no normalization" : "the hypersphere") << std::endl;
+                              << "), falling back to " << (myExact ? "no normalization" : "the hypersphere") << std::endl;
                 }
             }
             mNormalization = MathPluckerNormalization<P, S>(myType, myChartNormal);

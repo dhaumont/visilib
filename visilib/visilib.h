@@ -137,7 +137,7 @@ namespace visilib
         PrecisionType precision;                      /**< @brief Arithmetic model precision t*/
         bool detectApertureOnly;                      /**< @brief Stop the query as soon as a visible line has been found*/
         bool useEmbree;
-        double tolerance;
+        double tolerance;                                 /**< @brief The tolerance of the predicates (-1: the default of the arithmetic); ignored by the exact arithmetics (GMP_RATIONAL, LAZY_RATIONAL), whose tolerance is 0*/
         SolverType solverType; 
         double minimumNormalizedApertureSize;
         double confidenceValue;

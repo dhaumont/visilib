@@ -183,13 +183,16 @@ namespace visilib
             const auto sourcePlane = aSource.getPlane();
             const auto receiverPlane = aReceiver.getPlane();
 
-            double sourceMargin = std::numeric_limits<double>::max();
-            for (int i = 0; i < aReceiver.getVertexCount(); i++)
+            /* Only a polygon has a plane to offer: the plane a point or a segment returns is one of the many through it,
+            and its margin says nothing of the lines of the cell (the chart form could change sign over them). A source
+            with fewer than three vertices offers none (a margin of minus infinity), and two of them give no chart. */
+            double sourceMargin = aSource.getVertexCount() >= 3 ? std::numeric_limits<double>::max() : -std::numeric_limits<double>::max();
+            for (int i = 0; aSource.getVertexCount() >= 3 && i < aReceiver.getVertexCount(); i++)
             {
                 sourceMargin = std::fmin(sourceMargin, sourcePlane.dot(aReceiver.getVertex(i)));
             }
-            double receiverMargin = std::numeric_limits<double>::max();
-            for (int i = 0; i < aSource.getVertexCount(); i++)
+            double receiverMargin = aReceiver.getVertexCount() >= 3 ? std::numeric_limits<double>::max() : -std::numeric_limits<double>::max();
+            for (int i = 0; aReceiver.getVertexCount() >= 3 && i < aSource.getVertexCount(); i++)
             {
                 receiverMargin = std::fmin(receiverMargin, receiverPlane.dot(aSource.getVertex(i)));
             }

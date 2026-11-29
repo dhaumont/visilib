@@ -76,6 +76,7 @@ const TestDefinition cTests[] =
     { "MathLazyRationalTest", &MathLazyRationalTest },
     { "MathOccluderOrderingTest", &MathOccluderOrderingTest },
     { "MathLargeOccluderTest", &MathLargeOccluderTest },
+    { "MathExactToleranceTest", &MathExactToleranceTest },
     { "VisibilityTest", &VisibilityTest },
     { "DirectionalVisibilityTest", &DirectionalVisibilityTest },
     { "SolverConsistencyTest", &SolverConsistencyTest },
