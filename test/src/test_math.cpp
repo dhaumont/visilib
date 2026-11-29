@@ -236,6 +236,8 @@ namespace
         if (!sameVector(copy.getLocation(), ray1.getLocation(), tolerance)) return fail(__LINE__);
         if (!sameVector(copy.getDirection(), ray1.getDirection(), tolerance)) return fail(__LINE__);
 
+        // the norm and the distance take a square root, which the exact arithmetics do not have
+        if constexpr (!MathIsExact<S>::value)
         if (checkSqrt)
         {
             const P one = ray1.getNormalized();

@@ -176,7 +176,6 @@ namespace visilib
 #endif
 #ifdef ENABLE_GMP
     template<> inline MathGmpFloat MathArithmetic<MathGmpFloat>::getSqrt(MathGmpFloat  s);
-    template<> inline MathGmpRational MathArithmetic<MathGmpRational>::getSqrt(MathGmpRational  s);
 #endif
 #ifdef ENABLE_MPFR
     template<> inline MathMpfr MathArithmetic<MathMpfr>::getSqrt(MathMpfr s);
@@ -263,11 +262,8 @@ namespace visilib
     {
         return s.sqrt();
     }
-    template<>
-    inline MathGmpRational MathArithmetic<MathGmpRational>::getSqrt(MathGmpRational  s)
-    {
-        return s.sqrt();
-    }
+    /* No square root for the rationals: it has no exact value, and the exact arithmetics take none (the representative
+    lines, the extremal stabbing lines and the normalization are built without; see MathGeometry::toRealLine).*/
 #endif
 
 #ifdef ENABLE_MPFR
@@ -400,11 +396,6 @@ namespace visilib
     inline MathLazyRational MathArithmetic<MathLazyRational>::getAbs(MathLazyRational s)
     {
         return s.abs();
-    }
-    template<>
-    inline MathLazyRational MathArithmetic<MathLazyRational>::getSqrt(MathLazyRational s)
-    {
-        return s.sqrt();
     }
     template<>
     inline bool MathArithmetic<MathLazyRational>::isFinite(MathLazyRational s)

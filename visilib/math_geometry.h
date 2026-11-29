@@ -644,7 +644,13 @@ namespace visilib
         /* In an exact arithmetic, the crossings are roots of a quadratic: square roots, which have no exact value. They
         are found in double, and each line is built again exactly real (see toRealLine): the extremal stabbing lines are
         output and candidates, never a decision of the CSG. No square root is taken in the exact arithmetic. */
-        if constexpr (MathIsExact<S>::value && std::is_same<P, MathPlucker6<S>>::value)
+        if constexpr (MathIsExact<S>::value && !std::is_same<P, MathPlucker6<S>>::value)
+        {
+            /* A family every line of which is real (the directional light): its ends are on the quadric, returned above;
+            nothing else crosses it, and the exact arithmetic takes no square root. */
+            return false;
+        }
+        else if constexpr (MathIsExact<S>::value)
         {
             std::vector<MathPlucker6d> approximate;
             if (!findPluckerEdgeWithQuadricIntersection<MathPlucker6d, double>(convert<MathPlucker6d>(v1), convert<MathPlucker6d>(v2), p1, p2, approximate,
@@ -659,43 +665,46 @@ namespace visilib
             return !result.empty();
         }
 
-        P  F = v2 - v1;
-
-        S a = F.dot(F);
-        S b = F.dot(v1);
-        S c = v1.dot(v1);
-
-        // the points v1 + t F of the quadric: a t^2 + 2 b t + c = 0
-        std::vector<S> ts;
-        if (MathArithmetic<S>::solveHalfQuadratic(a, b, c, tolerance, ts) == 0)
+        else
         {
-            return false;
-        }
+            P  F = v2 - v1;
 
-        for (size_t i = 0; i < ts.size(); i++)
-        {
-            S t = ts[i];
+            S a = F.dot(F);
+            S b = F.dot(v1);
+            S c = v1.dot(v1);
 
-            if (t >= -tolerance && t <= 1 + tolerance)
+            // the points v1 + t F of the quadric: a t^2 + 2 b t + c = 0
+            std::vector<S> ts;
+            if (MathArithmetic<S>::solveHalfQuadratic(a, b, c, tolerance, ts) == 0)
             {
-                if (newtonRaphson)
-                {
-                    t = MathArithmetic<S>::refineHalfQuadraticRoot(a, b, c, t, S(1e-18));
-                }
+                return false;
+            }
+
+            for (size_t i = 0; i < ts.size(); i++)
+            {
+                S t = ts[i];
+
                 if (t >= -tolerance && t <= 1 + tolerance)
                 {
-                    result.push_back((F * t + v1));
+                    if (newtonRaphson)
+                    {
+                        t = MathArithmetic<S>::refineHalfQuadraticRoot(a, b, c, t, S(1e-18));
+                    }
+                    if (t >= -tolerance && t <= 1 + tolerance)
+                    {
+                        result.push_back((F * t + v1));
+                    }
                 }
             }
-        }
 
-#if _DEBUG
-        for (size_t i = 0; i < result.size(); i++)
-        {
-            V_ASSERT(result[i].dot(result[i]) < tolerance);
+    #if _DEBUG
+            for (size_t i = 0; i < result.size(); i++)
+            {
+                V_ASSERT(result[i].dot(result[i]) < tolerance);
+            }
+    #endif
+            return result.size() > 0;
         }
-#endif
-        return result.size() > 0;
     }
 
     /* The generic six argument call, what the specializations of each Plucker type
@@ -716,60 +725,71 @@ namespace visilib
             return true;
         }
 
-        P  F = v2 - v1;
-
-        S a = F.dot(F);
-        S b = F.dot(v1);
-        S c = v1.dot(v1);
-
-        std::vector<S> ts;
-
-        if (a <= tolerance && a >= -tolerance)
+        // an exact arithmetic decides by exact comparisons, with no square root (see exactEdgeCrossesQuadric)
+        if constexpr (MathIsExact<S>::value)
         {
-            if (b <= tolerance && b >= -tolerance)
-            {
-                return false;
-            }
-
-            S t = (-c / (2 * b));
-            return (t >= -tolerance && t <= 1 + tolerance);
+            (void)tolerance;
+            bool tangent = false;
+            return exactEdgeCrossesQuadric<P, S>(v1, v2, p1, p2, tangent);
         }
         else
         {
-            S b_2 = b * b;
-            if (a * a + b_2 + c * c <= tolerance)
+
+            P  F = v2 - v1;
+
+            S a = F.dot(F);
+            S b = F.dot(v1);
+            S c = v1.dot(v1);
+
+            std::vector<S> ts;
+
+            if (a <= tolerance && a >= -tolerance)
             {
-                return false;
-            }
-            S delta = b_2 - a * c;
-            if (delta <= -tolerance)
-            {
-                return false; // delta < 0: no root
-            }
-            if (delta <= tolerance)
-            {
-                // delta is 0, single root
-                S t = (-b / a);
+                if (b <= tolerance && b >= -tolerance)
+                {
+                    return false;
+                }
+
+                S t = (-c / (2 * b));
                 return (t >= -tolerance && t <= 1 + tolerance);
             }
             else
             {
-                //general case: delta is positive, two roots
-                S sqrt_delta = MathArithmetic<S>::getSqrt(delta);
-                V_ASSERT(MathArithmetic<S>::getAbs(a) >= tolerance);
+                S b_2 = b * b;
+                if (a * a + b_2 + c * c <= tolerance)
+                {
+                    return false;
+                }
+                S delta = b_2 - a * c;
+                if (delta <= -tolerance)
+                {
+                    return false; // delta < 0: no root
+                }
+                if (delta <= tolerance)
+                {
+                    // delta is 0, single root
+                    S t = (-b / a);
+                    return (t >= -tolerance && t <= 1 + tolerance);
+                }
+                else
+                {
+                    //general case: delta is positive, two roots
+                    S sqrt_delta = MathArithmetic<S>::getSqrt(delta);
+                    V_ASSERT(MathArithmetic<S>::getAbs(a) >= tolerance);
 
-                S t = (-b + sqrt_delta) / a;
-                if (t >= -tolerance && t <= 1 + tolerance)
-                    return true;
-                t = (-b - sqrt_delta) / a;
-                if (t >= -tolerance && t <= 1 + tolerance)
-                    return true;
+                    S t = (-b + sqrt_delta) / a;
+                    if (t >= -tolerance && t <= 1 + tolerance)
+                        return true;
+                    t = (-b - sqrt_delta) / a;
+                    if (t >= -tolerance && t <= 1 + tolerance)
+                        return true;
 
-                return false;
+                    return false;
+                }
             }
-        }
 
-        return false;
+            return false;
+        }
     }
 
     /** @brief

@@ -82,9 +82,13 @@ namespace visilib
         from the source to the receiver is) gets the power of two scale of the hyperplanes instead.*/
         P normalizePoint(const P& aPoint) const
         {
-            if (mType == HYPERSPHERE_NORMALIZATION)
+            // an exact arithmetic has no square root, and never the hypersphere (the query takes the chart instead)
+            if constexpr (!MathIsExact<S>::value)
             {
-                return aPoint.getNormalized();
+                if (mType == HYPERSPHERE_NORMALIZATION)
+                {
+                    return aPoint.getNormalized();
+                }
             }
             return aPoint * getPointScale(aPoint);
         }
@@ -95,7 +99,15 @@ namespace visilib
             switch (mType)
             {
             case HYPERSPHERE_NORMALIZATION:
-                return S(1) / MathArithmetic<S>::getSqrt(aPoint.getDirection().getSquaredNorm() + aPoint.getLocation().getSquaredNorm());
+                if constexpr (!MathIsExact<S>::value)
+                {
+                    return S(1) / MathArithmetic<S>::getSqrt(aPoint.getDirection().getSquaredNorm() + aPoint.getLocation().getSquaredNorm());
+                }
+                else
+                {
+                    V_ASSERT(false); // an exact arithmetic never has the hypersphere
+                    return S(1);
+                }
             case CHART_NORMALIZATION:
             {
                 const S magnitude = MathArithmetic<S>::getAbs(getChartValue(aPoint));
@@ -127,7 +139,15 @@ namespace visilib
             switch (mType)
             {
             case HYPERSPHERE_NORMALIZATION:
-                return aHyperplane.getNormalized();
+                if constexpr (!MathIsExact<S>::value)
+                {
+                    return aHyperplane.getNormalized();
+                }
+                else
+                {
+                    V_ASSERT(false); // an exact arithmetic never has the hypersphere
+                    return aHyperplane;
+                }
             case CHART_NORMALIZATION:
                 return scaleByPowerOfTwo(aHyperplane);
             default:

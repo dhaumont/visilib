@@ -95,38 +95,6 @@ struct MathGmpRational
         mpq_abs(result.v, v);
         return result;
     }
-    inline MathGmpRational sqrt()
-    {
-        MathGmpRational result;
-        mpz_t num, den;
-        mpz_inits(num, den, NULL);
-
-        mpq_canonicalize(v);
-        mpq_get_num(num, v);
-        mpq_get_den(den, v);
-
-        if (mpz_perfect_square_p(num) && mpz_perfect_square_p(den))
-        {
-            mpz_sqrt(num, num);
-            mpz_sqrt(den, den);
-
-            mpq_set_num(result.v, num);
-            mpq_set_den(result.v, den);
-        }
-        else
-        {
-            mpf_t res_real;
-            mpf_init2(res_real, 2048);
-            mpf_set_q(res_real, v); // Conversion q -> f
-            mpf_sqrt(res_real, res_real);
-
-            mpq_set_f(result.v, res_real);
-            mpf_clear(res_real);
-        }
-
-        mpz_clears(num, den, NULL);
-        return result;
-    }
     inline bool isInfinite() const
     {
         return false;

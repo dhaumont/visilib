@@ -49,8 +49,7 @@ operation on them costs. Most decisions are signs far from zero, which an interv
 The exact value of a node is then always the one GMP rational would have computed: the answers are those of
 MathGmpRational, only the cost differs.
 
-The square root keeps the meaning it has for MathGmpRational: a rational approximation (see MathGmpRational::sqrt),
-taken from the exact value of its argument. */
+There is no square root: it has no exact value, and the exact arithmetics take none (see MathGeometry::toRealLine). */
 
 /* The decisions taken at each stage, for the statistics of a query (see MathLazyRational::getStatistics).*/
 struct MathLazyRationalStatistics
@@ -148,12 +147,6 @@ struct MathLazyRational
         return sign() < 0 ? -*this : *this;
     }
 
-    /** @brief The approximate square root of MathGmpRational, from the exact value.*/
-    MathLazyRational sqrt() const
-    {
-        MathGmpRational value = exactOf(mNode);
-        return MathLazyRational(value.sqrt());
-    }
 
     /** @brief The exact value.*/
     MathGmpRational exact() const

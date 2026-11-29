@@ -134,6 +134,59 @@ namespace visilib
         return (x > S(0)) ? 1 : ((x < S(0)) ? -1 : 0);
     }
 
+    /** @brief Whether the edge [v1, v2] of a cell crosses the Plucker quadric, decided by exact comparisons, with no square
+    root: for an exact arithmetic S and any point type P with a quadric form (dot). anEnd1 and anEnd2 are the sides of the
+    quadric its ends lie on. The ends on opposite sides cross it; on the same side, the quadratic a t^2 + 2 b t + c of the
+    edge (f = v2 - v1, a = f.f, b = f.v1, c = v1.v1) crosses it twice when its apex -b / a lies in (0, 1) and its value
+    there, -discriminant / a, is on the other side. A tangency (discriminant 0) is one real line, no interior: isTangent,
+    and no crossing.*/
+    template<class P, class S>
+    inline bool exactEdgeCrossesQuadric(const P& v1, const P& v2, GeometryPositionType anEnd1, GeometryPositionType anEnd2, bool& isTangent)
+    {
+        isTangent = false;
+        if (anEnd1 == ON_BOUNDARY || anEnd2 == ON_BOUNDARY)
+        {
+            return true;
+        }
+        if (anEnd1 != anEnd2)
+        {
+            return true;
+        }
+
+        const P f = v2 - v1;
+        const S a = f.dot(f);
+        const S b = f.dot(v1);
+        const S c = v1.dot(v1);
+        const int sa = getExactSign(a);
+        if (sa == 0)
+        {
+            // f linear: monotone, and the ends are on the same side
+            return false;
+        }
+        const S discriminant = b * b - a * c;
+        const int sd = getExactSign(discriminant);
+        if (sd < 0)
+        {
+            return false;
+        }
+        // the apex t* = -b / a strictly inside (0, 1): -b and a of the same sign, and |b| < |a|
+        const S apexNumerator = -b;
+        const bool insideLow = getExactSign(apexNumerator) == sa;
+        const bool insideHigh = sa > 0 ? apexNumerator < a : apexNumerator > a;
+        if (!insideLow || !insideHigh)
+        {
+            return false;
+        }
+        if (sd == 0)
+        {
+            isTangent = true;
+            return false;
+        }
+        // f(t*) = -discriminant / a: opposite of the side of the ends when the roots are real and distinct
+        const int sideOfEnds = anEnd1 == ON_POSITIVE_SIDE ? 1 : -1;
+        return (-sd * sa) == -sideOfEnds;
+    }
+
     /** @brief A Plucker point of the symbolically perturbed scene: a polynomial of the infinitesimal epsilon,
 
         v(epsilon) = c[0] + c[1] epsilon + c[2] epsilon^2 + ...
@@ -362,48 +415,7 @@ namespace visilib
         and is reported through isTangent.*/
         static bool edgeCrossesQuadric(const P& v1, const P& v2, GeometryPositionType anEnd1, GeometryPositionType anEnd2, bool& isTangent)
         {
-            isTangent = false;
-            if (anEnd1 == ON_BOUNDARY || anEnd2 == ON_BOUNDARY)
-            {
-                return true;
-            }
-            if (anEnd1 != anEnd2)
-            {
-                return true;
-            }
-
-            const P f = v2 - v1;
-            const S a = f.dot(f);
-            const S b = f.dot(v1);
-            const S c = v1.dot(v1);
-            const int sa = getExactSign(a);
-            if (sa == 0)
-            {
-                // f linear: monotone, and the ends are on the same side
-                return false;
-            }
-            const S discriminant = b * b - a * c;
-            const int sd = getExactSign(discriminant);
-            if (sd < 0)
-            {
-                return false;
-            }
-            // the apex t* = -b / a strictly inside (0, 1): -b and a of the same sign, and |b| < |a|
-            const S apexNumerator = -b;
-            const bool insideLow = getExactSign(apexNumerator) == sa;
-            const bool insideHigh = sa > 0 ? apexNumerator < a : apexNumerator > a;
-            if (!insideLow || !insideHigh)
-            {
-                return false;
-            }
-            if (sd == 0)
-            {
-                isTangent = true;
-                return false;
-            }
-            // f(t*) = -discriminant / a: opposite of the side of the ends when the roots are real and distinct
-            const int sideOfEnds = anEnd1 == ON_POSITIVE_SIDE ? 1 : -1;
-            return (-sd * sa) == -sideOfEnds;
+            return exactEdgeCrossesQuadric<P, S>(v1, v2, anEnd1, anEnd2, isTangent);
         }
 
     private:
