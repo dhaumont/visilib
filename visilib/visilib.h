@@ -52,8 +52,8 @@ namespace visilib
 #ifdef ENABLE_MPFR
             , MPFR
 #endif
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
-            , LAZY_RATIONAL /**< @brief The values of GMP_RATIONAL, decided by double and MPFI intervals before the exact rationals (see MathLazyRational) */
+#if defined(ENABLE_GMP)
+            , LAZY_RATIONAL /**< @brief The values of GMP_RATIONAL, decided by double (and, when built with MPFI, multiprecision) intervals before the exact rationals (see MathLazyRational) */
 #endif
             , PRECISION_COUNT
         };

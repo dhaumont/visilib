@@ -86,7 +86,7 @@ bool VisibilityTest(std::string& )
     precisions.push_back(VisibilityExactQueryConfiguration::GMP_FLOAT);
     precisions.push_back(VisibilityExactQueryConfiguration::GMP_RATIONAL);
 #endif
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
     precisions.push_back(VisibilityExactQueryConfiguration::LAZY_RATIONAL);
 #endif
     std::vector<float> globalScalings = {0.05f, 0.1f, 1.f, 5.0f };
@@ -255,7 +255,7 @@ namespace
     {
         bool result = true;
         std::vector<VisibilityExactQueryConfiguration::PrecisionType> precisions = { VisibilityExactQueryConfiguration::DOUBLE };
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
         precisions.push_back(VisibilityExactQueryConfiguration::LAZY_RATIONAL);
 #endif
         for (auto precision : precisions)

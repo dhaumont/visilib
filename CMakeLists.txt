@@ -46,8 +46,10 @@ set (USE_LEDA True)
 set (USE_GMP True)
 set (USE_MPFR True)
 
-#Set USE_MPFI flag to True to enable the lazy exact rational (GMP rational filtered by double and MPFI intervals), when MPFI is found (default: true)
-set (USE_MPFI True)
+#Set USE_MPFI to ON to add the MPFI intervals to the lazy exact rational (LAZY_RATIONAL: GMP rational filtered by double
+#intervals, then MPFI intervals), when MPFI is found (default: ON). Without it, LAZY_RATIONAL is still built with GMP, its
+#comparisons close to a tie decided by the exact values directly (the same answers, slower on deep expressions).
+option (USE_MPFI "Filter the lazy exact rational with MPFI intervals" ON)
 
 if (USE_GMP)
    add_definitions(-DENABLE_GMP)
@@ -63,7 +65,7 @@ if (USE_MPFI)
     include_directories(${MPFI_INCLUDE_DIR})
     add_definitions(-DENABLE_MPFI)
   else()
-    message(STATUS "MPFI not found (or GMP/MPFR disabled): the LAZY_RATIONAL precision is left out")
+    message(STATUS "MPFI not found (or GMP/MPFR disabled): LAZY_RATIONAL is built without its MPFI stage")
     set (USE_MPFI False)
   endif()
 endif()

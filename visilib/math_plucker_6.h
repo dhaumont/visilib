@@ -425,7 +425,7 @@ namespace visilib
         return MathPlucker6<MathGmpRational>(a.x, a.y, a.z, b.x, b.y, b.z);
     }
 #endif
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
     template<>
     inline MathPlucker6d convert(const MathPlucker6<MathLazyRational>& f)
     {

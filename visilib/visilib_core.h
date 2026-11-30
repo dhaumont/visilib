@@ -32,7 +32,7 @@ typedef leda::real MathLedaReal;
 #include "math_gmp_rational.h"
 #endif
 
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
 #include "math_lazy_rational.h"
 #endif
 

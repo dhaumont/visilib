@@ -371,7 +371,7 @@ namespace visilibDemo
         #ifdef ENABLE_MPFR
                     , "MPFR"
         #endif
-        #if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+        #if defined(ENABLE_GMP)
                     , "LAZY_RATIONAL"
         #endif
                 };

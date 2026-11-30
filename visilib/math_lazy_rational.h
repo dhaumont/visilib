@@ -20,7 +20,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
 
 #include <cmath>
 #include <cstddef>
@@ -29,7 +29,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <memory>
 
 #include <gmp.h>
+#ifdef ENABLE_MPFI
 #include <mpfi.h>
+#endif
 
 #include "math_gmp_rational.h"
 
@@ -42,7 +44,9 @@ operation on them costs. Most decisions are signs far from zero, which an interv
   interval, computed with it: the bounds in round to nearest, widened by one ulp each (round to nearest errs by at most
   half an ulp), so that the interval always contains the exact value;
 - a comparison the double intervals cannot decide asks the MPFI intervals (cIntervalPrecision bits), computed on
-  demand from those of the operands and kept;
+  demand from those of the operands and kept: a node holds one only once a comparison asked for it. Without MPFI
+  (ENABLE_MPFI undefined), this stage is left out and the exact values decide; the answers are the same, the
+  comparisons close to a tie cost more (an exact evaluation of their expression);
 - a comparison those cannot decide either (an exact zero, or a difference beyond their precision) asks the exact GMP
   rational values, computed on demand and kept. A node whose exact value is known drops its operands: the DAG is
   pruned, and its intervals are tightened around the value.
@@ -55,15 +59,17 @@ There is no square root: it has no exact value, and the exact arithmetics take n
 struct MathLazyRationalStatistics
 {
     size_t doubleDecisions = 0;     /**< @brief Comparisons decided by the double intervals*/
-    size_t intervalDecisions = 0;   /**< @brief Comparisons decided by the MPFI intervals*/
+    size_t intervalDecisions = 0;   /**< @brief Comparisons decided by the MPFI intervals (none without MPFI)*/
     size_t exactDecisions = 0;      /**< @brief Comparisons decided by the exact values*/
     size_t exactEvaluations = 0;    /**< @brief Nodes whose exact value has been computed*/
 };
 
 struct MathLazyRational
 {
+#ifdef ENABLE_MPFI
     /** @brief The precision, in bits, of the MPFI intervals.*/
     static constexpr mpfr_prec_t cIntervalPrecision = 256;
+#endif
 
     MathLazyRational() : mNode(zero())
     {
@@ -103,8 +109,8 @@ struct MathLazyRational
     friend bool operator==(const MathLazyRational& a, const MathLazyRational& b) { return compare(a, b) == 0; }
     friend bool operator!=(const MathLazyRational& a, const MathLazyRational& b) { return compare(a, b) != 0; }
 
-    /** @brief -1, 0 or +1 as a is below, equal to or above b: by the double intervals, then the MPFI intervals, then
-    the exact values.*/
+    /** @brief -1, 0 or +1 as a is below, equal to or above b: by the double intervals, then the MPFI intervals (when
+    built with MPFI), then the exact values.*/
     static int compare(const MathLazyRational& a, const MathLazyRational& b)
     {
         const Node& x = *a.mNode;
@@ -125,12 +131,14 @@ struct MathLazyRational
             getStatistics().doubleDecisions++;
             return 0;
         }
+#ifdef ENABLE_MPFI
         const int interval = mpfi_cmp(intervalOf(a.mNode), intervalOf(b.mNode));
         if (interval != 0 && !mpfi_nan_p(intervalOf(a.mNode)) && !mpfi_nan_p(intervalOf(b.mNode)))
         {
             getStatistics().intervalDecisions++;
             return interval < 0 ? -1 : 1;
         }
+#endif
         getStatistics().exactDecisions++;
         const int exact = mpq_cmp(exactOf(a.mNode).v, exactOf(b.mNode).v);
         return exact < 0 ? -1 : (exact > 0 ? 1 : 0);
@@ -167,6 +175,7 @@ struct MathLazyRational
         {
             return n.lo == n.hi ? n.lo : 0.5 * n.lo + 0.5 * n.hi;
         }
+#ifdef ENABLE_MPFI
         mpfr_t middle;
         mpfr_init2(middle, cIntervalPrecision);
         mpfi_mid(middle, intervalOf(mNode));
@@ -176,6 +185,7 @@ struct MathLazyRational
         {
             return result;
         }
+#endif
         return mpq_get_d(exactOf(mNode).v);
     }
 
@@ -194,11 +204,16 @@ struct MathLazyRational
     /** @brief Whether the expression of the value still holds operands (it is pruned once the exact value is known).*/
     bool hasOperands() const { return mNode->a != nullptr; }
 
+#ifdef ENABLE_MPFI
     /** @brief The MPFI interval of the value, for the tests.*/
     void getInterval(mpfi_t anInterval) const
     {
         mpfi_set(anInterval, intervalOf(mNode));
     }
+
+    /** @brief Whether the node of the value holds its MPFI interval (it is allocated once a comparison asks for it), for the tests.*/
+    bool hasInterval() const { return mNode->interval != nullptr; }
+#endif
 
     static MathLazyRationalStatistics& getStatistics()
     {
@@ -217,6 +232,20 @@ private:
         NEG
     };
 
+#ifdef ENABLE_MPFI
+    /** @brief An MPFI interval of cIntervalPrecision bits, allocated with the node that asks for it.*/
+    struct Interval
+    {
+        mpfi_t v;
+        Interval() { mpfi_init2(v, cIntervalPrecision); }
+        ~Interval() { mpfi_clear(v); }
+        Interval(const Interval&) = delete;
+        Interval& operator=(const Interval&) = delete;
+    };
+#endif
+
+    /* A node of the expression. Most of them are decided by their double interval alone: the MPFI interval and the
+    exact value are allocated only when a comparison asks for them.*/
     struct Node
     {
         Operation operation = LEAF;
@@ -224,17 +253,10 @@ private:
         double hi = 0.0;
         std::shared_ptr<Node> a;
         std::shared_ptr<Node> b;
-        bool hasInterval = false;
-        mpfi_t interval;
+#ifdef ENABLE_MPFI
+        std::unique_ptr<Interval> interval;
+#endif
         std::unique_ptr<MathGmpRational> exact;
-
-        ~Node()
-        {
-            if (hasInterval)
-            {
-                mpfi_clear(interval);
-            }
-        }
     };
 
     explicit MathLazyRational(const std::shared_ptr<Node>& aNode) : mNode(aNode)
@@ -381,34 +403,36 @@ private:
         return n;
     }
 
+#ifdef ENABLE_MPFI
     /** @brief The MPFI interval of the node, computed with those of its operands and kept.*/
     static mpfi_srcptr intervalOf(const std::shared_ptr<Node>& aNode)
     {
         Node& n = *aNode;
-        if (n.hasInterval)
+        if (n.interval)
         {
-            return n.interval;
+            return n.interval->v;
         }
-        mpfi_init2(n.interval, cIntervalPrecision);
+        std::unique_ptr<Interval> interval(new Interval());
         if (n.exact)
         {
-            mpfi_set_q(n.interval, n.exact->v);
+            mpfi_set_q(interval->v, n.exact->v);
         }
         else
         {
             switch (n.operation)
             {
-            case NEG: mpfi_neg(n.interval, intervalOf(n.a)); break;
-            case ADD: mpfi_add(n.interval, intervalOf(n.a), intervalOf(n.b)); break;
-            case SUB: mpfi_sub(n.interval, intervalOf(n.a), intervalOf(n.b)); break;
-            case MUL: mpfi_mul(n.interval, intervalOf(n.a), intervalOf(n.b)); break;
-            case DIV: mpfi_div(n.interval, intervalOf(n.a), intervalOf(n.b)); break;
+            case NEG: mpfi_neg(interval->v, intervalOf(n.a)); break;
+            case ADD: mpfi_add(interval->v, intervalOf(n.a), intervalOf(n.b)); break;
+            case SUB: mpfi_sub(interval->v, intervalOf(n.a), intervalOf(n.b)); break;
+            case MUL: mpfi_mul(interval->v, intervalOf(n.a), intervalOf(n.b)); break;
+            case DIV: mpfi_div(interval->v, intervalOf(n.a), intervalOf(n.b)); break;
             default: break;
             }
         }
-        n.hasInterval = true;
-        return n.interval;
+        n.interval = std::move(interval);
+        return n.interval->v;
     }
+#endif
 
     /** @brief The exact value of the node, computed with those of its operands and kept: the operands are then dropped
     and the intervals tightened.*/
@@ -435,10 +459,12 @@ private:
         n.a.reset();
         n.b.reset();
         setAround(n, *n.exact);
-        if (n.hasInterval)
+#ifdef ENABLE_MPFI
+        if (n.interval)
         {
-            mpfi_set_q(n.interval, n.exact->v);
+            mpfi_set_q(n.interval->v, n.exact->v);
         }
+#endif
         return *n.exact;
     }
 

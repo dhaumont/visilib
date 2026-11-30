@@ -1521,7 +1521,7 @@ bool MathSimulationOfSimplicityTest(std::string&)
 - a deep chain gets its exact value, which prunes its expression. */
 bool MathLazyRationalTest(std::string&)
 {
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
 #define LAZY_CHECK(condition) if (!(condition)) { std::cout << "Error in line " << __LINE__ << ": " #condition << std::endl; return false; }
 	typedef MathLazyRational L;
 	typedef MathGmpRational Q;
@@ -1541,11 +1541,15 @@ bool MathLazyRationalTest(std::string&)
 	auto encloses = [&](const L& x, const Q& q)
 	{
 		if (compareToDouble(q, x.lower()) < 0 || compareToDouble(q, x.upper()) > 0) return false;
+#ifdef ENABLE_MPFI
 		mpfi_t interval;
 		mpfi_init2(interval, L::cIntervalPrecision);
 		x.getInterval(interval);
 		const bool inside = mpfi_is_inside_q(q.v, interval) != 0;
 		mpfi_clear(interval);
+#else
+		const bool inside = true; // no MPFI stage
+#endif
 		return inside;
 	};
 
@@ -1647,6 +1651,21 @@ bool MathLazyRationalTest(std::string&)
 		LAZY_CHECK(!x.hasOperands());
 		LAZY_CHECK(encloses(x, q));
 	}
+
+#ifdef ENABLE_MPFI
+	{//the MPFI interval is allocated only for a comparison the double intervals cannot decide
+		const L third = L(Q(1.0) / Q(3.0));
+		const L a = third * L(3.0);
+		LAZY_CHECK(a > L(0.5)); // decided by the double intervals
+		LAZY_CHECK(!a.hasInterval());
+		// 1/3 + 2^-80 against 1/3: far below the double precision, within the MPFI one, and not a tie
+		const L b = third + L(std::ldexp(1.0, -80));
+		const size_t before = L::getStatistics().intervalDecisions;
+		LAZY_CHECK(b > third);
+		LAZY_CHECK(L::getStatistics().intervalDecisions == before + 1);
+		LAZY_CHECK(b.hasInterval());
+	}
+#endif
 #undef LAZY_CHECK
 #endif
 	return true;
@@ -1865,7 +1884,7 @@ bool MathExactToleranceTest(std::string&)
 		return false;
 	}
 #endif
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
 	if (!checkExactTolerance<MathLazyRational>("lazy rational"))
 	{
 		return false;
@@ -1886,7 +1905,7 @@ bool MathPluckerPerspectiveTest(std::string& )
     if (!checkPerspectiveAlgebra<MathPluckerPerspective6<MathGmpFloat>, MathGmpFloat>(false))
         return false;
 #endif
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
     if (!checkPerspectiveAlgebra<MathPluckerPerspective6<MathLazyRational>, MathLazyRational>(false))
         return false;
 #endif

@@ -382,7 +382,7 @@ namespace visilib
         return v.to_double();
     }
 #endif
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
     /* The lazy exact rational: the values of GMP rational, decided by intervals first (see MathLazyRational).*/
     template<> inline MathLazyRational MathArithmetic<MathLazyRational>::Tolerance()
     {

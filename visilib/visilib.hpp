@@ -71,7 +71,7 @@ inline VisibilityExactQuery* createExactQueryOfFamily(GeometryOccluderSet* scene
     case VisibilityExactQueryConfiguration::GMP_RATIONAL:
         return new VisibilityExactQuery_<Family<MathGmpRational>, MathGmpRational>(scene, configuration, getComputationTolerance<MathGmpRational>(configuration));
 #endif
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
     case VisibilityExactQueryConfiguration::LAZY_RATIONAL:
         return new VisibilityExactQuery_<Family<MathLazyRational>, MathLazyRational>(scene, configuration, getComputationTolerance<MathLazyRational>(configuration));
 #endif

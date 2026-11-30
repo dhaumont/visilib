@@ -678,7 +678,7 @@ namespace
         const std::string large = folder + "degenerate_cracked_cubes__s4_4__sc0_582_0_781__phi0__eta0__gs1__f100__DP__finder__tol_1__ap0_01__cf0_99__dir1.json";
         bool ok = true;
         for (VisibilityExactQueryConfiguration::PrecisionType precision : { VisibilityExactQueryConfiguration::DOUBLE
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
                                                                              , VisibilityExactQueryConfiguration::LAZY_RATIONAL
 #endif
              })
@@ -830,7 +830,7 @@ bool ShadowDiscontinuityTest(std::string& message)
                 {
                     ok = checkPlanarOccluder(scene, phi, silhouette, integer, VisibilityExactQueryConfiguration::DOUBLE, message) && ok;
                 }
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
                 // in exact arithmetic, every decision of the CSG is exact and its ties are broken by the simulation of
                 // simplicity: the lazy rational, which has the values of GMP rational, decided by intervals first
                 ok = checkPlanarOccluder(scene, phi, silhouette, false, VisibilityExactQueryConfiguration::LAZY_RATIONAL, message) && ok;

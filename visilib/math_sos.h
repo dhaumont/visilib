@@ -47,7 +47,7 @@ namespace visilib
         static constexpr bool value = true;
     };
 #endif
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
     /* The lazy rational has the values of GMP rational: its comparisons are exact, only decided by intervals first.*/
     template<>
     struct MathIsExact<MathLazyRational>

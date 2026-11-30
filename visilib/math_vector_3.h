@@ -182,7 +182,7 @@ namespace visilib
         return MathVector3_<MathGmpRational>(f.x, f.y, f.z);
     }
 #endif
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
     template<>
     inline MathVector3d convert(const MathVector3_<MathLazyRational>& f)
     {

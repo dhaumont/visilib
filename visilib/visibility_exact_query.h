@@ -439,7 +439,7 @@ namespace visilib
     {
         VisibilityResult result = UNKNOWN;
 
-#if defined(ENABLE_GMP) && defined(ENABLE_MPFI)
+#if defined(ENABLE_GMP)
         /* The lazy rational counts its decisions for the whole process: the query records what it added.*/
         struct LazyStatisticScope
         {
