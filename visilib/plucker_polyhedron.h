@@ -204,38 +204,87 @@ namespace visilib
             }
             else
             {
-                std::vector<std::array<double, 6>> rows;
-                for (size_t f : someFacets)
-                {
-                    const MathPlucker6d h = convert<MathPlucker6d>(mLines[f]);
-                    std::array<double, 6> row = { h.getDirection().x, h.getDirection().y, h.getDirection().z, h.getLocation().x, h.getLocation().y, h.getLocation().z };
-                    double norm = 0.0;
-                    for (double c : row) norm += c * c;
-                    norm = std::sqrt(norm);
-                    if (!(norm > 0.0)) continue;
-                    for (double& c : row) c /= norm;
-                    rows.push_back(row);
-                }
-                // Gaussian elimination with partial pivoting
-                size_t rank = 0;
-                for (size_t column = 0; column < 6 && rank < rows.size(); column++)
-                {
-                    size_t pivot = rank;
-                    for (size_t r = rank + 1; r < rows.size(); r++)
-                    {
-                        if (std::fabs(rows[r][column]) > std::fabs(rows[pivot][column])) pivot = r;
-                    }
-                    if (std::fabs(rows[pivot][column]) <= cRankThreshold) continue;
-                    std::swap(rows[pivot], rows[rank]);
-                    for (size_t r = rank + 1; r < rows.size(); r++)
-                    {
-                        const double factor = rows[r][column] / rows[rank][column];
-                        for (size_t c = column; c < 6; c++) rows[r][c] -= factor * rows[rank][c];
-                    }
-                    rank++;
-                }
-                return rank >= 5;
+                MathPlucker6d point;
+                return getCommonPoint(someFacets, point);
             }
+        }
+
+        /** @brief The point the hyperplanes of someFacets meet in, in double, when they fix one (see fixesPoint): the null
+        vector of their matrix, of unit norm, its sign arbitrary. False when they do not fix a point. In the space of all
+        lines only.*/
+        bool getCommonPoint(const std::vector<size_t>& someFacets, MathPlucker6d& aPoint) const
+        {
+            // the rows h such that h . x is the Klein form of the hyperplane h and the point x: (location, direction)
+            std::vector<std::array<double, 6>> rows;
+            for (size_t f : someFacets)
+            {
+                const MathPlucker6d h = convert<MathPlucker6d>(mLines[f]);
+                std::array<double, 6> row = { h.getLocation().x, h.getLocation().y, h.getLocation().z, h.getDirection().x, h.getDirection().y, h.getDirection().z };
+                double norm = 0.0;
+                for (double c : row) norm += c * c;
+                norm = std::sqrt(norm);
+                if (!(norm > 0.0)) continue;
+                for (double& c : row) c /= norm;
+                rows.push_back(row);
+            }
+            // Gaussian elimination with partial pivoting, to the reduced row echelon form
+            std::array<int, 6> pivotRow = { -1, -1, -1, -1, -1, -1 };
+            size_t rank = 0;
+            for (size_t column = 0; column < 6 && rank < rows.size(); column++)
+            {
+                size_t pivot = rank;
+                for (size_t r = rank + 1; r < rows.size(); r++)
+                {
+                    if (std::fabs(rows[r][column]) > std::fabs(rows[pivot][column])) pivot = r;
+                }
+                if (std::fabs(rows[pivot][column]) <= cRankThreshold) continue;
+                std::swap(rows[pivot], rows[rank]);
+                const double inverse = 1.0 / rows[rank][column];
+                for (size_t c = 0; c < 6; c++) rows[rank][c] *= inverse;
+                for (size_t r = 0; r < rows.size(); r++)
+                {
+                    if (r == rank) continue;
+                    const double factor = rows[r][column];
+                    if (factor == 0.0) continue;
+                    for (size_t c = 0; c < 6; c++) rows[r][c] -= factor * rows[rank][c];
+                }
+                pivotRow[column] = int(rank);
+                rank++;
+            }
+            if (rank < 5)
+            {
+                return false;
+            }
+            // the free column is 1, each pivot variable is minus its row's entry in the free column
+            size_t free = 0;
+            while (free < 6 && pivotRow[free] >= 0) free++;
+            if (free == 6)
+            {
+                return false; // rank 6: no point lies on all of them
+            }
+            std::array<double, 6> x = { 0, 0, 0, 0, 0, 0 };
+            x[free] = 1.0;
+            for (size_t c = 0; c < 6; c++)
+            {
+                if (pivotRow[c] >= 0) x[c] = -rows[pivotRow[c]][free];
+            }
+            double norm = 0.0;
+            for (double c : x) norm += c * c;
+            norm = std::sqrt(norm);
+            aPoint = MathPlucker6d(x[0] / norm, x[1] / norm, x[2] / norm, x[3] / norm, x[4] / norm, x[5] / norm);
+            return true;
+        }
+
+        /** @brief Move the point anIndex to aPoint, with its position aPosition to the quadric: the same point, better
+        placed (see PluckerPolytope::removeCollapsedEdges). Its cached sides and approximation are dropped.*/
+        void movePoint(size_t anIndex, const P& aPoint, GeometryPositionType aPosition)
+        {
+            mLines[anIndex] = aPoint;
+            mQuadricRelativePositions[anIndex] = aPosition;
+            mHasApproximation[anIndex] = 0;
+            mSerials[anIndex] = mNextSerial++;
+            mSideCache[anIndex].clear();
+            mDescriptionVersion++;
         }
 
         /** @brief Add a facet (index of an hyperplane) to the combinatorial description of a vertex
@@ -251,6 +300,17 @@ namespace visilib
         @param source: the list of facets (index of hyperplane in mLines)
         */
         void initFacetsDescription(size_t aVerticeDestination, const std::vector<size_t> & source);
+
+        /** @brief Replace the combinatorial description of a vertex by someFacets, sorted and without repetition (a merge of
+        vertices, see PluckerPolytope::removeCollapsedEdges; initFacetsDescription appends).*/
+        void setFacetsDescription(size_t aVertex, const std::vector<size_t>& someFacets)
+        {
+            std::vector<size_t>& facets = getFacetsDescription(aVertex);
+            facets = someFacets;
+            std::sort(facets.begin(), facets.end());
+            facets.erase(std::unique(facets.begin(), facets.end()), facets.end());
+            mDescriptionVersion++;
+        }
 
 
         /** @brief Check the combinatorial description of a vertex defined at the intersection of an edge and an hyperplane
@@ -312,7 +372,7 @@ namespace visilib
         bool isValid(size_t aVertice);
 
         std::vector<P> mLines;                                        /** < @brief The list of Plucker points (Plucker vertices and hyperplanes). */
-        static constexpr double cRankThreshold = 1e-9;                /** < @brief A pivot below it, on unit hyperplanes, adds no rank (see fixesPoint)*/
+        static constexpr double cRankThreshold = 1e-6;                /** < @brief A pivot below it, on unit hyperplanes, adds no rank (see fixesPoint)*/
         std::vector<GeometryPositionType> mQuadricRelativePositions;  /** < @brief The relative position of the Plucker point relative to the Plucker quadric*/
         std::vector<bool> mNormalizations;                            /** < @brief The normalization status of each Plucker point*/
         std::vector<std::array<MathIntegerPoint, 2>> mInputLines;     /** < @brief The grid points of each point that is a line through two of them*/

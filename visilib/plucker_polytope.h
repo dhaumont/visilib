@@ -21,6 +21,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <memory>
+#include <map>
+#include <type_traits>
 #include <set>
 #include <unordered_set>
 #include "math_plucker_6.h"
@@ -408,127 +410,162 @@ namespace visilib
     template<class P> template<class S>
     bool PluckerPolytope<P>::removeCollapsedEdges(PluckerPolyhedron<P>* polyhedron, S tolerance, HelperStatisticCollector* aStatistic)
     {
-        std::vector<int> myEdgesTable;
-        std::vector<int> myMergeTable;
-
-        for (auto iter = mEdges.begin(); iter != mEdges.end();iter++)
+        /* An edge collapses when its two ends are one point:
+        - within the tolerance of each other, or, with the symbolic perturbation, equal in every term of epsilon (an
+          edge epsilon long joins two different points of the perturbed scene, and merging them would change the
+          combinatorics the perturbation keeps consistent);
+        - or, in double or float and in the space of all lines, on common hyperplanes that fix a point (see
+          PluckerPolyhedron::fixesPoint): a degenerate point met by many occluder edges is carried by several vertices a
+          few tolerances apart, left by the splits of the hyperplanes through it. Such a pair is merged only when the
+          point all the hyperplanes of both fix lies on each of them within the tolerance, and the merged vertex is moved
+          there; a multiprecision point is not rewritten from a double, and keeps its copies.
+        The ends of the collapsed edges are merged (the lowest index stands for its group, and lies on every hyperplane
+        of the group), and the other edges are carried to the merged vertices, the ones joining a group to itself left
+        out. */
+        bool symbolic = false;
+        if constexpr (MathSoSSupported<P, S>::value)
         {
-            size_t i1 = iter->first;
-            size_t i2 = iter->second;
+            symbolic = polyhedron->isSymbolic();
+        }
+        constexpr bool canMove = !MathPluckerCellTraits<P>::cAllLinesReal && std::is_floating_point<S>::value;
 
-            const P& v1 = polyhedron->get(i1);
-            const P& v2 = polyhedron->get(i2);
+        std::map<size_t, size_t> parent;
+        auto find = [&](size_t v)
+        {
+            auto it = parent.find(v);
+            while (it != parent.end() && it->second != v)
+            {
+                v = it->second;
+                it = parent.find(v);
+            }
+            return v;
+        };
 
-            /* With the symbolic perturbation, an edge collapses only between two points equal in every term of epsilon:
-            an edge epsilon long joins two different points of the perturbed scene, and merging them would change the
-            combinatorics the perturbation keeps consistent. */
+        // the edges whose ends are one point: true when known by the distance, false when by the hyperplanes
+        std::vector<std::pair<std::pair<size_t, size_t>, bool>> collapsedEdges;
+        for (const auto& edge : mEdges)
+        {
+            const size_t i1 = edge.first;
+            const size_t i2 = edge.second;
             bool collapsed = false;
             if constexpr (MathSoSSupported<P, S>::value)
             {
-                collapsed = polyhedron->isSymbolic()
-                    ? MathSoS<P, S>::areEqual(polyhedron->getSymbolicPoint(i1), polyhedron->getSymbolicPoint(i2))
-                    : MathPredicates::isEdgeCollapsed(v1, v2, tolerance);
+                if (symbolic)
+                {
+                    collapsed = MathSoS<P, S>::areEqual(polyhedron->getSymbolicPoint(i1), polyhedron->getSymbolicPoint(i2));
+                }
             }
-            else
+            if (!symbolic)
             {
-                collapsed = MathPredicates::isEdgeCollapsed(v1, v2, tolerance);
+                collapsed = MathPredicates::isEdgeCollapsed(polyhedron->get(i1), polyhedron->get(i2), tolerance);
+                if (collapsed)
+                {
+                    collapsedEdges.push_back(std::make_pair(edge, true));
+                    continue;
+                }
+                if constexpr (canMove)
+                {
+                    std::vector<size_t> common;
+                    MathCombinatorial::getCommonFacets(polyhedron->getFacetsDescription(i1), polyhedron->getFacetsDescription(i2), common);
+                    if (common.size() >= 5 && polyhedron->fixesPoint(common))
+                    {
+                        collapsedEdges.push_back(std::make_pair(edge, false));
+                    }
+                }
+                continue;
             }
-
             if (collapsed)
             {
-                V_TRACE("collapsed edge dected: " << v1-v2 << "; tolerance: "<< 0.5 *tolerance);
-                myMergeTable.push_back(i1);
-                myMergeTable.push_back(i2);
-            }
-            else
-            {
-                myEdgesTable.push_back(i1);
-                myEdgesTable.push_back(i2);
+                collapsedEdges.push_back(std::make_pair(edge, true));
             }
         }
 
-        if (myMergeTable.empty())
+        bool merged = false;
+        for (const auto& entry : collapsedEdges)
+        {
+            const size_t a = find(entry.first.first);
+            const size_t b = find(entry.first.second);
+            if (a == b)
+            {
+                continue;
+            }
+            const size_t keep = std::min(a, b);
+            const size_t drop = std::max(a, b);
+
+            std::vector<size_t> myFacets;
+            MathCombinatorial::initFacets(polyhedron->getFacetsDescription(keep), polyhedron->getFacetsDescription(drop), myFacets);
+
+            if constexpr (canMove)
+            {
+                if (!entry.second)
+                {
+                    /* by the hyperplanes: the point they all fix, scaled to the kept vertex (the closest point of its line
+                    through the origin), must lie on each of them; a vertex of the input grid is exact, and is kept */
+                    MathPlucker6d x;
+                    if (!polyhedron->getCommonPoint(myFacets, x))
+                    {
+                        continue;
+                    }
+                    const MathPlucker6d current = convert<MathPlucker6d>(polyhedron->get(keep));
+                    const double scale = current.getDirection().dot(x.getDirection()) + current.getLocation().dot(x.getLocation());
+                    if (!(std::fabs(scale) > 0.0))
+                    {
+                        continue;
+                    }
+                    const MathVector3d d = x.getDirection() * scale;
+                    const MathVector3d m = x.getLocation() * scale;
+                    const P moved(S(d.x), S(d.y), S(d.z), S(m.x), S(m.y), S(m.z));
+                    bool onAll = true;
+                    for (size_t f : myFacets)
+                    {
+                        if (MathPredicates::getVertexPlaneRelativePosition(polyhedron->get(f), moved, tolerance) != ON_BOUNDARY)
+                        {
+                            onAll = false;
+                            break;
+                        }
+                    }
+                    if (!onAll)
+                    {
+                        continue;
+                    }
+                    MathIntegerPoint g0, g1;
+                    if (!polyhedron->getInputLine(keep, g0, g1))
+                    {
+                        polyhedron->movePoint(keep, moved, MathPredicates::getQuadricRelativePosition(moved, tolerance));
+                    }
+                }
+            }
+
+            V_TRACE("collapsed edge detected: " << entry.first.first << " " << entry.first.second);
+            if (aStatistic != nullptr)
+            {
+                aStatistic->inc(COLLAPSED_EDGE_MERGED_COUNT);
+            }
+            parent[keep] = keep;
+            parent[drop] = keep;
+            polyhedron->setFacetsDescription(keep, myFacets);
+            merged = true;
+        }
+
+        if (!merged)
         {
             return false;
         }
 
-#ifdef OUTPUT_DEBUG_FILE
-        std::cout << "EDGE TO BE MERGED DETECTED!" << std::endl;
-        outputProperties(std::cout,polyhedron);
-
-        std::cout << "myMergeTable table:";
-        for (int i=0; i<myMergeTable.size();i++)
+        const std::set<std::pair<size_t, size_t>> edges = mEdges;
+        mEdges.clear();
+        mVertices.clear();
+        invalidateCaches();
+        for (const auto& edge : edges)
         {
-            std::cout<<myMergeTable[i]<<" ";
-        }
-        std::cout<<std::endl;
-        std::cout << "myEdgesTable table:";
-        for (int i=0; i<myEdgesTable.size();i++)
-        {
-            std::cout<<myEdgesTable[i]<<" ";
-        }
-        std::cout<<std::endl;
-#endif
-        for (int i=0; i<myMergeTable.size();i+=2)
-        {
-            int merge_left  = myMergeTable[i];
-            int merge_right = myMergeTable[i+1];
-            if (merge_left!=merge_right)
+            const size_t a = find(edge.first);
+            const size_t b = find(edge.second);
+            if (a != b)
             {
-                if (aStatistic != nullptr)
-                {
-                    aStatistic->inc(COLLAPSED_EDGE_MERGED_COUNT);
-                }
-                for (int j=0; j<myEdgesTable.size();j++)
-                {
-                    if (myEdgesTable[j] == merge_right)
-                    {
-                        myEdgesTable[j] = merge_left;
-                    }
-                }
-
-                for (int k=i;k<myMergeTable.size();k++)
-                {
-                    if (myMergeTable[k] == merge_right)
-                    {
-                        myMergeTable[k] = merge_left;
-                    }
-                }
-
-                const std::vector<size_t>& facetsI1 = polyhedron->getFacetsDescription(merge_left);
-                const std::vector<size_t>& facetsI2 = polyhedron->getFacetsDescription(merge_right);
-
-                std::vector<size_t> myFacets;
-                MathCombinatorial::initFacets(facetsI1,
-                                              facetsI2,
-                                              myFacets);
-                polyhedron->initFacetsDescription(merge_left, myFacets);
+                addEdge(a, b, polyhedron);
             }
         }
-
-#ifdef OUTPUT_DEBUG_FILE
-        std::cout << "myMergeTable table:";
-        for (int i=0; i<myMergeTable.size();i++)
-        {
-            std::cout<<myMergeTable[i]<<" ";
-        }
-        std::cout<<std::endl;
-        std::cout << "myEdgesTable table:";
-        for (int i=0; i<myEdgesTable.size();i++)
-        {
-            std::cout<<myEdgesTable[i]<<" ";
-        }
-        std::cout<<std::endl;
-
-        outputProperties(std::cout,polyhedron);
-#endif
-        mEdges.clear();
-        invalidateCaches();
-        for (int i=0; i<myEdgesTable.size();i+=2)
-        {
-            addEdge(myEdgesTable[i], myEdgesTable[i+1],polyhedron);
-        }
-	return true;
+        return true;
     }
 
     template<class P> template<class S>
