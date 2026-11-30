@@ -41,6 +41,7 @@ bool SolverConsistencyTest(std::string&);
 bool SolverFatRayTest(std::string&);
 bool SolverEdgeCases(std::string&);
 bool SolverDegenerateTests(std::string&);
+bool DegenerateSceneGeometryTest(std::string&);
 bool SolverModelTests(std::string&);
 bool SolverPrecisionTests(std::string&);
 bool ShadowDiscontinuityTest(std::string&);

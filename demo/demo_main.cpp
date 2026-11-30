@@ -432,7 +432,14 @@ namespace visilibDemo
                     "MODEL_SMALL",
                     "MODEL_SPHERE_WITH_HOLES",
                     "MODEL_SPHERE_WITH_HOLES2",
-                    "MODEL_TENNIS_RACKET"
+                    "MODEL_TENNIS_RACKET",
+                    "DEGENERATE_FOUR_PILLARS",
+                    "DEGENERATE_COMMON_TRANSVERSAL",
+                    "DEGENERATE_DIAGONAL_CUBES",
+                    "DEGENERATE_COPLANAR_CHECKERBOARD",
+                    "DEGENERATE_LIGHT_ON_EDGE_LINE",
+                    "DEGENERATE_HOMOTHETIC_CUBES",
+                    "DEGENERATE_EXACT_REGULUS"
                 };
                 int sceneIndex = mDemoConfiguration.sceneIndex;
                 if (ImGui::Combo("Scene", &sceneIndex, scene_items, IM_ARRAYSIZE(scene_items)))

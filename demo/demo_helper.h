@@ -85,6 +85,18 @@ namespace visilibDemo
             MODEL_SPHERE_WITH_HOLES,
             MODEL_SPHERE_WITH_HOLES2,
             MODEL_TENNIS_RACKET,
+
+            /* Exact degeneracies made by the relative position of simple objects that do not touch
+            and are not degenerate themselves: the alignment holds to the float rounding, not to a few
+            thousandths as the DEGENERATE_ scenes above. They come after the models because the case
+            files store the scene as its index. See the matching branches of DemoHelper::createScene. */
+            DEGENERATE_FOUR_PILLARS,
+            DEGENERATE_COMMON_TRANSVERSAL,
+            DEGENERATE_DIAGONAL_CUBES,
+            DEGENERATE_COPLANAR_CHECKERBOARD,
+            DEGENERATE_LIGHT_ON_EDGE_LINE,
+            DEGENERATE_HOMOTHETIC_CUBES,
+            DEGENERATE_EXACT_REGULUS,
             COUNT
         };
 

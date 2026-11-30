@@ -31,6 +31,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <limits>
 #include <utility>
 #include <map>
+#include <functional>
 
 #include "../demo/demo_helper.h"
 #include "test_definition.h"
@@ -780,6 +781,192 @@ bool SolverDegenerateTests(std::string& errorMessage)
     next to a facet the polytope already carries. They are expected to be slow and to be the last
     cases still standing when an answer is wrong, so they run as a suite of their own. */
     return runSolverSuite("SolverDegenerateTests", DemoHelper::testCaseFolder() + "/degenerate", cDefaultQueryBudgetSeconds, errorMessage);
+}
+
+bool DegenerateSceneGeometryTest(std::string& errorMessage)
+{
+    /* The exact degenerate scenes only test something while their alignment holds: a change to the mesh
+    builder, or to the way the query polygons are placed, could take it away and leave a general scene
+    that the solver answers without ever meeting the degeneracy. This checks, scene by scene, that what
+    the comment of DemoHelper::createScene says is aligned is aligned, and that no two objects touch. */
+    const float cTolerance = 1e-6f;
+    typedef std::vector<MathVector3f> Vertices;
+
+    auto fail = [&](DemoConfiguration::SCENE_TYPE aScene, const std::string& aReason)
+    {
+        errorMessage = std::string(DemoConfiguration::sceneName(aScene)) + ": " + aReason;
+        std::cout << "DegenerateSceneGeometryTest FAILED " << errorMessage << std::endl;
+        return false;
+    };
+    auto build = [](DemoConfiguration::SCENE_TYPE aScene)
+    {
+        std::vector<Vertices> meshes;
+        HelperTriangleMeshContainer* container = DemoHelper::createScene(aScene, 1.0f);
+        for (HelperTriangleMesh* mesh : container->getMeshArray())
+            meshes.push_back(mesh->getVertices());
+        delete container;
+        return meshes;
+    };
+    auto count = [](const Vertices& aVertices, const std::function<bool(const MathVector3f&)>& aPredicate)
+    {
+        return (size_t)std::count_if(aVertices.begin(), aVertices.end(), aPredicate);
+    };
+    /* The distance between the line through p and q and the view axis (the x axis). */
+    auto distanceToAxis = [](const MathVector3f& p, const MathVector3f& q)
+    {
+        const MathVector3d d(q.x - p.x, q.y - p.y, q.z - p.z);
+        const MathVector3d n(0.0, d.z, -d.y); // d x (1, 0, 0)
+        const double norm = std::sqrt(n.y * n.y + n.z * n.z);
+        return norm == 0.0 ? std::sqrt((double)p.y * p.y + (double)p.z * p.z) : std::fabs(p.y * n.y + p.z * n.z) / norm;
+    };
+    auto length = [](const MathVector3f& p, const MathVector3f& q)
+    {
+        return std::sqrt((double)(q.x - p.x) * (q.x - p.x) + (double)(q.y - p.y) * (q.y - p.y) + (double)(q.z - p.z) * (q.z - p.z));
+    };
+
+    const DemoConfiguration::SCENE_TYPE scenes[] = {
+        DemoConfiguration::DEGENERATE_FOUR_PILLARS, DemoConfiguration::DEGENERATE_COMMON_TRANSVERSAL,
+        DemoConfiguration::DEGENERATE_DIAGONAL_CUBES, DemoConfiguration::DEGENERATE_COPLANAR_CHECKERBOARD,
+        DemoConfiguration::DEGENERATE_LIGHT_ON_EDGE_LINE, DemoConfiguration::DEGENERATE_HOMOTHETIC_CUBES,
+        DemoConfiguration::DEGENERATE_EXACT_REGULUS };
+
+    for (DemoConfiguration::SCENE_TYPE scene : scenes)
+    {
+        const std::vector<Vertices> meshes = build(scene);
+        if (meshes.size() < 2)
+            return fail(scene, "fewer than two objects");
+
+        /* No two objects touch: their bounding boxes are apart along at least one axis. */
+        for (size_t i = 0; i < meshes.size(); i++)
+        {
+            for (size_t j = i + 1; j < meshes.size(); j++)
+            {
+                bool apart = false;
+                for (int axis = 0; axis < 3; axis++)
+                {
+                    float minI = std::numeric_limits<float>::max(), maxI = -minI, minJ = minI, maxJ = -minI;
+                    for (const MathVector3f& v : meshes[i]) { minI = std::min(minI, v[axis]); maxI = std::max(maxI, v[axis]); }
+                    for (const MathVector3f& v : meshes[j]) { minJ = std::min(minJ, v[axis]); maxJ = std::max(maxJ, v[axis]); }
+                    apart = apart || maxI + 1e-3f < minJ || maxJ + 1e-3f < minI;
+                }
+                if (!apart)
+                    return fail(scene, "objects " + std::to_string(i) + " and " + std::to_string(j) + " touch");
+            }
+        }
+
+        switch (scene)
+        {
+        case DemoConfiguration::DEGENERATE_FOUR_PILLARS:
+        {
+            /* Each pillar has an edge along x on the line joining a corner of the source square to the
+            same corner of the receiver square. */
+            std::vector<float> source, receiver;
+            DemoHelper::generatePolygon(source, 4, 0.2f, -(float)M_PI, 1.0f);
+            DemoHelper::generatePolygon(receiver, 4, 0.2f, 0.0f, 1.0f);
+            for (const Vertices& cube : meshes)
+            {
+                bool found = false;
+                for (size_t k = 0; k < receiver.size() && !found; k += 3)
+                {
+                    for (size_t l = 0; l < source.size() && !found; l += 3)
+                    {
+                        const MathVector3f s(source[l], source[l + 1], source[l + 2]);
+                        const MathVector3f r(receiver[k], receiver[k + 1], receiver[k + 2]);
+                        if (std::fabs(s.y - r.y) > cTolerance || std::fabs(s.z - r.z) > cTolerance)
+                            continue;
+                        const size_t onLine = count(cube, [&](const MathVector3f& v)
+                            { return std::fabs(v.y - r.y) <= cTolerance && std::fabs(v.z - r.z) <= cTolerance; });
+                        found = onLine == 2;
+                    }
+                }
+                if (!found)
+                    return fail(scene, "a pillar has no edge on a corner line");
+            }
+        }break;
+        case DemoConfiguration::DEGENERATE_COMMON_TRANSVERSAL:
+        {
+            /* One long edge of each plate crosses the view axis. */
+            for (const Vertices& plate : meshes)
+            {
+                bool found = false;
+                for (size_t a = 0; a < plate.size(); a++)
+                    for (size_t b = a + 1; b < plate.size(); b++)
+                        found = found || (std::fabs(length(plate[a], plate[b]) - 0.3) < 1e-5 && distanceToAxis(plate[a], plate[b]) <= cTolerance);
+                if (!found)
+                    return fail(scene, "a plate has no long edge across the view axis");
+            }
+        }break;
+        case DemoConfiguration::DEGENERATE_DIAGONAL_CUBES:
+        {
+            /* Two vertices of each cube on the view axis, and the same outline seen along it. */
+            for (const Vertices& cube : meshes)
+            {
+                if (count(cube, [&](const MathVector3f& v) { return std::fabs(v.y) <= cTolerance && std::fabs(v.z) <= cTolerance; }) != 2)
+                    return fail(scene, "a cube has not two vertices on the view axis");
+                for (size_t k = 0; k < cube.size(); k++)
+                {
+                    if (std::fabs(cube[k].y - meshes[0][k].y) > cTolerance || std::fabs(cube[k].z - meshes[0][k].z) > cTolerance)
+                        return fail(scene, "the cubes are not seen as the same hexagon along the view axis");
+                }
+            }
+        }break;
+        case DemoConfiguration::DEGENERATE_COPLANAR_CHECKERBOARD:
+        {
+            /* Every cube has a face on z = 0, exactly, alternately above and below it. */
+            for (const Vertices& cube : meshes)
+            {
+                if (count(cube, [](const MathVector3f& v) { return v.z == 0.0f; }) != 4)
+                    return fail(scene, "a cube has no face exactly on z = 0");
+            }
+        }break;
+        case DemoConfiguration::DEGENERATE_LIGHT_ON_EDGE_LINE:
+        {
+            /* An edge of the first cube on the view axis (the point light is on it), a face of the second
+            in the plane z = 0. */
+            if (count(meshes[0], [](const MathVector3f& v) { return v.y == 0.0f && v.z == 0.0f; }) != 2)
+                return fail(scene, "the first cube has no edge on the view axis");
+            if (count(meshes[1], [](const MathVector3f& v) { return v.z == 0.0f; }) != 4)
+                return fail(scene, "the second cube has no face on z = 0");
+        }break;
+        case DemoConfiguration::DEGENERATE_HOMOTHETIC_CUBES:
+        {
+            /* The far cube is the near one scaled by two about the point light. */
+            const MathVector3f light(-1.0f, 0.0f, 0.0f);
+            if (meshes[0].size() != meshes[1].size())
+                return fail(scene, "the two cubes differ");
+            for (size_t k = 0; k < meshes[0].size(); k++)
+            {
+                if (length(light + (meshes[0][k] - light) * 2.0f, meshes[1][k]) > cTolerance)
+                    return fail(scene, "the far cube is not the image of the near one");
+            }
+        }break;
+        case DemoConfiguration::DEGENERATE_EXACT_REGULUS:
+        {
+            /* The long axis of each slat, through the midpoints of its two short sides, lies on z = x y. */
+            for (const Vertices& slat : meshes)
+            {
+                size_t onSaddle = 0;
+                for (size_t a = 0; a < slat.size(); a++)
+                {
+                    for (size_t b = a + 1; b < slat.size(); b++)
+                    {
+                        if (std::fabs(length(slat[a], slat[b]) - 0.16) > 1e-5)
+                            continue;
+                        const MathVector3f m = (slat[a] + slat[b]) * 0.5f;
+                        onSaddle += std::fabs(m.z - m.x * m.y) <= cTolerance ? 1 : 0;
+                    }
+                }
+                if (onSaddle != 2)
+                    return fail(scene, "a slat is off the saddle");
+            }
+        }break;
+        default:
+            break;
+        }
+    }
+
+    std::cout << "DegenerateSceneGeometryTest SUCCESS" << std::endl;
+    return true;
 }
 
 bool SolverModelTests(std::string& errorMessage)

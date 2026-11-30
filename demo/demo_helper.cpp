@@ -109,6 +109,35 @@ double DemoHelper::getApertureSize(DemoConfiguration::SCENE_TYPE s)
 
 namespace
 {
+    /* An axis aligned cube of the given center and side. With a side that is a power of two, half of it is
+    exact in float, and a face set on a coordinate by its center lands on that coordinate exactly. */
+    HelperTriangleMesh* addCube(HelperTriangleMeshContainer* container, const MathVector3f& center, float side)
+    {
+        HelperTriangleMesh* mesh = HelperSyntheticMeshBuilder::generateCube(0);
+        HelperSyntheticMeshBuilder::scale(mesh, side);
+        HelperSyntheticMeshBuilder::translate(mesh, center);
+        container->add(mesh);
+        return mesh;
+    }
+
+    /* The six slats of the regulus frame (see DEGENERATE_REGULUS_FRAME), each one lifted off the saddle by
+    lift, alternately up and down: nought leaves their long axes on the saddle exactly. */
+    void addRegulusSlats(HelperTriangleMeshContainer* container, float lift)
+    {
+        const float slat[6] = { -0.5f, -0.3f, -0.1f, 0.1f, 0.3f, 0.5f };
+
+        for (int i = 0; i < 6; i++)
+        {
+            HelperTriangleMesh* mesh = HelperSyntheticMeshBuilder::generateBar(1.6f, 0.16f);
+            /* The same turn the other facing plates use, which puts the bar in a plane
+            x = constant with its long side horizontal, and then a spin about that plane's
+            normal, atan(t) for the slat at depth t, tilting its long axis to (0, 1, t). */
+            HelperSyntheticMeshBuilder::rotate(mesh, 0, (float)M_PI_2, (float)M_PI);
+            HelperSyntheticMeshBuilder::rotate(mesh, atanf(slat[i]), 0.0f, 0.0f);
+            HelperSyntheticMeshBuilder::translate(mesh, MathVector3f(slat[i], 0.0f, (i % 2 == 0 ? lift : -lift)));
+            container->add(mesh);
+        }
+    }
 
     void addFusionLayers(HelperTriangleMeshContainer* container, float width, float height, float slit,
                          float stagger, float slide)
@@ -383,20 +412,7 @@ HelperTriangleMeshContainer* DemoHelper::createScene(DemoConfiguration::SCENE_TY
             the flat away and leaves the splitter a pair of extremal stabbing lines to tell apart.
             Being plates rather than blades seen edge on, they are wide enough to cover the sight
             region and block most of what goes through. */
-            const float slat[6] = { -0.5f, -0.3f, -0.1f, 0.1f, 0.3f, 0.5f };
-            const float lift = 0.002f;
-
-            for (int i = 0; i < 6; i++)
-            {
-                HelperTriangleMesh* mesh = HelperSyntheticMeshBuilder::generateBar(1.6f, 0.16f);
-                /* The same turn the other facing plates use, which puts the bar in a plane
-                x = constant with its long side horizontal, and then a spin about that plane's
-                normal, atan(t) for the slat at depth t, tilting its long axis to (0, 1, t). */
-                HelperSyntheticMeshBuilder::rotate(mesh, 0, (float)M_PI_2, (float)M_PI);
-                HelperSyntheticMeshBuilder::rotate(mesh, atanf(slat[i]), 0.0f, 0.0f);
-                HelperSyntheticMeshBuilder::translate(mesh, MathVector3f(slat[i], 0.0f, (i % 2 == 0 ? lift : -lift)));
-                myMeshContainer->add(mesh);
-            }
+            addRegulusSlats(myMeshContainer, 0.002f);
 
             rescale = false;
         }break;
@@ -593,6 +609,163 @@ HelperTriangleMeshContainer* DemoHelper::createScene(DemoConfiguration::SCENE_TY
 
                 myMeshContainer->add(mesh);
             }
+
+            rescale = false;
+        }break;
+
+        case DemoConfiguration::DEGENERATE_FOUR_PILLARS:
+        {
+            /* Four cubes at mid depth, one at each corner of the two query squares (four vertices, a
+            size of two tenths: the case files of this scene), each with its outer edge along the view
+            axis on the line that joins a corner of the source to the same corner of the receiver. That
+            line is an extremal stabbing line on far more than four hyperplanes: two edges of each square
+            meet at its ends, the cube edge lies on it, and the two cube edges at each end of that one
+            cross it. The corners are read from DemoHelper::generatePolygon itself, so the alignment is
+            the float rounding of the two squares, and the side is a power of two, so the outer faces of a
+            cube fall on the corner exactly. */
+            const float side = 0.0625f;
+            const float half = 0.5f * side;
+            std::vector<float> corners;
+            DemoHelper::generatePolygon(corners, 4, 0.2f, 0.0f, 1.0f);
+
+            for (size_t i = 0; i + 2 < corners.size(); i += 3)
+            {
+                const float y = corners[i + 1];
+                const float z = corners[i + 2];
+                addCube(myMeshContainer, MathVector3f(0.0f, y - (y > 0 ? half : -half), z - (z > 0 ? half : -half)), side);
+            }
+
+            rescale = false;
+        }break;
+
+        case DemoConfiguration::DEGENERATE_COMMON_TRANSVERSAL:
+        {
+            /* Five thin plates facing the query polygons at five depths, each with one of its long edges
+            through the view axis, and turned about it a fifth of a half turn further than the last. The
+            view axis meets the five edge lines: four lines in general position have at most two common
+            transversals, so a fifth one through such a line is the degeneracy, a vertex on five
+            hyperplanes and the quadric. The plates are a fifth of a unit apart and two hundredths thick:
+            they never meet. With the directional light the axis is the direction of the rays itself. */
+            const float depth[5] = { -0.6f, -0.3f, 0.0f, 0.3f, 0.6f };
+            const float thickness = 0.02f;
+
+            for (int i = 0; i < 5; i++)
+            {
+                HelperTriangleMesh* mesh = HelperSyntheticMeshBuilder::generateBar(0.3f, thickness);
+                /* Half a thickness across puts one long edge on the local y axis, through the origin,
+                which the turns keep in place: the edge then crosses the view axis at the depth of the
+                plate. */
+                HelperSyntheticMeshBuilder::translate(mesh, MathVector3f(0.5f * thickness, 0.0f, 0.0f));
+                HelperSyntheticMeshBuilder::rotate(mesh, 0, (float)M_PI_2, (float)M_PI);
+                HelperSyntheticMeshBuilder::rotate(mesh, (float)M_PI * (float)i / 5.0f, 0.0f, 0.0f);
+                HelperSyntheticMeshBuilder::translate(mesh, MathVector3f(depth[i], 0.0f, 0.0f));
+                myMeshContainer->add(mesh);
+            }
+
+            rescale = false;
+        }break;
+
+        case DemoConfiguration::DEGENERATE_DIAGONAL_CUBES:
+        {
+            /* Three cubes threaded on the view axis by a body diagonal, apart from each other. The axis
+            goes through two opposite vertices of each, six vertices, and so meets eighteen edge lines.
+            All three are turned the same way, and seen along the axis each one is the same regular
+            hexagon: with the directional light, the three silhouettes give the same constraints three
+            times over. The turn is written as the frame of the diagonal rather than as angles, so that
+            the two vertices on the diagonal land on the axis to the rounding. */
+            const float side = 0.15f;
+            const float centers[3] = { -0.4f, 0.0f, 0.4f };
+            const float a = 1.0f / sqrtf(3.0f);
+            const float b = 1.0f / sqrtf(2.0f);
+            const float c = 1.0f / sqrtf(6.0f);
+
+            for (int i = 0; i < 3; i++)
+            {
+                HelperTriangleMesh* mesh = HelperSyntheticMeshBuilder::generateCube(0);
+                HelperSyntheticMeshBuilder::scale(mesh, side);
+                for (MathVector3f& v : mesh->getVertices())
+                {
+                    /* The rows: the diagonal (1, 1, 1), then two directions across it. */
+                    v = MathVector3f(a * (v.x + v.y + v.z), b * (v.x - v.y), c * (v.x + v.y - 2.0f * v.z));
+                }
+                HelperSyntheticMeshBuilder::translate(mesh, MathVector3f(centers[i], 0.0f, 0.0f));
+                myMeshContainer->add(mesh);
+            }
+
+            rescale = false;
+        }break;
+
+        case DemoConfiguration::DEGENERATE_COPLANAR_CHECKERBOARD:
+        {
+            /* Five rows of four cubes across the view axis, the cubes of a row two hundredths apart and
+            the rows a fifth apart, each cube set on the plane z = 0 from above or hung under it from
+            below, in a checkerboard. Every edge of a face on that plane meets every line in the plane,
+            so the lines of z = 0, a plane lying on the Klein quadric, answer all these constraints at
+            once, and the sight lines in it graze twenty cubes from both sides. The side is a power of two
+            and the faces fall on z = 0 exactly. */
+            const float side = 0.125f;
+            const float half = 0.5f * side;
+            const float rows[5] = { -0.6f, -0.3f, 0.0f, 0.3f, 0.6f };
+            const float columns[4] = { -0.2109375f, -0.0703125f, 0.0703125f, 0.2109375f };
+
+            for (int i = 0; i < 5; i++)
+            {
+                for (int j = 0; j < 4; j++)
+                {
+                    addCube(myMeshContainer, MathVector3f(rows[i], columns[j], (i + j) % 2 == 0 ? half : -half), side);
+                }
+            }
+
+            rescale = false;
+        }break;
+
+        case DemoConfiguration::DEGENERATE_LIGHT_ON_EDGE_LINE:
+        {
+            /* For the point light at the center of the source, on the view axis. One cube has an edge on
+            the view axis, and so on a line through the light: every ray of the light meets that line,
+            and the whole pencil lies in its hyperplane. The two faces along that edge are seen edge on.
+            The other cube, on the other side of the axis and further, has its top face in the plane
+            z = 0, which holds the light: a face seen edge on with no edge through the light. Sides of a
+            power of two: the edge and the face are on the axis and the plane exactly. With the area light
+            the same scene is the control, with nothing special about the source. */
+            const float side = 0.125f;
+            const float half = 0.5f * side;
+            addCube(myMeshContainer, MathVector3f(-0.25f, half, half), side);
+            addCube(myMeshContainer, MathVector3f(0.25f, -0.125f, -half), side);
+
+            rescale = false;
+        }break;
+
+        case DemoConfiguration::DEGENERATE_HOMOTHETIC_CUBES:
+        {
+            /* Two cubes, the second the image of the first by the homothety of ratio two about the point
+            light (the center of the source, at (-1, 0, 0)). Seen from the light, every silhouette edge of
+            the far cube lies in the plane of an edge of the near one: the shadow edges coincide, and the
+            far cube is hidden exactly, its whole outline grazing. The near cube spans x from -0.44 to
+            -0.36, the far one from 0.12 to 0.28: they are far apart. With the area light the same scene
+            is the control. */
+            const MathVector3f light(-1.0f, 0.0f, 0.0f);
+            HelperTriangleMesh* nearCube = addCube(myMeshContainer, light + MathVector3f(0.6f, 0.05f, 0.03f), 0.08f);
+
+            HelperTriangleMesh* farCube = HelperSyntheticMeshBuilder::generateCube(0);
+            farCube->getVertices() = nearCube->getVertices();
+            for (MathVector3f& v : farCube->getVertices())
+            {
+                v = light + (v - light) * 2.0f;
+            }
+            myMeshContainer->add(farCube);
+
+            rescale = false;
+        }break;
+
+        case DemoConfiguration::DEGENERATE_EXACT_REGULUS:
+        {
+            /* The regulus frame without its lift: the long axes of the six slats are six generators of
+            one ruling of the saddle z = x * y, and the lines meeting three of them are the whole other
+            ruling, which meets the other three as well. The intersection of the hyperplanes is a line
+            lying on the Klein quadric, a continuum of common transversals where the lifted frame has a
+            pair of extremal stabbing lines. The slats are a fifth apart and do not touch. */
+            addRegulusSlats(myMeshContainer, 0.0f);
 
             rescale = false;
         }break;
@@ -1001,7 +1174,10 @@ const char* DemoConfiguration::sceneName(SCENE_TYPE scene)
         "DEGENERATE_OCCLUSION_FUSION_BLOCKED",
         "MODEL_ABACUS", "MODEL_BIRCH01", "MODEL_CAVATAP2", "MODEL_CENTERPLANT", "MODEL_CENTERPLANT3",
         "MODEL_CERCLE", "MODEL_CHAINLNK", "MODEL_CONE", "MODEL_DNA", "MODEL_GLASSES", "MODEL_HAND",
-        "MODEL_SMALL", "MODEL_SPHERE_WITH_HOLES", "MODEL_SPHERE_WITH_HOLES2", "MODEL_TENNIS_RACKET"
+        "MODEL_SMALL", "MODEL_SPHERE_WITH_HOLES", "MODEL_SPHERE_WITH_HOLES2", "MODEL_TENNIS_RACKET",
+        "DEGENERATE_FOUR_PILLARS", "DEGENERATE_COMMON_TRANSVERSAL", "DEGENERATE_DIAGONAL_CUBES",
+        "DEGENERATE_COPLANAR_CHECKERBOARD", "DEGENERATE_LIGHT_ON_EDGE_LINE", "DEGENERATE_HOMOTHETIC_CUBES",
+        "DEGENERATE_EXACT_REGULUS"
     };
 
     const size_t count = sizeof(names) / sizeof(names[0]);
