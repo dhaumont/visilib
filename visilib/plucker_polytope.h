@@ -507,7 +507,8 @@ namespace visilib
                         continue;
                     }
                     const MathPlucker6d current = convert<MathPlucker6d>(polyhedron->get(keep));
-                    const double scale = current.getDirection().dot(x.getDirection()) + current.getLocation().dot(x.getLocation());
+                    const double length = x.getDirection().dot(x.getDirection()) + x.getLocation().dot(x.getLocation());
+                    const double scale = (current.getDirection().dot(x.getDirection()) + current.getLocation().dot(x.getLocation())) / length;
                     if (!(std::fabs(scale) > 0.0))
                     {
                         continue;

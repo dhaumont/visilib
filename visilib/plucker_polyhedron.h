@@ -209,13 +209,27 @@ namespace visilib
             }
         }
 
-        /** @brief The point the hyperplanes of someFacets meet in, in double, when they fix one (see fixesPoint): the null
-        vector of their matrix, of unit norm, its sign arbitrary. False when they do not fix a point. In the space of all
-        lines only.*/
+        /** @brief The point the hyperplanes of someFacets meet in, in double, when they fix one (see fixesPoint): the right
+        singular vector of their matrix for its smallest singular value, a point of the projective space: its scale and
+        its sign are arbitrary. On hyperplanes
+        that do not quite agree (the descriptions of copies of a point merged together), it is the least squares point,
+        the one of smallest residual over all of them. They fix a point when the matrix has rank 5: its fifth singular
+        value is above cRankThreshold times the first, and its sixth below (rank 6, no point lies on all of them). False
+        otherwise. In the space of all lines only.
+
+        The singular values are those of a one-sided Jacobi (Hestenes) decomposition of the matrix itself, accurate for
+        the small ones, which the eigenvalues of its normal matrix, of squared condition, are not.*/
         bool getCommonPoint(const std::vector<size_t>& someFacets, MathPlucker6d& aPoint) const
         {
-            // the rows h such that h . x is the Klein form of the hyperplane h and the point x: (location, direction)
+            // the columns of the matrix whose rows h are such that h . x is the Klein form of the hyperplane h and the
+            // point x (x as direction then location): (location, direction), each row of unit norm
+            const size_t n = someFacets.size();
+            if (n < 5)
+            {
+                return false;
+            }
             std::vector<std::array<double, 6>> rows;
+            rows.reserve(n);
             for (size_t f : someFacets)
             {
                 const MathPlucker6d h = convert<MathPlucker6d>(mLines[f]);
@@ -227,51 +241,78 @@ namespace visilib
                 for (double& c : row) c /= norm;
                 rows.push_back(row);
             }
-            // Gaussian elimination with partial pivoting, to the reduced row echelon form
-            std::array<int, 6> pivotRow = { -1, -1, -1, -1, -1, -1 };
-            size_t rank = 0;
-            for (size_t column = 0; column < 6 && rank < rows.size(); column++)
-            {
-                size_t pivot = rank;
-                for (size_t r = rank + 1; r < rows.size(); r++)
-                {
-                    if (std::fabs(rows[r][column]) > std::fabs(rows[pivot][column])) pivot = r;
-                }
-                if (std::fabs(rows[pivot][column]) <= cRankThreshold) continue;
-                std::swap(rows[pivot], rows[rank]);
-                const double inverse = 1.0 / rows[rank][column];
-                for (size_t c = 0; c < 6; c++) rows[rank][c] *= inverse;
-                for (size_t r = 0; r < rows.size(); r++)
-                {
-                    if (r == rank) continue;
-                    const double factor = rows[r][column];
-                    if (factor == 0.0) continue;
-                    for (size_t c = 0; c < 6; c++) rows[r][c] -= factor * rows[rank][c];
-                }
-                pivotRow[column] = int(rank);
-                rank++;
-            }
-            if (rank < 5)
+            const size_t m = rows.size();
+            if (m < 5)
             {
                 return false;
             }
-            // the free column is 1, each pivot variable is minus its row's entry in the free column
-            size_t free = 0;
-            while (free < 6 && pivotRow[free] >= 0) free++;
-            if (free == 6)
+
+            // one-sided Jacobi: rotate pairs of columns until all are orthogonal; V accumulates the rotations
+            double V[6][6];
+            for (size_t a = 0; a < 6; a++)
+                for (size_t b = 0; b < 6; b++)
+                    V[a][b] = a == b ? 1.0 : 0.0;
+            for (int sweep = 0; sweep < 60; sweep++)
             {
-                return false; // rank 6: no point lies on all of them
+                bool rotated = false;
+                for (size_t p = 0; p < 5; p++)
+                {
+                    for (size_t q = p + 1; q < 6; q++)
+                    {
+                        double alpha = 0.0, beta = 0.0, gamma = 0.0;
+                        for (size_t r = 0; r < m; r++)
+                        {
+                            alpha += rows[r][p] * rows[r][p];
+                            beta += rows[r][q] * rows[r][q];
+                            gamma += rows[r][p] * rows[r][q];
+                        }
+                        if (!(std::fabs(gamma) > 1e-15 * std::sqrt(alpha * beta)))
+                        {
+                            continue;
+                        }
+                        rotated = true;
+                        const double zeta = (beta - alpha) / (2.0 * gamma);
+                        const double t = (zeta >= 0.0 ? 1.0 : -1.0) / (std::fabs(zeta) + std::sqrt(1.0 + zeta * zeta));
+                        const double c = 1.0 / std::sqrt(1.0 + t * t);
+                        const double sn = c * t;
+                        for (size_t r = 0; r < m; r++)
+                        {
+                            const double x = rows[r][p], y = rows[r][q];
+                            rows[r][p] = c * x - sn * y;
+                            rows[r][q] = sn * x + c * y;
+                        }
+                        for (size_t r = 0; r < 6; r++)
+                        {
+                            const double x = V[r][p], y = V[r][q];
+                            V[r][p] = c * x - sn * y;
+                            V[r][q] = sn * x + c * y;
+                        }
+                    }
+                }
+                if (!rotated)
+                {
+                    break;
+                }
             }
-            std::array<double, 6> x = { 0, 0, 0, 0, 0, 0 };
-            x[free] = 1.0;
-            for (size_t c = 0; c < 6; c++)
+
+            // the singular values are the norms of the columns
+            std::array<double, 6> sigma;
+            for (size_t col = 0; col < 6; col++)
             {
-                if (pivotRow[c] >= 0) x[c] = -rows[pivotRow[c]][free];
+                double norm = 0.0;
+                for (size_t r = 0; r < m; r++) norm += rows[r][col] * rows[r][col];
+                sigma[col] = std::sqrt(norm);
             }
-            double norm = 0.0;
-            for (double c : x) norm += c * c;
-            norm = std::sqrt(norm);
-            aPoint = MathPlucker6d(x[0] / norm, x[1] / norm, x[2] / norm, x[3] / norm, x[4] / norm, x[5] / norm);
+            std::array<size_t, 6> order = { 0, 1, 2, 3, 4, 5 };
+            std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return sigma[a] > sigma[b]; });
+            const double largest = sigma[order[0]];
+            if (!(largest > 0.0) || !(sigma[order[4]] > cRankThreshold * largest) || sigma[order[5]] > cRankThreshold * largest)
+            {
+                return false; // rank below 5 (a line of points or more), or 6 (no common point)
+            }
+            // a point of the projective space: the column of V as it is (unit, V being a product of rotations)
+            const size_t k = order[5];
+            aPoint = MathPlucker6d(V[0][k], V[1][k], V[2][k], V[3][k], V[4][k], V[5][k]);
             return true;
         }
 
@@ -372,7 +413,7 @@ namespace visilib
         bool isValid(size_t aVertice);
 
         std::vector<P> mLines;                                        /** < @brief The list of Plucker points (Plucker vertices and hyperplanes). */
-        static constexpr double cRankThreshold = 1e-6;                /** < @brief A pivot below it, on unit hyperplanes, adds no rank (see fixesPoint)*/
+        static constexpr double cRankThreshold = 1e-6;                /** < @brief A singular value below it, relative to the largest, on unit hyperplanes, adds no rank (see getCommonPoint)*/
         std::vector<GeometryPositionType> mQuadricRelativePositions;  /** < @brief The relative position of the Plucker point relative to the Plucker quadric*/
         std::vector<bool> mNormalizations;                            /** < @brief The normalization status of each Plucker point*/
         std::vector<std::array<MathIntegerPoint, 2>> mInputLines;     /** < @brief The grid points of each point that is a line through two of them*/
