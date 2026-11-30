@@ -205,7 +205,67 @@ size_t DemoDebugVisualisationGl::drawMesh(const GeometryTriangleMeshDescription 
     return aMesh.faceCount;
 }
 
-size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const visilib::HelperTriangleMeshContainer & scene, const std::vector<float> & v0, const std::vector<float> & v1, VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize)
+void DemoDebugVisualisationGl::drawShadowDiscontinuities(const std::vector<ShadowDiscontinuityArc>& someArcs, const std::vector<float>& v0, const std::vector<float>& v1, const DemoDisplayOptions& options)
+{
+#ifdef USE_GLUT
+    if (v0.empty() || v1.size() < 3)
+    {
+        return;
+    }
+    // lifted a little off the receiver, towards the light, so that the receiver does not hide them
+    MathVector3d light = MathVector3d::Zero();
+    for (size_t i = 0; i < v0.size(); i += 3)
+    {
+        light += MathVector3d(v0[i], v0[i + 1], v0[i + 2]) * (3.0 / double(v0.size()));
+    }
+    MathVector3d receiver = MathVector3d::Zero();
+    for (size_t i = 0; i < v1.size(); i += 3)
+    {
+        receiver += MathVector3d(v1[i], v1[i + 1], v1[i + 2]) * (3.0 / double(v1.size()));
+    }
+    const double lift = 1e-3 * (MathVector3d(v1[0], v1[1], v1[2]) - receiver).getNorm();
+
+    // the arcs inside the penumbra and the unclassified ones first, the umbra boundaries thicker and in their own colour
+    for (int pass = 0; pass < 2; pass++)
+    {
+        const bool umbra = pass == 1;
+        glLineWidth(umbra ? 3.0f : 2.0f);
+        if (umbra)
+        {
+            glColor3f(1.0f, 0.2f, 0.0f);
+        }
+        else
+        {
+            glColor3f(1.0f, 0.0f, 1.0f);
+        }
+        glBegin(GL_LINES);
+        for (const ShadowDiscontinuityArc& arc : someArcs)
+        {
+            if ((arc.mContainment == ShadowDiscontinuityArc::UMBRA_BOUNDARY) != umbra || !options.isShown(arc))
+            {
+                continue;
+            }
+            MathVector3d offset = arc.mFrame.getNormal() * lift;
+            if (arc.mFrame.getSignedDistance(light) < 0.0)
+            {
+                offset *= -1.0;
+            }
+            const std::vector<MathVector2d> polyline = arc.toPolyline(arc.mType == ShadowDiscontinuityArc::CONIC ? 32 : 2);
+            for (size_t i = 1; i < polyline.size(); i++)
+            {
+                const MathVector3d a = arc.toPoint3D(polyline[i - 1]) + offset;
+                const MathVector3d b = arc.toPoint3D(polyline[i]) + offset;
+                glVertex3d(a.x, a.y, a.z);
+                glVertex3d(b.x, b.y, b.z);
+            }
+        }
+        glEnd();
+    }
+    glLineWidth(1);
+#endif
+}
+
+size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const visilib::HelperTriangleMeshContainer & scene, const std::vector<float> & v0, const std::vector<float> & v1, VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<ShadowDiscontinuityArc>& someArcs)
 {
 #ifdef USE_GLUT
 
@@ -315,14 +375,8 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
 
     if (options.shadowDiscontinuities)
     {
-        glLineWidth(2);
-        glColor3f(1.0f, 0.0f, 1.0f);
-        DemoDebugVisualisationGl::drawLines(debugger->getShadowDiscontinuities());
-        // the discontinuities that bound the umbra (see ShadowContainment), thicker and in their own colour
-        glLineWidth(3);
-        glColor3f(1.0f, 0.2f, 0.0f);
-        DemoDebugVisualisationGl::drawLines(debugger->getUmbraBoundaries());
-        glLineWidth(1);
+        // drawn from the arcs, by their kind (see DemoDisplayOptions::isShown)
+        DemoDebugVisualisationGl::drawShadowDiscontinuities(someArcs, v0, v1, options);
     }
 
     if (options.samplingLines)

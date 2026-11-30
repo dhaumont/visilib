@@ -328,7 +328,8 @@ namespace visilib
         std::vector<P> cell;
         for (size_t i = 0; i < countB; i++)
         {
-            const P ray(myO, convert<MathVector3_<S>>(b.getVertex(i)));
+            // brought to the norm the normalization keeps the vertices at: a positive scaling keeps the ray and its incidences
+            const P ray = mNormalization.normalizePoint(P(myO, convert<MathVector3_<S>>(b.getVertex(i))));
             if (!cell.empty() && MathPredicates::isEdgeCollapsed(cell.back(), ray, mTolerance))
             {
                 continue;

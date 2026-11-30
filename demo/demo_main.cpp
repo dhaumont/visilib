@@ -151,12 +151,12 @@ namespace visilibDemo
             if (mDemoConfiguration.shadowDiscontinuities)
             {
                 config.infiniteReceiver = mDemoConfiguration.infiniteReceiver;
-                std::vector<visilib::ShadowDiscontinuityArc> arcs;
-                result = visilib::computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, arcs, config, debugger);
-                std::cout << "Shadow discontinuities: " << arcs.size() << " arcs" << std::endl;
+                result = visilib::computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, mShadowArcs, config, debugger);
+                std::cout << "Shadow discontinuities: " << mShadowArcs.size() << " arcs" << std::endl;
             }
             else
             {
+                mShadowArcs.clear();
                 result = visilib::areVisible(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, config, debugger);
             }
         }
@@ -503,6 +503,24 @@ namespace visilibDemo
                     ImGui::Checkbox("extremal stabbing lines", &mDisplayOptions.extremalStabbingLines);
                     ImGui::Checkbox("sampling lines", &mDisplayOptions.samplingLines);
                     ImGui::Checkbox("show shadow discontinuities", &mDisplayOptions.shadowDiscontinuities);
+                    if (mDisplayOptions.shadowDiscontinuities)
+                    {
+                        // the number of arcs of each kind, those of a directional or a point light counted as VE
+                        size_t eee = 0, ve = 0, internal = 0;
+                        for (const visilib::ShadowDiscontinuityArc& arc : mShadowArcs)
+                        {
+                            (arc.mEvent == visilib::ShadowDiscontinuityArc::EEE ? eee : ve)++;
+                            internal += arc.mContainment == visilib::ShadowDiscontinuityArc::INTERNAL ? 1 : 0;
+                        }
+                        ImGui::Indent();
+                        const std::string eeeLabel = "EEE (" + std::to_string(eee) + ")";
+                        const std::string veLabel = "VE (" + std::to_string(ve) + ")";
+                        const std::string internalLabel = "internal, EEE and VE (" + std::to_string(internal) + ")";
+                        ImGui::Checkbox(eeeLabel.c_str(), &mDisplayOptions.shadowEEE);
+                        ImGui::Checkbox(veLabel.c_str(), &mDisplayOptions.shadowVE);
+                        ImGui::Checkbox(internalLabel.c_str(), &mDisplayOptions.shadowInternal);
+                        ImGui::Unindent();
+                    }
                     ImGui::Checkbox("apertures", &mDisplayOptions.apertures);
                     ImGui::Checkbox("cull source back faces", &mDisplayOptions.cullSourceBackFaces);
                 }
@@ -563,7 +581,7 @@ namespace visilibDemo
 
         void display()
         {
-            DemoDebugVisualisationGl::display(debugger, *meshContainer, v0, v1, result, mDisplayOptions, mDemoConfiguration.minimumApertureSize * mDemoConfiguration.globalScaling);
+            DemoDebugVisualisationGl::display(debugger, *meshContainer, v0, v1, result, mDisplayOptions, mDemoConfiguration.minimumApertureSize * mDemoConfiguration.globalScaling, mShadowArcs);
         }
 
         void displaySettings()
@@ -770,6 +788,7 @@ namespace visilibDemo
         HelperTriangleMeshContainer* meshContainer = nullptr;
         HelperVisualDebugger* debugger = nullptr;
         VisibilityResult result = UNKNOWN;
+        std::vector<visilib::ShadowDiscontinuityArc> mShadowArcs; // the shadow discontinuities of the last query, drawn by kind
 
         DemoConfiguration mDemoConfiguration;
         bool forceDisplay = true;
