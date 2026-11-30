@@ -22,6 +22,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -186,6 +187,57 @@ namespace visilib
             return mFacetsDescription[v];
         }
 
+        /** @brief Whether the hyperplanes of someFacets meet in a single point of the space, so that two vertices lying on
+        all of them are the same point, whatever the distance rounding left between them.
+
+        In the space of all lines, a point is fixed by hyperplanes of rank 5: four hyperplanes in general position leave
+        a line of points (the two transversals of four lines both lie on it), and the hyperplanes of edges in one plane
+        of the scene, any line of that plane meets them all, can be many and still of rank 4. The rank is read in
+        double, on the unit hyperplanes, against a relative threshold far above the rounding of their coordinates. In the
+        families of real lines (a directional or a point light), the cells are polygons of a screen, on which two
+        hyperplanes fix a point: equal descriptions are one point there, as the screen cells are built.*/
+        bool fixesPoint(const std::vector<size_t>& someFacets) const
+        {
+            if constexpr (MathPluckerCellTraits<P>::cAllLinesReal)
+            {
+                return true;
+            }
+            else
+            {
+                std::vector<std::array<double, 6>> rows;
+                for (size_t f : someFacets)
+                {
+                    const MathPlucker6d h = convert<MathPlucker6d>(mLines[f]);
+                    std::array<double, 6> row = { h.getDirection().x, h.getDirection().y, h.getDirection().z, h.getLocation().x, h.getLocation().y, h.getLocation().z };
+                    double norm = 0.0;
+                    for (double c : row) norm += c * c;
+                    norm = std::sqrt(norm);
+                    if (!(norm > 0.0)) continue;
+                    for (double& c : row) c /= norm;
+                    rows.push_back(row);
+                }
+                // Gaussian elimination with partial pivoting
+                size_t rank = 0;
+                for (size_t column = 0; column < 6 && rank < rows.size(); column++)
+                {
+                    size_t pivot = rank;
+                    for (size_t r = rank + 1; r < rows.size(); r++)
+                    {
+                        if (std::fabs(rows[r][column]) > std::fabs(rows[pivot][column])) pivot = r;
+                    }
+                    if (std::fabs(rows[pivot][column]) <= cRankThreshold) continue;
+                    std::swap(rows[pivot], rows[rank]);
+                    for (size_t r = rank + 1; r < rows.size(); r++)
+                    {
+                        const double factor = rows[r][column] / rows[rank][column];
+                        for (size_t c = column; c < 6; c++) rows[r][c] -= factor * rows[rank][c];
+                    }
+                    rank++;
+                }
+                return rank >= 5;
+            }
+        }
+
         /** @brief Add a facet (index of an hyperplane) to the combinatorial description of a vertex
 
         @param aVertice: the index of the vertex
@@ -260,6 +312,7 @@ namespace visilib
         bool isValid(size_t aVertice);
 
         std::vector<P> mLines;                                        /** < @brief The list of Plucker points (Plucker vertices and hyperplanes). */
+        static constexpr double cRankThreshold = 1e-9;                /** < @brief A pivot below it, on unit hyperplanes, adds no rank (see fixesPoint)*/
         std::vector<GeometryPositionType> mQuadricRelativePositions;  /** < @brief The relative position of the Plucker point relative to the Plucker quadric*/
         std::vector<bool> mNormalizations;                            /** < @brief The normalization status of each Plucker point*/
         std::vector<std::array<MathIntegerPoint, 2>> mInputLines;     /** < @brief The grid points of each point that is a line through two of them*/

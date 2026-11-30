@@ -53,6 +53,8 @@ namespace visilib
         static GeometryPositionType split(PluckerPolyhedron<P>* polyhedron, const P& aPlane, PluckerPolytope<P>* aPolytope, PluckerPolytope<P>* aLeft, PluckerPolytope<P>* aRight, size_t aPlaneId, const MathPluckerNormalization<P, S>& aNormalization, S tolerance, HelperStatisticCollector* aStatistic = nullptr);
 
     private:
+        static constexpr size_t cNoVertex = static_cast<size_t>(-1); /**< @brief No vertex (see split)*/
+
         /** @brief Whether two vertices are the same point: within the tolerance, or, with the symbolic perturbation, equal
         in every term of epsilon (an edge only epsilon long joins two different points and is kept).*/
         static bool areSameVertex(const PluckerPolyhedron<P>* aPolyhedron, size_t a, size_t b, S tolerance)
@@ -339,16 +341,48 @@ namespace visilib
                                                   MathPluckerCellTraits<P>::cCommonFacetsForEdge);
 
 
-                    bool hasVertex = false;
-                    for (size_t test = initialNumberOfVertices; test < aPolyhedron->getLinesCount() && !hasVertex; test++)
+                    /* A vertex on the same hyperplanes, when these fix a point (see PluckerPolyhedron::fixesPoint), is
+                    that point: an old vertex lying on the hyperplane (it has aPlaneID in its description since step 3),
+                    or a vertex already created by this split on another edge. A degenerate point, met by many occluder
+                    edges, can be carried by vertices a few tolerances apart, which rounding scatters on both sides of a
+                    hyperplane through it: the crossing then lands back on one of them, and is that vertex, not a copy
+                    of it. The edge is joined to it on both sides. */
+                    auto sameFacets = [&](size_t aVertex)
                     {
-                        const std::vector<size_t> existingFacets = aPolyhedron->getFacetsDescription(test);
-                        if (existingFacets.size() == myFacets.size() && std::equal(existingFacets.begin(), existingFacets.end(), myFacets.begin()))
-                            hasVertex = true;
+                        const std::vector<size_t>& existingFacets = aPolyhedron->getFacetsDescription(aVertex);
+                        return existingFacets.size() == myFacets.size() && std::equal(existingFacets.begin(), existingFacets.end(), myFacets.begin());
+                    };
+                    const bool myFixed = aPolyhedron->fixesPoint(myFacets);
+                    size_t myExisting = cNoVertex;
+                    for (size_t index = 0; myFixed && index < myWait.size() && myExisting == cNoVertex; index++)
+                    {
+                        if (sameFacets(myWait[index]))
+                            myExisting = myWait[index];
+                    }
+                    bool myCreated = false; // a vertex of this split on the same hyperplanes
+                    for (size_t test = initialNumberOfVertices; test < aPolyhedron->getLinesCount() && myExisting == cNoVertex && !myCreated; test++)
+                    {
+                        if (sameFacets(test))
+                        {
+                            if (myFixed)
+                                myExisting = test;
+                            else
+                                myCreated = true;
+                        }
                     }
 
-                    if (hasVertex)
+                    if (myExisting != cNoVertex)
+                    {
+                        aLeft->addEdge(myI1, myExisting, aPolyhedron);
+                        aRight->addEdge(myExisting, myI2, aPolyhedron);
                         continue;
+                    }
+                    if (myCreated)
+                    {
+                        /* hyperplanes that do not fix a point: the crossing is left out, as it always was (it is on the
+                        same hyperplanes as a vertex of this split, which carries the edges of the cut there) */
+                        continue;
+                    }
 
                     // Compute vertex position, at the intersection of the edge and the splitting hyperplane
                     size_t vertexIndex = 0;
@@ -406,14 +440,15 @@ namespace visilib
                     V_ASSERT(Qm != Qn);
                     if (!areSameVertex(aPolyhedron, Qn, Qm, tolerance))
                     {
-                        if (facetsQm.size() != facetsQn.size() || !std::equal(facetsQm.begin(), facetsQm.end(), facetsQn.begin()))
+                        /* Two vertices on the same hyperplanes are not joined: when these fix a point, the two are that
+                        point, whatever the distance rounding left between them (a crossing is never made a copy of a
+                        vertex, see above, but copies made by earlier splits remain); when they do not, the description
+                        cannot tell an edge from a diagonal, and the edge is left out, as it always was. */
+                        const bool sameDescription = facetsQm.size() == facetsQn.size() && std::equal(facetsQm.begin(), facetsQm.end(), facetsQn.begin());
+                        if (!sameDescription)
                         {
-                        aLeft->addEdge(Qm, Qn, aPolyhedron);
-                        aRight->addEdge(Qm, Qn, aPolyhedron);
-                        }
-                        else
-                        {
-                            V_ASSERT(0);
+                            aLeft->addEdge(Qm, Qn, aPolyhedron);
+                            aRight->addEdge(Qm, Qn, aPolyhedron);
                         }
                     }
                 }
