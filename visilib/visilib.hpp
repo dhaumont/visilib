@@ -207,9 +207,29 @@ inline VisibilityResult visilib::computeShadowDiscontinuities(GeometryOccluderSe
     shadowConfiguration.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
 
     arcs.clear();
+    std::vector<float> receiver;
+    if (computeShadowReceiver(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, receiver, configuration))
+    {
+        return runExactQuery(scene, lightVertices, numLightVertices, &receiver[0], receiver.size() / 3, shadowConfiguration, debugger, &arcs);
+    }
+    return runExactQuery(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, shadowConfiguration, debugger, &arcs);
+}
+
+inline bool visilib::computeShadowReceiver(GeometryOccluderSet* scene, const float* lightVertices, size_t numLightVertices,
+    const float* receiverVertices, size_t numReceiverVertices, std::vector<float>& receiver, const VisibilityExactQueryConfiguration& configuration)
+{
+    receiver.clear();
+    if (receiverVertices != nullptr)
+    {
+        receiver.assign(receiverVertices, receiverVertices + 3 * numReceiverVertices);
+    }
+    if (!configuration.enlargedReceiver || scene == nullptr || lightVertices == nullptr || receiverVertices == nullptr)
+    {
+        return false;
+    }
     // a point light is its point (see runExactQuery): its center, for the rays through the occluders too
     float myLightPoint[3] = { 0.0f, 0.0f, 0.0f };
-    if (configuration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT && lightVertices != nullptr && numLightVertices > 1)
+    if (configuration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT && numLightVertices > 1)
     {
         for (size_t i = 0; i < numLightVertices; i++)
         {
@@ -221,14 +241,11 @@ inline VisibilityResult visilib::computeShadowDiscontinuities(GeometryOccluderSe
         lightVertices = myLightPoint;
         numLightVertices = 1;
     }
-    if (configuration.infiniteReceiver)
+    std::vector<float> enlarged;
+    if (!ShadowReceiver::computeEnlargedReceiver(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, configuration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT, enlarged))
     {
-        std::vector<float> receiver;
-        if (scene != nullptr && lightVertices != nullptr && receiverVertices != nullptr
-            && ShadowReceiver::computeInfiniteReceiver(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, configuration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT, receiver))
-        {
-            return runExactQuery(scene, lightVertices, numLightVertices, &receiver[0], receiver.size() / 3, shadowConfiguration, debugger, &arcs);
-        }
+        return false;
     }
-    return runExactQuery(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, shadowConfiguration, debugger, &arcs);
+    receiver.swap(enlarged);
+    return true;
 }

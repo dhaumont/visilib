@@ -103,7 +103,7 @@ namespace visilib
             lightType = AREA_LIGHT;
             maximumRecursionDepth = 2000;
             computeShadowDiscontinuities = false;
-            infiniteReceiver = false;
+            enlargedReceiver = false;
             integerPredicates = false;
             simulationOfSimplicity = true;
             occluderOrdering = GEOMETRY_ID_ORDERING;
@@ -131,7 +131,7 @@ namespace visilib
             lightType = other.lightType;
             maximumRecursionDepth = other.maximumRecursionDepth;
             computeShadowDiscontinuities = other.computeShadowDiscontinuities;
-            infiniteReceiver = other.infiniteReceiver;
+            enlargedReceiver = other.enlargedReceiver;
             integerPredicates = other.integerPredicates;
             simulationOfSimplicity = other.simulationOfSimplicity;
             occluderOrdering = other.occluderOrdering;
@@ -163,7 +163,7 @@ namespace visilib
         }
         int maximumRecursionDepth;                        /**< @brief Recursion depth beyond which the aperture finder reports an overflow and fails the query*/
         bool computeShadowDiscontinuities;                /**< @brief Trace the shadow discontinuities of the light (polygon 0) on the receiver (polygon 1): needs the aperture finder with detectApertureOnly off (see computeShadowDiscontinuities)*/
-        bool infiniteReceiver;                            /**< @brief Trace the shadows on the whole plane of the receiver, not only inside the receiver polygon (see computeShadowDiscontinuities)*/
+        bool enlargedReceiver;                            /**< @brief Trace the shadows on an enlarged receiver: a polygon of the receiver plane holding every shadow of the occluders, in place of the receiver polygon (see computeShadowDiscontinuities, computeShadowReceiver)*/
         bool integerPredicates;                           /**< @brief Snap the occluders and the query polygons to an integer grid (MathIntegerGrid), so that the predicates between the input lines are exact: the geometry moves by at most half a step of the grid, about 2^-24 of the size of the scene*/
         bool simulationOfSimplicity;                      /**< @brief With an exact arithmetic (GMP_RATIONAL, LAZY_RATIONAL), decide the predicates of the CSG exactly and break their ties by Simulation of Simplicity (see MathSoS); off, the exact arithmetic still compares with the tolerance. Ignored by the other precisions and by a directional light*/
         OccluderOrderingType occluderOrdering;            /**< @brief EXACT_SEQUENTIAL_SOLVER: the order the occluders and their faces are subtracted in (see VisibilityOccluderOrdering)*/
@@ -210,7 +210,7 @@ namespace visilib
     touch the occluders. Each arc is a VE event (a vertex and an edge, traced as a segment) or an EEE event (three edges,
     traced as a conic arc), in the coordinates of the receiver frame (see ShadowDiscontinuityArc). The configuration is
     used as given, except that the aperture finder runs without early stop, which the extraction needs. With
-    configuration.infiniteReceiver, the shadows are traced on the whole plane of the receiver: the receiver polygon only
+    configuration.enlargedReceiver, the shadows are traced on an enlarged receiver: the receiver polygon only
     gives the plane, and is replaced by a polygon of that plane holding every shadow the occluders cast on it (an
     unbounded shadow is followed ten sizes of the scene away).
     @param scene: a scene containing the occluders
@@ -228,6 +228,24 @@ namespace visilib
                                 std::vector<ShadowDiscontinuityArc>& arcs,
                                 const VisibilityExactQueryConfiguration& configuration = VisibilityExactQueryConfiguration(),
                                 HelperVisualDebugger* debugger = nullptr);
+
+    /**< @brief The receiver polygon computeShadowDiscontinuities traces the shadows on: with configuration.enlargedReceiver,
+    the polygon of the receiver plane enlarged to hold every shadow of the occluders (see ShadowReceiver), else the
+    receiver as given. For a point light, the projection is made from the center of the light, as the query does.
+    @param scene: a scene containing the occluders
+    @param lightVertices: a pointer to the vertices of the light
+    @param numLightVertices: the number of vertices of the light
+    @param receiverVertices: a pointer to the vertices of the receiver polygon
+    @param numReceiverVertices: the number of vertices of the receiver polygon
+    @param receiver: the vertices of the receiver polygon (x, y, z each), replaced
+    @param configuration: configuration parameters of the query
+    @return: true when the receiver was enlarged; false when it is the given one (the option is off, the receiver is
+    not a polygon, or the scene holds no occluder)
+    */
+    bool computeShadowReceiver(GeometryOccluderSet* scene,
+                                const float* lightVertices, size_t numLightVertices, const float* receiverVertices, size_t numReceiverVertices,
+                                std::vector<float>& receiver,
+                                const VisibilityExactQueryConfiguration& configuration = VisibilityExactQueryConfiguration());
 
 };
 

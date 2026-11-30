@@ -150,13 +150,16 @@ namespace visilibDemo
 
             if (mDemoConfiguration.shadowDiscontinuities)
             {
-                config.infiniteReceiver = mDemoConfiguration.infiniteReceiver;
+                config.enlargedReceiver = mDemoConfiguration.enlargedReceiver;
                 result = visilib::computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, mShadowArcs, config, debugger);
+                // the receiver the shadows were traced on: the enlarged polygon of the receiver plane, with the enlarged receiver
+                visilib::computeShadowReceiver(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, mDisplayedReceiver, config);
                 std::cout << "Shadow discontinuities: " << mShadowArcs.size() << " arcs" << std::endl;
             }
             else
             {
                 mShadowArcs.clear();
+                mDisplayedReceiver = v1;
                 result = visilib::areVisible(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, config, debugger);
             }
         }
@@ -332,7 +335,7 @@ namespace visilibDemo
                 forceDisplay |= ImGui::Checkbox("shadow discontinuities", &mDemoConfiguration.shadowDiscontinuities);
                 if (mDemoConfiguration.shadowDiscontinuities)
                 {
-                    forceDisplay |= ImGui::Checkbox("infinite receiver", &mDemoConfiguration.infiniteReceiver);
+                    forceDisplay |= ImGui::Checkbox("enlarged receiver", &mDemoConfiguration.enlargedReceiver);
                 }
                 forceDisplay |= ImGui::Checkbox("optimised representative line", &mDemoConfiguration.optimisedRepresentativeLine);
 
@@ -581,7 +584,7 @@ namespace visilibDemo
 
         void display()
         {
-            DemoDebugVisualisationGl::display(debugger, *meshContainer, v0, v1, result, mDisplayOptions, mDemoConfiguration.minimumApertureSize * mDemoConfiguration.globalScaling, mShadowArcs);
+            DemoDebugVisualisationGl::display(debugger, *meshContainer, v0, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDisplayOptions, mDemoConfiguration.minimumApertureSize * mDemoConfiguration.globalScaling, mShadowArcs);
         }
 
         void displaySettings()
@@ -789,6 +792,7 @@ namespace visilibDemo
         HelperVisualDebugger* debugger = nullptr;
         VisibilityResult result = UNKNOWN;
         std::vector<visilib::ShadowDiscontinuityArc> mShadowArcs; // the shadow discontinuities of the last query, drawn by kind
+        std::vector<float> mDisplayedReceiver; // the receiver of the last query: v1, or the enlarged receiver
 
         DemoConfiguration mDemoConfiguration;
         bool forceDisplay = true;

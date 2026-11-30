@@ -51,7 +51,7 @@ namespace visilib
         /** @brief Compute the enlarged receiver of the plane of someReceiverVertices, with the same orientation (the same plane
         normal). someLightVertices is the light; for a directional light, the projection is along aLightDirection instead.
         Return false when the receiver is not a polygon or the scene holds no occluder; the result is left empty then.*/
-        static bool computeInfiniteReceiver(GeometryOccluderSet* aScene,
+        static bool computeEnlargedReceiver(GeometryOccluderSet* aScene,
                                             const float* someLightVertices, size_t aLightVertexCount,
                                             const float* someReceiverVertices, size_t aReceiverVertexCount,
                                             bool aDirectional,

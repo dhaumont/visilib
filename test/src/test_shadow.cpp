@@ -49,7 +49,7 @@ namespace
         bool mDirectional;
         bool mExpectEEE;        // at least one conic arc
         bool mOnlyLightVertex;  // a point light: every arc is a pencil of the light vertex
-        bool mInfinite;         // traced on the whole receiver plane: some arc must leave the receiver polygon
+        bool mEnlarged;         // traced on the enlarged receiver: some arc must leave the receiver polygon
     };
 
     const char* eventName(ShadowDiscontinuityArc::Event e)
@@ -102,7 +102,7 @@ namespace
         VisibilityExactQueryConfiguration config;
         config.precision = VisibilityExactQueryConfiguration::DOUBLE;
         config.directionalLight = c.mDirectional;
-        config.infiniteReceiver = c.mInfinite;
+        config.enlargedReceiver = c.mEnlarged;
         if (aPencil)
         {
             config.lightType = VisibilityExactQueryConfiguration::POINT_LIGHT;
@@ -117,7 +117,7 @@ namespace
 
         std::ostringstream out;
         out << DemoConfiguration::sceneName(c.mScene) << " light=" << c.mLightVertices << (c.mDirectional ? " directional" : "") << (aPencil ? " pencil" : "")
-            << " size=" << c.mLightSize << "/" << c.mReceiverSize << (c.mInfinite ? " infinite" : "") << ": ";
+            << " size=" << c.mLightSize << "/" << c.mReceiverSize << (c.mEnlarged ? " enlarged" : "") << ": ";
         writeTestImage(out.str(), occluderSet, v0, v1, result, debugger.getTimeout().isOver(), false, debugger);
 
         bool ok = true;
@@ -209,7 +209,7 @@ namespace
                     out << eventName(arc.mEvent) << " line misses the light; ";
                     ok = false;
                 }
-                if (c.mInfinite)
+                if (c.mEnlarged)
                 {
                     const MathPlane3d receiverPlane = receiver.getPlane();
                     if (std::fabs(receiverPlane.mNormal.dot(x) + receiverPlane.d) > tolerance)
@@ -253,7 +253,7 @@ namespace
                 }
             }
         }
-        if (c.mInfinite && outside == 0)
+        if (c.mEnlarged && outside == 0)
         {
             out << "no trace outside the receiver polygon; ";
             ok = false;
@@ -779,7 +779,7 @@ bool ShadowDiscontinuityTest(std::string& message)
 {
     const ShadowCase cases[] =
     {
-        // scene                                     light  sizes        directional EEE    point  infinite
+        // scene                                     light  sizes        directional EEE    point  enlarged
         { DemoConfiguration::SINGLE_TRIANGLE_01,     3,     0.12f, 0.12f, false,      false, false, false },
         { DemoConfiguration::SINGLE_TRIANGLE_02,     3,     0.12f, 0.12f, false,      false, false, false },
         { DemoConfiguration::SINGLE_TRIANGLE_03,     3,     0.12f, 0.12f, false,      false, false, false },
