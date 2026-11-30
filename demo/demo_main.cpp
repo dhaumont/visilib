@@ -591,7 +591,20 @@ namespace visilibDemo
 
         void display()
         {
-            DemoDebugVisualisationGl::display(debugger, *meshContainer, v0, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDisplayOptions, mDemoConfiguration.minimumApertureSize * mDemoConfiguration.globalScaling, mShadowArcs);
+            /* The point light is the center of the source polygon (the query takes its gravity center): it is
+            drawn as that one point, as a source of a single vertex would be, rather than as the polygon it
+            stands for. The query itself still receives the polygon. */
+            std::vector<float> source = v0;
+            if (mDemoConfiguration.lightType == VisibilityExactQueryConfiguration::POINT_LIGHT && v0.size() > 3)
+            {
+                const size_t count = v0.size() / 3;
+                source.assign(3, 0.0f);
+                for (size_t i = 0; i < v0.size(); i++)
+                {
+                    source[i % 3] += v0[i] / float(count);
+                }
+            }
+            DemoDebugVisualisationGl::display(debugger, *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDisplayOptions, mDemoConfiguration.minimumApertureSize * mDemoConfiguration.globalScaling, mShadowArcs);
         }
 
         void displaySettings()
