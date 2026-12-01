@@ -1367,23 +1367,15 @@ namespace visilib
 
             insideOrOnBoundary = insideOrOnBoundary && (satisfied || position == ON_BOUNDARY);
 
-            /* The depth of the line in the facet, in the very quantity the predicate
-            above reads: the six dimensional space has always measured it by the
-            ordinary scalar product of the parts, and the family, whose facets are
-            lines on a screen, is asked by the Klein form what its points are worth. */
-            double pairing;
-            if constexpr (MathPluckerCellTraits<P>::cAllLinesReal)
-            {
-                pairing = facets[i].direction.dot(lineLocation) + facets[i].location.dot(lineDirection);
-            }
-            else
-            {
-                pairing = facets[i].direction.dot(lineDirection) + facets[i].location.dot(lineLocation);
-            }
+            /* The depth of the line in the facet, in the very quantity the predicate above reads: the Klein form of
+            the plane and the line (P::dot, in every family). The cell lies where the plane is negative for a sign of
+            one, so the depth is the opposite of the sign times the form: positive inside, negative outside (see
+            cellFacetSlack). */
+            const double pairing = facets[i].direction.dot(lineLocation) + facets[i].location.dot(lineDirection);
 
             const double slack = facets[i].sign == 0.0
                 ? 0.0
-                : facets[i].sign * pairing / norm;
+                : -facets[i].sign * pairing / norm;
             if (!measured || slack < margin)
             {
                 margin = slack;
@@ -1434,12 +1426,25 @@ namespace visilib
 
     namespace
     {
-        /* The distance from a point of the six dimensional space to one facet of a cell, as the plane is stored
-        with the side of the cell first, so that a positive value is a point inside.*/
+        /* The distance from a point of the six dimensional space to one facet of a cell, positive for a point inside.
+        The side of a point is the Klein form of the plane and the point, the predicate's (P::dot): the direction of
+        the one against the location of the other. The cell lies where the form is negative for a sign of one, hence
+        the opposite of the sign. The plain scalar product of the parts, which this once was, has nothing to do with
+        the side: the walk then climbed a function unrelated to the cell, and hardly ever reached it.*/
         template<class P>
         inline double cellFacetSlack(const typename PluckerPolytope<P>::CellFacet& facet, const MathPlucker6d& point)
         {
-            return facet.sign * (facet.direction.dot(point.getDirection()) + facet.location.dot(point.getLocation()));
+            return -facet.sign * (facet.direction.dot(point.getLocation()) + facet.location.dot(point.getDirection()));
+        }
+
+        /* The gradient of the Klein form of a facet in the point, as a point of the six dimensional space: the
+        location of the plane in the direction slot and its direction in the location slot, so that its scalar
+        product with a point is the form (see cellFacetSlack).*/
+        template<class P>
+        inline MathPlucker6d cellFacetNormal(const typename PluckerPolytope<P>::CellFacet& facet)
+        {
+            return MathPlucker6d(facet.location.x, facet.location.y, facet.location.z,
+                                 facet.direction.x, facet.direction.y, facet.direction.z);
         }
 
         /* The same, divided by the norm of the point: a Plucker line stands for its line whatever length it is
@@ -1617,8 +1622,8 @@ namespace visilib
         {
             if (facets[i].sign != 0.0) continue;
 
-            MathPlucker6d wall(facets[i].direction.x, facets[i].direction.y, facets[i].direction.z,
-                      facets[i].location.x, facets[i].location.y, facets[i].location.z);
+            // the plane as the normal of its Klein form, so that the scalar products below project onto it
+            MathPlucker6d wall = cellFacetNormal<P>(facets[i]);
 
             for (size_t j = 0; j < walls.size(); j++)
             {
@@ -1640,17 +1645,15 @@ namespace visilib
 
             /* Move away from the facets within a band of the worst, all of them together: following the worst one
             alone walks to the middle of the next and gets no further.*/
-            MathVector3d pd(0.0, 0.0, 0.0);
-            MathVector3d pl(0.0, 0.0, 0.0);
+            // the sum of the signed normals of the active facets: the slack of each one grows against its normal
+            MathPlucker6d sum = MathPlucker6d::Zero();
             size_t active = 0;
 
             for (size_t i = 0; i < facets.size(); i++)
             {
                 if (cellFacetSlack<P>(facets[i], x) / radius > worst + cActiveBand) continue;
 
-                const double sign = facets[i].sign;
-                pd = MathVector3d(pd.x + facets[i].direction.x * sign, pd.y + facets[i].direction.y * sign, pd.z + facets[i].direction.z * sign);
-                pl = MathVector3d(pl.x + facets[i].location.x * sign, pl.y + facets[i].location.y * sign, pl.z + facets[i].location.z * sign);
+                sum += cellFacetNormal<P>(facets[i]) * facets[i].sign;
                 active++;
             }
 
@@ -1660,7 +1663,7 @@ namespace visilib
             normals of those two are orthogonal to one another on the quadric, so taking each out in turn is the
             whole of the projection.*/
             const double scale = -1.0 / (double)active;
-            MathPlucker6d d(pd.x * scale, pd.y * scale, pd.z * scale, pl.x * scale, pl.y * scale, pl.z * scale);
+            MathPlucker6d d = sum * scale;
 
             d -= x * (d.scalarDot(x) / x.scalarDot(x));
 
