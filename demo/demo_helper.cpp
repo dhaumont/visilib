@@ -819,6 +819,72 @@ GeometryOccluderSet* DemoHelper::createOccluderSet(HelperTriangleMeshContainer* 
     return occluderSet;
 }
 
+void DemoHelper::getDefaultOrientation(DemoConfiguration::SCENE_TYPE s, float& theta, float& phi)
+{
+    /* One entry per scene, to be tuned scene by scene: all start standing the x axis of the test cases on z. */
+    theta = 0.0f;
+    phi = (float)M_PI_2;
+    switch (s)
+    {
+    default:
+        break;
+    }
+}
+
+HelperTriangleMeshContainer* DemoHelper::createLightingScene(const DemoConfiguration& configuration)
+{
+    HelperTriangleMeshContainer* container = createScene(configuration.sceneIndex, configuration.globalScaling);
+
+    float theta = 0.0f, phi = 0.0f;
+    getDefaultOrientation(configuration.sceneIndex, theta, phi);
+
+    HelperSyntheticMeshBuilder::scale(container, configuration.occluderScaling);
+    HelperSyntheticMeshBuilder::rotate(container, 0.0f, phi, theta);
+    HelperSyntheticMeshBuilder::rotate(container, configuration.occluderRotationX, configuration.occluderRotationY, configuration.occluderRotationZ);
+    return container;
+}
+
+void DemoHelper::generateLightingQuery(const DemoConfiguration& configuration, std::vector<float>& v0, std::vector<float>& v1)
+{
+    const float scaling = configuration.globalScaling;
+    auto flatten = [](const std::vector<MathVector3f>& vertices, std::vector<float>& v)
+    {
+        v.clear();
+        for (const MathVector3f& p : vertices)
+        {
+            v.push_back(p.x); v.push_back(p.y); v.push_back(p.z);
+        }
+    };
+
+    /* The source: a polygon of the xy plane, its normal z turned to the radial direction
+    d = (sin phi cos theta, sin phi sin theta, cos phi) by the rotation by phi about y then theta about z, so that
+    it is tangent to the sphere, then moved out to the sphere. The winding of generateRegularPolygon gives it the
+    normal -d: it faces the origin, as both polygons of the x layout do. */
+    {
+        std::vector<MathVector3f> vertices;
+        std::vector<int> indices;
+        HelperSyntheticMeshBuilder::generateRegularPolygon(indices, vertices, configuration.vertexCount0);
+        HelperSyntheticMeshBuilder::scale(vertices, configuration.scaling0 * scaling);
+        HelperSyntheticMeshBuilder::rotate(vertices, 0.0f, configuration.sourcePhi, configuration.sourceTheta);
+        const float phi = configuration.sourcePhi, theta = configuration.sourceTheta;
+        const MathVector3f d(sin(phi) * cos(theta), sin(phi) * sin(theta), cos(phi));
+        HelperSyntheticMeshBuilder::translate(vertices, d * (configuration.sourceRadius * scaling));
+        flatten(vertices, v0);
+    }
+
+    /* The receiver: a horizontal polygon turned about z, on the axis at its height. The half turn about x gives it
+    the normal +z: it faces the origin, as both polygons of the x layout do. */
+    {
+        std::vector<MathVector3f> vertices;
+        std::vector<int> indices;
+        HelperSyntheticMeshBuilder::generateRegularPolygon(indices, vertices, configuration.vertexCount1);
+        HelperSyntheticMeshBuilder::scale(vertices, configuration.scaling1 * scaling);
+        HelperSyntheticMeshBuilder::rotate(vertices, (float)M_PI, 0.0f, configuration.receiverRotation);
+        HelperSyntheticMeshBuilder::translate(vertices, MathVector3f(0.0f, 0.0f, configuration.receiverHeight * scaling));
+        flatten(vertices, v1);
+    }
+}
+
 void DemoHelper::exportQueryToObj(const std::string& fileName, const std::vector<float>& v0, const std::vector<float>& v1, const HelperTriangleMeshContainer & aScene, float aScaling)
 {
     std::ofstream myOutput(fileName.c_str());
@@ -910,7 +976,9 @@ namespace
         "vertexCount0", "vertexCount1", "silhouetteOptimisation", "detectApertureOnly",
         "normalization", "normalizationType", "scaling", "scaling0", "scaling1", "phi", "eta", "sceneIndex", "globalScaling",
         "precisionType", "solverType", "tolerance", "minimumApertureSize", "confidenceValue",
-        "expected", "directionalLight", "lightType", "occluderOrdering", "largeOccluders"
+        "expected", "directionalLight", "lightType", "occluderOrdering", "largeOccluders",
+        "lightingLayout", "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "receiverHeight",
+        "occluderRotationX", "occluderRotationY", "occluderRotationZ", "occluderScaling"
 #if EMBREE
         , "embree"
 #endif
@@ -1139,6 +1207,21 @@ std::string DemoConfiguration::jsonString() const
         root["directionalLight"] = true;
     else if (lightType != VisibilityExactQueryConfiguration::AREA_LIGHT)
         root["lightType"] = int(lightType);
+
+    /* The lighting layout is written only when it is on: the files of the x layout keep what they hold. */
+    if (lightingLayout)
+    {
+        root["lightingLayout"] = true;
+        root["sourceTheta"] = asJsonNumber(sourceTheta);
+        root["sourcePhi"] = asJsonNumber(sourcePhi);
+        root["sourceRadius"] = asJsonNumber(sourceRadius);
+        root["receiverRotation"] = asJsonNumber(receiverRotation);
+        root["receiverHeight"] = asJsonNumber(receiverHeight);
+        root["occluderRotationX"] = asJsonNumber(occluderRotationX);
+        root["occluderRotationY"] = asJsonNumber(occluderRotationY);
+        root["occluderRotationZ"] = asJsonNumber(occluderRotationZ);
+        root["occluderScaling"] = asJsonNumber(occluderScaling);
+    }
 #if EMBREE
     root["embree"] = embree;
 #endif
@@ -1236,6 +1319,15 @@ std::string DemoConfiguration::caseFileName() const
         file << "__dir1";
     else if (lightType == VisibilityExactQueryConfiguration::POINT_LIGHT)
         file << "__pt1";
+
+    /* The lighting layout places the polygons and the occluders by its own values, and takes a segment of its own,
+    which also keeps its cases out of the tests (see DemoHelper::listTestCaseFiles). */
+    if (lightingLayout)
+        file << DemoHelper::cLightingTag
+             << "__st" << fileNameTag(sourceTheta) << "_" << fileNameTag(sourcePhi) << "_" << fileNameTag(sourceRadius)
+             << "__rc" << fileNameTag(receiverRotation) << "_" << fileNameTag(receiverHeight)
+             << "__oc" << fileNameTag(occluderRotationX) << "_" << fileNameTag(occluderRotationY) << "_"
+             << fileNameTag(occluderRotationZ) << "_" << fileNameTag(occluderScaling);
 #if EMBREE
     file << "__emb" << (embree ? "1" : "0");
 #endif
@@ -1357,6 +1449,20 @@ void DemoConfiguration::readConfig(const std::string& filename)
     readNumber(root, "minimumApertureSize", minimumApertureSize);
     readNumber(root, "confidenceValue", confidenceValue);
     readString(root, "expected", expected);
+
+    /* A file without them is of the x layout: the lighting values keep what they hold, so that opening a test case
+    does not lose the setting of the light. */
+    lightingLayout = false;
+    readBool(root, "lightingLayout", lightingLayout);
+    readNumber(root, "sourceTheta", sourceTheta);
+    readNumber(root, "sourcePhi", sourcePhi);
+    readNumber(root, "sourceRadius", sourceRadius);
+    readNumber(root, "receiverRotation", receiverRotation);
+    readNumber(root, "receiverHeight", receiverHeight);
+    readNumber(root, "occluderRotationX", occluderRotationX);
+    readNumber(root, "occluderRotationY", occluderRotationY);
+    readNumber(root, "occluderRotationZ", occluderRotationZ);
+    readNumber(root, "occluderScaling", occluderScaling);
 #if EMBREE
     readBool(root, "embree", embree);
 #endif
@@ -1498,7 +1604,7 @@ std::string DemoHelper::dataFolder()
 #endif
 }
 
-std::vector<std::string> DemoHelper::listTestCaseFiles(const std::string& folder)
+std::vector<std::string> DemoHelper::listTestCaseFiles(const std::string& folder, bool withLightingLayout)
 {
     std::vector<std::string> files;
 
@@ -1528,6 +1634,12 @@ std::vector<std::string> DemoHelper::listTestCaseFiles(const std::string& folder
     }
     closedir(directory);
 #endif
+
+    if (!withLightingLayout)
+    {
+        files.erase(std::remove_if(files.begin(), files.end(),
+            [](const std::string& name) { return name.find(cLightingTag) != std::string::npos; }), files.end());
+    }
 
     /* The list is what the interface shows, so it must come out in the same order every
     time; readdir has no ordering promise. */

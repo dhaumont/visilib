@@ -156,6 +156,23 @@ namespace visilibDemo
         float phi = 0;
         float eta = 0;
         DemoConfiguration::SCENE_TYPE sceneIndex = DemoConfiguration::SINGLE_TRIANGLE_01;
+
+        /* The lighting layout: the scene stands on the vertical axis z, instead of the x axis of the test cases.
+        The source (the light) is above, on the sphere of radius sourceRadius centred on the origin, at the polar
+        angle sourcePhi from +z and the azimuth sourceTheta, tangent to the sphere. The occluders are in the middle,
+        centred on the origin. The receiver is below, horizontal, centred on the axis at the height receiverHeight.
+        The lengths are in units of globalScaling, as in the x layout. phi and eta play no part in it. See
+        DemoHelper::generateLightingQuery and DemoHelper::createLightingScene. */
+        bool lightingLayout = false;
+        float sourceTheta = 0;
+        float sourcePhi = 0.5f;
+        float sourceRadius = 1;
+        float receiverRotation = 0;
+        float receiverHeight = -1;
+        float occluderRotationX = 0;
+        float occluderRotationY = 0;
+        float occluderRotationZ = 0;
+        float occluderScaling = 1;
         float globalScaling = 1;
         double tolerance = -1;
         double minimumApertureSize = 0.01;
@@ -208,6 +225,20 @@ namespace visilibDemo
         static double getApertureSize(DemoConfiguration::SCENE_TYPE s);
         static int getSubdivision(DemoConfiguration::SCENE_TYPE s);
         static visilib::HelperTriangleMeshContainer* createScene(DemoConfiguration::SCENE_TYPE s, float globalScalingFactor);
+
+        /* The lighting layout (see DemoConfiguration::lightingLayout). The default orientation of a scene in it: the
+        rotation by phi about y then by theta about z that stands the scene on the vertical axis. Every scene starts
+        at phi = pi/2, theta = 0, which turns the x axis of the test cases into -z: the side of the scene the source
+        faced at -x faces the light above. */
+        static void getDefaultOrientation(DemoConfiguration::SCENE_TYPE s, float& theta, float& phi);
+
+        /* The occluders of the lighting layout: the scene scaled by occluderScaling, turned by its default
+        orientation, then by the occluder rotations about x, y and z, centred on the origin. */
+        static visilib::HelperTriangleMeshContainer* createLightingScene(const DemoConfiguration& configuration);
+
+        /* The two query polygons of the lighting layout: the source v0 on its sphere, facing the origin, and the
+        horizontal receiver v1 below, each a regular polygon of its vertex count and size. */
+        static void generateLightingQuery(const DemoConfiguration& configuration, std::vector<float>& v0, std::vector<float>& v1);
         static visilib::GeometryOccluderSet* createOccluderSet(visilib::HelperTriangleMeshContainer* aContainer);
         static void configureDemoConfiguration(const std::string& name, DemoConfiguration& configuration);
         static void exportQueryToObj(const std::string& filename, const std::vector<float>& v0, const std::vector<float>& v1, const visilib::HelperTriangleMeshContainer& aContainer, float aScaling = 1.);
@@ -221,7 +252,11 @@ namespace visilibDemo
         /* The folder holding the .obj models the MODEL_* scenes read, known at configure
         time for the same reason. */
         static std::string dataFolder();
-        static std::vector<std::string> listTestCaseFiles(const std::string& folder);
+        static std::vector<std::string> listTestCaseFiles(const std::string& folder, bool withLightingLayout = true);
+
+        /* The tag of the cases written in the lighting layout, in their file names: the tests, which replay the x
+        layout, leave them out. */
+        static constexpr const char* cLightingTag = "__lit";
 
         /* The short code a precision goes by in file names and result lines. */
         static std::string precisionTag(VisibilityExactQueryConfiguration::PrecisionType precision);

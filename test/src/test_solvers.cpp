@@ -656,7 +656,7 @@ bool SolverConsistencyTest(std::string& errorMessage)
     std::cout << "SolverConsistencyTest" << std::endl;
 
     const std::string folder = DemoHelper::testCaseFolder();
-    const std::vector<std::string> files = DemoHelper::listTestCaseFiles(folder);
+    const std::vector<std::string> files = DemoHelper::listTestCaseFiles(folder, false);
 
     const SweepBounds sweep = { reducedPrecisions(), { 1.0f }, { true, false }, { true, false }, cSolvers };
 
@@ -696,7 +696,7 @@ bool SolverEdgeCases(std::string& errorMessage)
     std::cout << "SolverEdgeCases" << std::endl;
 
     const std::string folder = DemoHelper::testCaseFolder() + "/on_the_edge";
-    const std::vector<std::string> files = DemoHelper::listTestCaseFiles(folder);
+    const std::vector<std::string> files = DemoHelper::listTestCaseFiles(folder, false);
 
     const SweepBounds sweep = { reducedPrecisions(), { 1.0f }, { true, false }, { true, false }, cSolvers };
 
@@ -741,7 +741,7 @@ static bool runSolverSuite(const char* suiteName, const std::string& folder, dou
 
     ScopedQueryBudget budget(budgetSeconds);
 
-    const std::vector<std::string> files = DemoHelper::listTestCaseFiles(folder);
+    const std::vector<std::string> files = DemoHelper::listTestCaseFiles(folder, false);
 
     const SweepBounds sweep = { reducedPrecisions(), { 1.0f }, { true, false }, { true, false }, cSolvers };
 
@@ -985,7 +985,7 @@ bool SolverPrecisionTests(std::string& errorMessage)
     std::cout << "SolverPrecisionTests" << std::endl;
 
     const std::string folder = DemoHelper::testCaseFolder() + "/precision_test";
-    const std::vector<std::string> files = DemoHelper::listTestCaseFiles(folder);
+    const std::vector<std::string> files = DemoHelper::listTestCaseFiles(folder, false);
 
     const SweepBounds sweep = { reducedPrecisions(), { 1.0f }, { true, false }, { true, false }, cSolvers };
 
@@ -1352,7 +1352,7 @@ bool SolverOrderingTest(std::string& errorMessage)
     std::vector<std::string> paths;
     for (const std::string& folder : { DemoHelper::testCaseFolder(), DemoHelper::testCaseFolder() + "/degenerate" })
     {
-        for (const std::string& name : DemoHelper::listTestCaseFiles(folder))
+        for (const std::string& name : DemoHelper::listTestCaseFiles(folder, false))
         {
             paths.push_back(folder + "/" + name);
         }

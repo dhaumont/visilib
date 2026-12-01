@@ -91,12 +91,27 @@ namespace visilibDemo
 //            _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
             readConfig("config.json");
             forceDisplay = true;
-#ifdef USE_GLUT
-            gluLookAt(1, 1, 1,
-                0, 0, 0,
-                1, 0, 0);
-#endif
+            resetView();
             return initScene(mDemoConfiguration.sceneIndex);
+        }
+
+        /* The view of the layout: the x layout looks along the diagonal with x up, the lighting layout from the
+        side and a little above, with z up, so that the light is at the top and the receiver at the bottom. */
+        void resetView()
+        {
+#ifdef USE_GLUT
+            glMatrixMode(GL_MODELVIEW);
+            glLoadIdentity();
+            if (mDemoConfiguration.lightingLayout)
+                gluLookAt(1, -1, 0.5,
+                    0, 0, 0,
+                    0, 0, 1);
+            else
+                gluLookAt(1, 1, 1,
+                    0, 0, 0,
+                    1, 0, 0);
+            getMatrix();
+#endif
         }
         bool initScene(DemoConfiguration::SCENE_TYPE s)
         {
@@ -106,7 +121,9 @@ namespace visilibDemo
             debugger = new HelperVisualDebugger();
 
             delete meshContainer;
-            meshContainer = DemoHelper::createScene(s, mDemoConfiguration.globalScaling);
+            meshContainer = mDemoConfiguration.lightingLayout
+                ? DemoHelper::createLightingScene(mDemoConfiguration)
+                : DemoHelper::createScene(s, mDemoConfiguration.globalScaling);
 
             delete occluderSet;
             occluderSet = DemoHelper::createOccluderSet(meshContainer);
@@ -168,15 +185,32 @@ namespace visilibDemo
         {
             if (animated)
             {
-                mDemoConfiguration.phi += 0.005f;
-                mDemoConfiguration.eta += 0.001f;
+                if (mDemoConfiguration.lightingLayout)
+                {
+                    // the light turns about the vertical axis, at its height and its distance to the axis
+                    mDemoConfiguration.sourceTheta += 0.005f;
+                    if (mDemoConfiguration.sourceTheta > 2.0f * (float)M_PI)
+                        mDemoConfiguration.sourceTheta -= 2.0f * (float)M_PI;
+                }
+                else
+                {
+                    mDemoConfiguration.phi += 0.005f;
+                    mDemoConfiguration.eta += 0.001f;
+                }
                 forceDisplay = true;
             }
 
             if (forceDisplay)
             {
-                DemoHelper::generatePolygon(v0, mDemoConfiguration.vertexCount0, mDemoConfiguration.scaling0, mDemoConfiguration.phi - (float)M_PI, mDemoConfiguration.globalScaling);
-                DemoHelper::generatePolygon(v1, mDemoConfiguration.vertexCount1, mDemoConfiguration.scaling1, mDemoConfiguration.phi, mDemoConfiguration.globalScaling);
+                if (mDemoConfiguration.lightingLayout)
+                {
+                    DemoHelper::generateLightingQuery(mDemoConfiguration, v0, v1);
+                }
+                else
+                {
+                    DemoHelper::generatePolygon(v0, mDemoConfiguration.vertexCount0, mDemoConfiguration.scaling0, mDemoConfiguration.phi - (float)M_PI, mDemoConfiguration.globalScaling);
+                    DemoHelper::generatePolygon(v1, mDemoConfiguration.vertexCount1, mDemoConfiguration.scaling1, mDemoConfiguration.phi, mDemoConfiguration.globalScaling);
+                }
 
                 resolveVisibility();
 
@@ -216,9 +250,95 @@ namespace visilibDemo
         void openTestCase(const std::string& filename)
         {
             readConfig(DemoHelper::testCaseFolder() + "/" + filename);
+            resetView();
             initScene(mDemoConfiguration.sceneIndex);
             setStatus("loaded " + filename);
             forceDisplay = true;
+        }
+
+        /* The size and vertex count of the two query polygons of the x layout. */
+        void drawQueryControls()
+        {
+            forceDisplay |= ImGui::RadioButton("Edit S", &active_source, 0);
+            forceDisplay |= ImGui::RadioButton("Edit R", &active_source, 1);
+            forceDisplay |= ImGui::RadioButton("Edit R & S", &active_source, 2);
+
+            int vertexCount0 = mDemoConfiguration.vertexCount0;
+            int vertexCount1 = mDemoConfiguration.vertexCount1;
+            int vertexCount2 = mDemoConfiguration.vertexCount1;
+
+            float scaling0 = mDemoConfiguration.scaling0;
+            float scaling1 = mDemoConfiguration.scaling1;
+            float scaling2 = mDemoConfiguration.scaling1;
+
+            if (active_source == 0)
+            {
+                forceDisplay |= ImGui::SliderInt("Vertices S", &vertexCount0, 1, 12);
+                forceDisplay |= ImGui::SliderFloat("Size S", &scaling0, 0.01, 1.0);
+                mDemoConfiguration.vertexCount0 = vertexCount0;
+                mDemoConfiguration.scaling0 = scaling0;
+            }
+            else if (active_source == 1)
+            {
+                forceDisplay |= ImGui::SliderInt("Vertices R", &vertexCount1, 1, 12);
+                forceDisplay |= ImGui::SliderFloat("Size R", &scaling1, 0.01, 1.0);
+                mDemoConfiguration.vertexCount1 = vertexCount1;
+                mDemoConfiguration.scaling1 = scaling1;
+            }
+            else if (active_source == 2)
+            {
+                forceDisplay |= ImGui::SliderInt("Vertices R & S", &vertexCount2, 1, 12);
+                forceDisplay |= ImGui::SliderFloat("Size R & S", &scaling2, 0.01, 1.0);
+                mDemoConfiguration.vertexCount0 = vertexCount2;
+                mDemoConfiguration.vertexCount1 = vertexCount2;
+                mDemoConfiguration.scaling0 = scaling2;
+                mDemoConfiguration.scaling1 = scaling2;
+            }
+        }
+
+        /* The lighting layout: the source on its sphere, the horizontal receiver, the occluders. A change of the
+        occluders rebuilds the scene and its occluder set. */
+        void drawLightingControls()
+        {
+            DemoConfiguration& c = mDemoConfiguration;
+            const float twoPi = 2.0f * (float)M_PI;
+
+            forceDisplay |= ImGui::RadioButton("Source", &active_source, 0); ImGui::SameLine();
+            forceDisplay |= ImGui::RadioButton("Receiver", &active_source, 1); ImGui::SameLine();
+            forceDisplay |= ImGui::RadioButton("Occluders", &active_source, 2);
+
+            if (active_source == 0)
+            {
+                int vertexCount = int(c.vertexCount0);
+                forceDisplay |= ImGui::SliderInt("Vertices", &vertexCount, 1, 12);
+                c.vertexCount0 = size_t(vertexCount);
+                forceDisplay |= ImGui::SliderFloat("Size", &c.scaling0, 0.01f, 1.0f);
+                forceDisplay |= ImGui::SliderFloat("Theta", &c.sourceTheta, 0.0f, twoPi);
+                forceDisplay |= ImGui::SliderFloat("Phi", &c.sourcePhi, 0.0f, (float)M_PI);
+                forceDisplay |= ImGui::SliderFloat("Radius", &c.sourceRadius, 0.2f, 3.0f);
+            }
+            else if (active_source == 1)
+            {
+                int vertexCount = int(c.vertexCount1);
+                forceDisplay |= ImGui::SliderInt("Vertices", &vertexCount, 1, 12);
+                c.vertexCount1 = size_t(vertexCount);
+                forceDisplay |= ImGui::SliderFloat("Size", &c.scaling1, 0.01f, 1.0f);
+                forceDisplay |= ImGui::SliderFloat("Rotation", &c.receiverRotation, 0.0f, twoPi);
+                forceDisplay |= ImGui::SliderFloat("Height", &c.receiverHeight, -3.0f, 0.0f);
+            }
+            else
+            {
+                bool changed = false;
+                changed |= ImGui::SliderFloat("Size", &c.occluderScaling, 0.1f, 3.0f);
+                changed |= ImGui::SliderFloat("Rotation X", &c.occluderRotationX, -(float)M_PI, (float)M_PI);
+                changed |= ImGui::SliderFloat("Rotation Y", &c.occluderRotationY, -(float)M_PI, (float)M_PI);
+                changed |= ImGui::SliderFloat("Rotation Z", &c.occluderRotationZ, -(float)M_PI, (float)M_PI);
+                if (changed)
+                {
+                    initScene(c.sceneIndex);
+                    forceDisplay = true;
+                }
+            }
         }
 
         void drawTestCaseBrowser()
@@ -449,45 +569,21 @@ namespace visilibDemo
                     forceDisplay = true;
                 }
                
-                forceDisplay |= ImGui::RadioButton("Edit S",&active_source,0);
-                forceDisplay |= ImGui::RadioButton("Edit R",&active_source,1);
-                forceDisplay |= ImGui::RadioButton("Edit R & S",&active_source,2);
-             
-                int vertexCount0 = mDemoConfiguration.vertexCount0;
-                int vertexCount1 = mDemoConfiguration.vertexCount1;
-                int vertexCount2 = mDemoConfiguration.vertexCount1;
-           
-                float scaling0 = mDemoConfiguration.scaling0;
-                float scaling1 = mDemoConfiguration.scaling1;
-                float scaling2 = mDemoConfiguration.scaling1;
-           
-                if (active_source == 0 )
+                if (ImGui::Checkbox("lighting layout", &mDemoConfiguration.lightingLayout))
                 {
-                    forceDisplay |= ImGui::SliderInt("Vertices S", &vertexCount0, 1, 12);
-                    
-                    forceDisplay |= ImGui::SliderFloat("Size S", &scaling0, 0.01, 1.0);
-                    mDemoConfiguration.vertexCount0 = vertexCount0;
-                    mDemoConfiguration.scaling0 = scaling0;
+                    resetView();
+                    initScene(mDemoConfiguration.sceneIndex);
+                    forceDisplay = true;
                 }
-                else if (active_source == 1)
+
+                if (mDemoConfiguration.lightingLayout)
                 {
-                    forceDisplay |= ImGui::SliderInt("Vertices R", &vertexCount1, 1, 12);
-                    forceDisplay |= ImGui::SliderFloat("Size R", &scaling1, 0.01, 1.0);
-                    
-                     mDemoConfiguration.vertexCount1 = vertexCount1;
-                      mDemoConfiguration.scaling1 = scaling1;
+                    drawLightingControls();
                 }
-                else if (active_source == 2)
+                else
                 {
-                    forceDisplay |= ImGui::SliderInt("Vertices R & S", &vertexCount2, 1, 12);
-                    forceDisplay |= ImGui::SliderFloat("Size R & S", &scaling2, 0.01, 1.0);
-                    
-                    mDemoConfiguration.vertexCount0 = vertexCount2;
-                    mDemoConfiguration.vertexCount1 = vertexCount2;
-                    mDemoConfiguration.scaling0 = scaling2;
-                    mDemoConfiguration.scaling1 = scaling2;
+                    drawQueryControls();
                 }
-             
 
                 ImGui::Text("adjust global scaling %i%%", (int)round(mDemoConfiguration.globalScaling * 100.0f)); ImGui::SameLine();
                 if (ImGui::Button("+")) {
