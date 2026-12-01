@@ -217,8 +217,7 @@ namespace visilib
         value is above cRankThreshold times the first, and its sixth below (rank 6, no point lies on all of them). False
         otherwise. In the space of all lines only.
 
-        The singular values are those of a one-sided Jacobi (Hestenes) decomposition of the matrix itself, accurate for
-        the small ones, which the eigenvalues of its normal matrix, of squared condition, are not.*/
+        The singular values are those of MathArithmetic::getSingularValueDecomposition, accurate for the small ones.*/
         bool getCommonPoint(const std::vector<size_t>& someFacets, MathPlucker6d& aPoint) const
         {
             // the columns of the matrix whose rows h are such that h . x is the Klein form of the hyperplane h and the
@@ -247,72 +246,16 @@ namespace visilib
                 return false;
             }
 
-            // one-sided Jacobi: rotate pairs of columns until all are orthogonal; V accumulates the rotations
-            double V[6][6];
-            for (size_t a = 0; a < 6; a++)
-                for (size_t b = 0; b < 6; b++)
-                    V[a][b] = a == b ? 1.0 : 0.0;
-            for (int sweep = 0; sweep < 60; sweep++)
-            {
-                bool rotated = false;
-                for (size_t p = 0; p < 5; p++)
-                {
-                    for (size_t q = p + 1; q < 6; q++)
-                    {
-                        double alpha = 0.0, beta = 0.0, gamma = 0.0;
-                        for (size_t r = 0; r < m; r++)
-                        {
-                            alpha += rows[r][p] * rows[r][p];
-                            beta += rows[r][q] * rows[r][q];
-                            gamma += rows[r][p] * rows[r][q];
-                        }
-                        if (!(std::fabs(gamma) > 1e-15 * std::sqrt(alpha * beta)))
-                        {
-                            continue;
-                        }
-                        rotated = true;
-                        const double zeta = (beta - alpha) / (2.0 * gamma);
-                        const double t = (zeta >= 0.0 ? 1.0 : -1.0) / (std::fabs(zeta) + std::sqrt(1.0 + zeta * zeta));
-                        const double c = 1.0 / std::sqrt(1.0 + t * t);
-                        const double sn = c * t;
-                        for (size_t r = 0; r < m; r++)
-                        {
-                            const double x = rows[r][p], y = rows[r][q];
-                            rows[r][p] = c * x - sn * y;
-                            rows[r][q] = sn * x + c * y;
-                        }
-                        for (size_t r = 0; r < 6; r++)
-                        {
-                            const double x = V[r][p], y = V[r][q];
-                            V[r][p] = c * x - sn * y;
-                            V[r][q] = sn * x + c * y;
-                        }
-                    }
-                }
-                if (!rotated)
-                {
-                    break;
-                }
-            }
-
-            // the singular values are the norms of the columns
+            std::array<std::array<double, 6>, 6> V;
             std::array<double, 6> sigma;
-            for (size_t col = 0; col < 6; col++)
-            {
-                double norm = 0.0;
-                for (size_t r = 0; r < m; r++) norm += rows[r][col] * rows[r][col];
-                sigma[col] = std::sqrt(norm);
-            }
-            std::array<size_t, 6> order = { 0, 1, 2, 3, 4, 5 };
-            std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return sigma[a] > sigma[b]; });
-            const double largest = sigma[order[0]];
-            if (!(largest > 0.0) || !(sigma[order[4]] > cRankThreshold * largest) || sigma[order[5]] > cRankThreshold * largest)
+            MathArithmetic<double>::getSingularValueDecomposition<6>(rows, V, sigma);
+            const double largest = sigma[0];
+            if (!(largest > 0.0) || !(sigma[4] > cRankThreshold * largest) || sigma[5] > cRankThreshold * largest)
             {
                 return false; // rank below 5 (a line of points or more), or 6 (no common point)
             }
             // a point of the projective space: the column of V as it is (unit, V being a product of rotations)
-            const size_t k = order[5];
-            aPoint = MathPlucker6d(V[0][k], V[1][k], V[2][k], V[3][k], V[4][k], V[5][k]);
+            aPoint = MathPlucker6d(V[0][5], V[1][5], V[2][5], V[3][5], V[4][5], V[5][5]);
             return true;
         }
 

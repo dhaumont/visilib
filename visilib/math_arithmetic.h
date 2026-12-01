@@ -20,6 +20,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <vector>
 #include <limits>
 #include <math.h>
@@ -83,6 +85,18 @@ namespace visilib
 
         /** @brief Polish a root t of a t^2 + 2 b t + c = 0 by Newton-Raphson iterations, until the value is below aResidual.*/
         static S refineHalfQuadraticRoot(const S& a, const S& b, const S& c, S t, const S& aResidual, int maxIterations = 20);
+
+        /** @brief The singular value decomposition A = U diag(sigma) V^T of the matrix A of N columns whose rows are
+        aRows, by one-sided Jacobi (Hestenes) rotations: pairs of columns are rotated until all are orthogonal, V
+        accumulating the rotations. The decomposition is that of A itself, not of its normal matrix A^T A, so the small
+        singular values keep their accuracy (those of A^T A have its squared condition).
+
+        aRows is overwritten with A V = U diag(sigma). The singular values are returned in aSigma in decreasing order, and
+        the columns of aV (aV[row][column]) in the same order: the last one spans the least squares null space of A.
+        A pair of columns is left alone when their dot product is below 1e-15 times the product of their norms, and at
+        most maxSweeps sweeps are done. */
+        template<size_t N>
+        static void getSingularValueDecomposition(std::vector<std::array<S, N>>& aRows, std::array<std::array<S, N>, N>& aV, std::array<S, N>& aSigma, int maxSweeps = 60);
     };
     template <> inline int MathArithmetic<double>::validDecimalsCount()  { return std::numeric_limits<double>::digits10 + 1; }
     template <> inline int MathArithmetic<float>::validDecimalsCount()  { return std::numeric_limits<float>::digits10 + 1; }
@@ -469,6 +483,81 @@ namespace visilib
             iter++;
         }
         return t;
+    }
+
+    template<class S>
+    template<size_t N>
+    inline void MathArithmetic<S>::getSingularValueDecomposition(std::vector<std::array<S, N>>& aRows, std::array<std::array<S, N>, N>& aV, std::array<S, N>& aSigma, int maxSweeps)
+    {
+        const size_t m = aRows.size();
+        std::array<std::array<S, N>, N> V;
+        for (size_t a = 0; a < N; a++)
+            for (size_t b = 0; b < N; b++)
+                V[a][b] = a == b ? S(1) : S(0);
+
+        for (int sweep = 0; sweep < maxSweeps; sweep++)
+        {
+            bool rotated = false;
+            for (size_t p = 0; p + 1 < N; p++)
+            {
+                for (size_t q = p + 1; q < N; q++)
+                {
+                    S alpha = 0, beta = 0, gamma = 0;
+                    for (size_t r = 0; r < m; r++)
+                    {
+                        alpha += aRows[r][p] * aRows[r][p];
+                        beta += aRows[r][q] * aRows[r][q];
+                        gamma += aRows[r][p] * aRows[r][q];
+                    }
+                    if (!(getAbs(gamma) > S(1e-15) * getSqrt(alpha * beta)))
+                    {
+                        continue;
+                    }
+                    rotated = true;
+                    // the rotation that makes columns p and q orthogonal
+                    const S zeta = (beta - alpha) / (2 * gamma);
+                    const S t = (zeta >= 0 ? S(1) : S(-1)) / (getAbs(zeta) + getSqrt(1 + zeta * zeta));
+                    const S c = 1 / getSqrt(1 + t * t);
+                    const S sn = c * t;
+                    for (size_t r = 0; r < m; r++)
+                    {
+                        const S x = aRows[r][p], y = aRows[r][q];
+                        aRows[r][p] = c * x - sn * y;
+                        aRows[r][q] = sn * x + c * y;
+                    }
+                    for (size_t r = 0; r < N; r++)
+                    {
+                        const S x = V[r][p], y = V[r][q];
+                        V[r][p] = c * x - sn * y;
+                        V[r][q] = sn * x + c * y;
+                    }
+                }
+            }
+            if (!rotated)
+            {
+                break;
+            }
+        }
+
+        // the singular values are the norms of the columns of A V
+        std::array<S, N> sigma;
+        for (size_t col = 0; col < N; col++)
+        {
+            S norm = 0;
+            for (size_t r = 0; r < m; r++) norm += aRows[r][col] * aRows[r][col];
+            sigma[col] = getSqrt(norm);
+        }
+        std::array<size_t, N> order;
+        for (size_t i = 0; i < N; i++) order[i] = i;
+        std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return sigma[a] > sigma[b]; });
+        for (size_t i = 0; i < N; i++)
+        {
+            aSigma[i] = sigma[order[i]];
+            for (size_t r = 0; r < N; r++)
+            {
+                aV[r][i] = V[r][order[i]];
+            }
+        }
     }
 
 }
