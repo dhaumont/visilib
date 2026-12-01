@@ -37,6 +37,10 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <backends/imgui_impl_opengl2.h>
 
 #include <string>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <thread>
 #include <iostream>
 #include <fstream>
 #define _USE_MATH_DEFINES
@@ -84,6 +88,7 @@ namespace visilibDemo
         }
         ~VisilibDemoMain()
         {
+            stopQuery(true);
         }
         bool init()
         {
@@ -115,6 +120,9 @@ namespace visilibDemo
         }
         bool initScene(DemoConfiguration::SCENE_TYPE s)
         {
+            /* The query in progress reads the occluder set and writes to the debugger, both rebuilt here: it is
+            stopped first, and waited for (it ends at the next check of its solver). */
+            stopQuery(true);
             srand(0);
 
             delete debugger;
@@ -131,7 +139,20 @@ namespace visilibDemo
             return true;
         }
 
-        void resolveVisibility()
+        /* What a query reads and writes, owned by its worker thread while it runs: the interface edits its own v0,
+        v1 and configuration meanwhile, and reads the outputs only once the worker is joined (see publishQuery). */
+        struct QueryJob
+        {
+            std::vector<float> v0;
+            std::vector<float> v1;
+            VisibilityExactQueryConfiguration config;
+            bool shadowDiscontinuities = false;
+            VisibilityResult result = UNKNOWN;
+            std::vector<visilib::ShadowDiscontinuityArc> arcs;
+            std::vector<float> receiver;
+        };
+
+        VisibilityExactQueryConfiguration makeQueryConfiguration() const
         {
             VisibilityExactQueryConfiguration config;
             config.silhouetteOptimization = mDemoConfiguration.silhouetteOptimisation;
@@ -145,6 +166,7 @@ namespace visilibDemo
             config.detectApertureOnly = mDemoConfiguration.detectApertureOnly;
             config.tolerance = mDemoConfiguration.tolerance;
             config.confidenceValue = mDemoConfiguration.confidenceValue;
+            config.enlargedReceiver = mDemoConfiguration.enlargedReceiver;
             /* The aperture is normalised by the area of the sources, and there are two of them
             now: the larger rules, so that the threshold does not tighten when the smaller
             alone is moved. */
@@ -157,33 +179,110 @@ namespace visilibDemo
 #if EMBREE 
             config.useEmbree = mDemoConfiguration.embree;
 #endif
+            return config;
+        }
+
+        /* The body of the worker thread. */
+        static void runQuery(QueryJob& job, GeometryOccluderSet* occluderSet, HelperVisualDebugger* debugger)
+        {
+            // the default precisions are set in the thread that computes (that of MPFR is per thread)
 #if ENABLE_MPFR
             MathMpfr::set_default_precision(MathArithmetic<MathMpfr>::bitsCount());
 #endif
 #if ENABLE_GMP
             MathGmpFloat::set_default_precision(MathArithmetic<MathGmpFloat>::bitsCount());
 #endif
-
-
-            if (mDemoConfiguration.shadowDiscontinuities)
+            const std::vector<float>& v0 = job.v0;
+            const std::vector<float>& v1 = job.v1;
+            if (job.shadowDiscontinuities)
             {
-                config.enlargedReceiver = mDemoConfiguration.enlargedReceiver;
-                result = visilib::computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, mShadowArcs, config, debugger);
+                job.result = visilib::computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, job.arcs, job.config, debugger);
                 // the receiver the shadows were traced on: the enlarged polygon of the receiver plane, with the enlarged receiver
-                visilib::computeShadowReceiver(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, mDisplayedReceiver, config);
-                std::cout << "Shadow discontinuities: " << mShadowArcs.size() << " arcs" << std::endl;
+                visilib::computeShadowReceiver(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, job.receiver, job.config);
             }
             else
             {
-                mShadowArcs.clear();
-                mDisplayedReceiver = v1;
-                result = visilib::areVisible(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, config, debugger);
+                job.arcs.clear();
+                job.receiver = v1;
+                job.result = visilib::areVisible(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, job.config, debugger);
             }
+        }
+
+        /* Start the query of the current v0 and v1 in the worker thread. The last answer is withdrawn: what is drawn
+        meanwhile is the debug data of the query as it grows. */
+        void startQuery()
+        {
+            mJob = QueryJob();
+            mJob.v0 = v0;
+            mJob.v1 = v1;
+            mJob.config = makeQueryConfiguration();
+            mJob.shadowDiscontinuities = mDemoConfiguration.shadowDiscontinuities;
+
+            result = UNKNOWN;
+            mShadowArcs.clear();
+            mDisplayedReceiver = v1;
+            mInterrupted = false;
+
+            debugger->getTimeout().clearStopRequest();
+            mQueryStart = std::chrono::steady_clock::now();
+            mRunning = true;
+            GeometryOccluderSet* occluders = occluderSet;
+            HelperVisualDebugger* myDebugger = debugger;
+            mWorker = std::thread([this, occluders, myDebugger]()
+            {
+                runQuery(mJob, occluders, myDebugger);
+                mRunning = false;
+            });
+        }
+
+        /* Join a finished worker and show its answer. */
+        void publishQuery()
+        {
+            if (!mWorker.joinable() || mRunning)
+                return;
+            mWorker.join();
+            result = mJob.result;
+            mShadowArcs = mJob.arcs;
+            mDisplayedReceiver = mJob.receiver;
+            mInterrupted = debugger->getTimeout().isStopRequested();
+            if (mJob.shadowDiscontinuities)
+                std::cout << "Shadow discontinuities: " << mShadowArcs.size() << " arcs" << std::endl;
+            if (mInterrupted)
+                std::cout << "Query interrupted" << std::endl;
+        }
+
+        /* Ask the query in progress to stop at the next check of its solver; with wait, until it has, and publish
+        what it answered (FAILURE when it was cut short). */
+        void stopQuery(bool wait)
+        {
+            if (!mWorker.joinable())
+                return;
+            debugger->getTimeout().requestStop();
+            if (wait)
+            {
+                while (mRunning)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                publishQuery();
+            }
+        }
+
+        bool isQueryRunning() const
+        {
+            return mWorker.joinable();
+        }
+
+        double getQueryElapsed() const
+        {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - mQueryStart).count();
         }
 
         void animate()
         {
-            if (animated)
+            publishQuery();
+
+            /* The animation moves the light once the query of its last position is answered: each step is computed
+            in full, as when the query ran in this thread, but the interface is not frozen meanwhile. */
+            if (animated && !isQueryRunning())
             {
                 if (mDemoConfiguration.lightingLayout)
                 {
@@ -200,7 +299,13 @@ namespace visilibDemo
                 forceDisplay = true;
             }
 
-            if (forceDisplay)
+            /* A change while a query runs stops it; the new query starts once the worker is done (a later frame),
+            with the settings as they are then. */
+            if (forceDisplay && isQueryRunning())
+            {
+                debugger->getTimeout().requestStop();
+            }
+            else if (forceDisplay)
             {
                 if (mDemoConfiguration.lightingLayout)
                 {
@@ -212,7 +317,7 @@ namespace visilibDemo
                     DemoHelper::generatePolygon(v1, mDemoConfiguration.vertexCount1, mDemoConfiguration.scaling1, mDemoConfiguration.phi, mDemoConfiguration.globalScaling);
                 }
 
-                resolveVisibility();
+                startQuery();
 
                 forceDisplay = false;
             }
@@ -648,6 +753,28 @@ namespace visilibDemo
                 }
                 drawTestCaseBrowser();
 
+                if (isQueryRunning())
+                {
+                    ImGui::Text("computing... %.1f s", getQueryElapsed());
+                    ImGui::SameLine();
+                    if (ImGui::Button("Interrupt"))
+                    {
+                        // the animation stops too, or it would start the next query at once
+                        animated = false;
+                        stopQuery(false);
+                    }
+                }
+                else if (mInterrupted)
+                {
+                    ImGui::Text("interrupted");
+                    ImGui::SameLine();
+                    if (ImGui::Button("recompute"))
+                    {
+                        // the same query again, from the start, with the settings as they are now
+                        forceDisplay = true;
+                    }
+                }
+
                 if (!mStatusMessage.empty())
                     ImGui::Text("%s", mStatusMessage.c_str());
 
@@ -700,6 +827,8 @@ namespace visilibDemo
                     source[i % 3] += v0[i] / float(count);
                 }
             }
+            // the worker adds to the debug data as it goes: it is read under its lock
+            std::lock_guard<std::mutex> myLock(debugger->getMutex());
             DemoDebugVisualisationGl::display(debugger, *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDisplayOptions, mDemoConfiguration.minimumApertureSize * mDemoConfiguration.globalScaling, mShadowArcs);
         }
 
@@ -910,6 +1039,12 @@ namespace visilibDemo
         std::vector<visilib::ShadowDiscontinuityArc> mShadowArcs; // the shadow discontinuities of the last query, drawn by kind
         std::vector<float> mDisplayedReceiver; // the receiver of the last query: v1, or the enlarged receiver
 
+        std::thread mWorker;                  // the thread of the query in progress, joinable until published
+        std::atomic<bool> mRunning{ false };  // whether the worker is still computing
+        QueryJob mJob;                        // the inputs and outputs of the worker
+        bool mInterrupted = false;            // whether the last query was stopped before it answered
+        std::chrono::steady_clock::time_point mQueryStart; // when the query in progress started
+
         DemoConfiguration mDemoConfiguration;
         bool forceDisplay = true;
         bool animated = false;
@@ -973,6 +1108,8 @@ int main(int argc, char** argv)
     signal(SIGSEGV, handler);  
     signal(SIGABRT, handler);  
     demo = new VisilibDemoMain();
+    // glutMainLoop does not return: the query in progress is stopped when the process exits
+    atexit([]() { if (demo != nullptr) demo->stopQuery(true); });
 
     demo->writeHelp();
 

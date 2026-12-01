@@ -38,6 +38,8 @@ add_definitions(-DDEMO_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../demo/data")
 add_executable(visilibTest ${Tests})
 
 target_link_libraries(visilibTest ${LIBS})
+find_package(Threads REQUIRED)
+target_link_libraries(visilibTest Threads::Threads)
 
 if (USE_MPFI)
   target_link_libraries (visilibTest ${MPFI_LIBRARY})

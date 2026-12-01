@@ -20,6 +20,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <limits>
 
@@ -33,14 +34,27 @@ namespace visilib
     The exact solvers are interruptible only between the steps of their search, and an
     interrupted search has not determined the answer: a query that runs out of time reports
     FAILURE rather than HIDDEN, which is what keeps a timeout from being read as a negative
-    answer. A client that attaches no timeout at all is never interrupted. */
+    answer. A client that attaches no timeout at all is never interrupted.
+
+    A client can also stop the query at once, from another thread: requestStop() makes isOver() true until
+    clearStopRequest(), whatever the budget. Restarting the clock leaves the request as it is, since the query restarts
+    it when it begins, and a stop asked just before must still be seen. */
     class HelperTimeout
     {
     public:
         HelperTimeout();
 
-        /** @brief Return true when more than the maximum duration has elapsed since the start.*/
+        /** @brief Return true when more than the maximum duration has elapsed since the start, or a stop is requested.*/
         bool isOver() const;
+
+        /** @brief Ask the computation to stop at its next check, from any thread.*/
+        void requestStop() { mStopRequested.store(true, std::memory_order_relaxed); }
+
+        /** @brief Withdraw a stop request: the client does it before it starts a new computation.*/
+        void clearStopRequest() { mStopRequested.store(false, std::memory_order_relaxed); }
+
+        /** @brief Return whether a stop is requested.*/
+        bool isStopRequested() const { return mStopRequested.load(std::memory_order_relaxed); }
 
         /** @brief Return the current time, in seconds, since an unspecified but monotonic origin.*/
         static double currentTime();
@@ -60,6 +74,7 @@ namespace visilib
     private:
         double mStartTime;                    /**< @brief The time the clock was started at*/
         double mMaximumDuration;              /**< @brief The budget, in seconds*/
+        std::atomic<bool> mStopRequested{ false }; /**< @brief Whether a stop is requested (see requestStop)*/
     };
 
     inline HelperTimeout::HelperTimeout()
@@ -79,7 +94,7 @@ namespace visilib
     {
         /* With no budget set the sum saturates, and an unreachable deadline is exactly the
         'never interrupt' the default is meant to be. */
-        return currentTime() > mStartTime + mMaximumDuration;
+        return isStopRequested() || currentTime() > mStartTime + mMaximumDuration;
     }
 
     inline double HelperTimeout::getElapsed() const

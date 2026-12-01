@@ -22,6 +22,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <vector>
 #include <map>
+#include <mutex>
 #include "math_vector_3.h"
 #include "visilib.h"
 #include "helper_timeout.h"
@@ -106,6 +107,11 @@ namespace visilib
         /** @brief Return the wall clock budget the solvers interrupt the query with*/
         const HelperTimeout& getTimeout() const;
 
+        /** @brief The lock of the stored lines and triangles. Every add and clear takes it: a client that reads them
+        while a query runs in another thread holds it for as long as it reads (the arrays move as they grow). The
+        counters, timings and measures are not under it: read them once the query is over.*/
+        std::mutex& getMutex() const { return mMutex; }
+
         /** @brief Set whether the statistics of a query are displayed when it ends*/
         void setDisplayStatistics(bool aFlag);
 
@@ -137,6 +143,7 @@ namespace visilib
         std::map<std::string, double> mMeasures; /** <@brief The measurements of the query, kept beside the tallies and the times*/
 
         HelperTimeout mTimeout; /** <@brief The wall clock budget the solvers interrupt the query with*/
+        mutable std::mutex mMutex; /** <@brief See getMutex*/
 
         bool mDisplayStatistics; /** <@brief Whether the statistics of a query are displayed when it ends*/
 #ifdef OUTPUT_DEBUG_FILE
@@ -163,6 +170,7 @@ namespace visilib
 
     inline void HelperVisualDebugger::addRemovedEdge(const MathVector3f& aBegin, const MathVector3f& anEnd)
     {
+        std::lock_guard<std::mutex> myLock(mMutex);
         mSplittingEdgeArray.push_back(aBegin);
         mSplittingEdgeArray.push_back(anEnd);
 
@@ -172,6 +180,7 @@ namespace visilib
 
     inline void HelperVisualDebugger::addStabbingLine(const MathVector3f& aBegin, const MathVector3f& anEnd)
     {
+        std::lock_guard<std::mutex> myLock(mMutex);
         mStabbingLineArray.push_back(aBegin);
         mStabbingLineArray.push_back(anEnd);
 
@@ -181,6 +190,7 @@ namespace visilib
 
     inline void HelperVisualDebugger::addSamplingLine(const MathVector3f& aBegin, const MathVector3f& anEnd)
     {
+        std::lock_guard<std::mutex> myLock(mMutex);
         mSamplingLineArray.push_back(aBegin);
         mSamplingLineArray.push_back(anEnd);
 
@@ -190,6 +200,7 @@ namespace visilib
 
     inline void HelperVisualDebugger::addShadowDiscontinuity(const MathVector3f& aBegin, const MathVector3f& anEnd)
     {
+        std::lock_guard<std::mutex> myLock(mMutex);
         mShadowDiscontinuityArray.push_back(aBegin);
         mShadowDiscontinuityArray.push_back(anEnd);
 
@@ -204,6 +215,7 @@ namespace visilib
 
     inline void HelperVisualDebugger::addUmbraBoundary(const MathVector3f& aBegin, const MathVector3f& anEnd)
     {
+        std::lock_guard<std::mutex> myLock(mMutex);
         mUmbraBoundaryArray.push_back(aBegin);
         mUmbraBoundaryArray.push_back(anEnd);
 
@@ -218,6 +230,7 @@ namespace visilib
 
     inline void HelperVisualDebugger::addExtremalStabbingLine(const MathVector3f& aBegin, const MathVector3f& anEnd)
     {
+        std::lock_guard<std::mutex> myLock(mMutex);
         mExtremalStabbingLineArray.push_back(aBegin);
         mExtremalStabbingLineArray.push_back(anEnd);
 
@@ -226,6 +239,7 @@ namespace visilib
     }
     inline void  HelperVisualDebugger::addRemovedTriangle(const MathVector3f& a1, const MathVector3f& a2, const MathVector3f& a3)
     {
+        std::lock_guard<std::mutex> myLock(mMutex);
         mRemovedTriangleArray.push_back(a1);
         mRemovedTriangleArray.push_back(a2);
         mRemovedTriangleArray.push_back(a3);
@@ -236,6 +250,7 @@ namespace visilib
 
     inline void HelperVisualDebugger::clear()
     {
+        std::lock_guard<std::mutex> myLock(mMutex);
 
 #ifdef OUTPUT_DEBUG_FILE
         mDebugOutput.close();

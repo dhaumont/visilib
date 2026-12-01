@@ -49,6 +49,8 @@ include_directories( external/imgui )
 
 add_executable( ${VISILIB_DEMO_NAME}  ${Src})
 target_link_libraries(${VISILIB_DEMO_NAME} ${LIBS} )
+find_package(Threads REQUIRED)
+target_link_libraries(${VISILIB_DEMO_NAME} Threads::Threads)
 
 if (USE_MPFI)
   target_link_libraries (${VISILIB_DEMO_NAME} ${MPFI_LIBRARY})
