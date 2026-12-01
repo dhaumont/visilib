@@ -63,6 +63,26 @@ namespace visilib
         if (compute(inputVertices0, inputVertices1, myFaces)&&
             compute(inputVertices1, inputVertices0, myFaces))
         {
+            /* The faces join a vertex of one source to an edge of the other: two points (a point to point query) have
+            none. Their shaft is the segment joining them, bounded by the four planes containing its line along two
+            directions across it: an edge is kept when its bounding sphere reaches the square tube of its radius around
+            the line, a superset of the edges near the segment. Two points at the same place have no shaft, and no
+            edge is culled (see MathGeometry::isEdgePotentiallyInsideShaft). */
+            if (myFaces.empty() && inputVertices0.size() == 1 && inputVertices1.size() == 1)
+            {
+                MathVector3d myDirection = inputVertices1[0] - inputVertices0[0];
+                if (myDirection.getSquaredNorm() > 0.0)
+                {
+                    myDirection.normalize();
+                    MathVector3d u, v;
+                    MathGeometry::getTangentBasis(myDirection, u, v);
+                    for (const MathVector3d& n : { u, v, u * -1.0, v * -1.0 })
+                    {
+                        const MathVector3d myNormal = n * (1.0 / n.getNorm());
+                        myFaces.push_back(MathPlane3d(myNormal, -myNormal.dot(inputVertices0[0])));
+                    }
+                }
+            }
             convexHull = new GeometryConvexHull();
             for (size_t i = 0; i < myFaces.size(); i++)
             {

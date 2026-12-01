@@ -316,7 +316,7 @@ namespace visilib
 
     inline bool MathGeometry::isEdgePotentiallyInsideShaft(const std::vector<MathPlane3d> & aShaftPlanes, const MathVector3f & a, const MathVector3f & b, bool exclude)
     {
-        V_ASSERT(aShaftPlanes.size() > 0);
+        // no plane (the shaft of two points at the same place, see GeometryConvexHullBuilder::build): no edge is culled
 
         //Approximate using a bounding sphere
 
