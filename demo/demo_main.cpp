@@ -96,7 +96,6 @@ namespace visilibDemo
 //            _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
             readConfig("config.json");
             forceDisplay = true;
-            resetView();
             return initScene(mDemoConfiguration.sceneIndex);
         }
 
@@ -107,7 +106,7 @@ namespace visilibDemo
 #ifdef USE_GLUT
             glMatrixMode(GL_MODELVIEW);
             glLoadIdentity();
-            if (mDemoConfiguration.lightingLayout)
+            if (mDemoConfiguration.isLightingLayout())
                 gluLookAt(1, -1, 0.5,
                     0, 0, 0,
                     0, 0, 1);
@@ -118,7 +117,7 @@ namespace visilibDemo
             getMatrix();
 #endif
         }
-        bool initScene(DemoConfiguration::SCENE_TYPE s)
+        bool initScene(DemoConfiguration::SCENE_TYPE)
         {
             /* The query in progress reads the occluder set and writes to the debugger, both rebuilt here: it is
             stopped first, and waited for (it ends at the next check of its solver). */
@@ -129,9 +128,9 @@ namespace visilibDemo
             debugger = new HelperVisualDebugger();
 
             delete meshContainer;
-            meshContainer = mDemoConfiguration.lightingLayout
+            meshContainer = mDemoConfiguration.isLightingLayout()
                 ? DemoHelper::createLightingScene(mDemoConfiguration)
-                : DemoHelper::createScene(s, mDemoConfiguration.globalScaling);
+                : DemoHelper::createRegionScene(mDemoConfiguration);
 
             delete occluderSet;
             occluderSet = DemoHelper::createOccluderSet(meshContainer);
@@ -157,13 +156,12 @@ namespace visilibDemo
             VisibilityExactQueryConfiguration config;
             config.silhouetteOptimization = mDemoConfiguration.silhouetteOptimisation;
             config.normalization = mDemoConfiguration.normalization;
-            config.optimisedRepresentativeLine = mDemoConfiguration.optimisedRepresentativeLine;
-            config.lightType = mDemoConfiguration.lightType;
+            config.lightType = mDemoConfiguration.getLightType();
             config.precision = mDemoConfiguration.precisionType;
-            config.solverType = mDemoConfiguration.solverType;
+            config.solverType = mDemoConfiguration.getSolverType();
             config.occluderOrdering = mDemoConfiguration.occluderOrdering;
             config.largeOccluders = mDemoConfiguration.largeOccluders;
-            config.detectApertureOnly = mDemoConfiguration.detectApertureOnly;
+            config.detectApertureOnly = mDemoConfiguration.isDetectApertureOnly();
             config.tolerance = mDemoConfiguration.tolerance;
             config.confidenceValue = mDemoConfiguration.confidenceValue;
             config.enlargedReceiver = mDemoConfiguration.enlargedReceiver;
@@ -173,7 +171,7 @@ namespace visilibDemo
             double areaSources = 2 * (mDemoConfiguration.scaling0 > mDemoConfiguration.scaling1
                 ? mDemoConfiguration.scaling0 : mDemoConfiguration.scaling1);
             areaSources *= areaSources;
-            double minimumAreAperture =  mDemoConfiguration.minimumApertureSize;
+            double minimumAreAperture =  mDemoConfiguration.getMinimumApertureSize();
             minimumAreAperture *= minimumAreAperture;
             config.minimumNormalizedApertureSize = minimumAreAperture/ areaSources;
 #if EMBREE 
@@ -215,8 +213,11 @@ namespace visilibDemo
             mJob = QueryJob();
             mJob.v0 = v0;
             mJob.v1 = v1;
+            // the pencil is built around the first polygon: R goes first when it is the single point
+            if (mDemoConfiguration.isSourceSwapped())
+                std::swap(mJob.v0, mJob.v1);
             mJob.config = makeQueryConfiguration();
-            mJob.shadowDiscontinuities = mDemoConfiguration.shadowDiscontinuities;
+            mJob.shadowDiscontinuities = mDemoConfiguration.isShadowDiscontinuity();
 
             result = UNKNOWN;
             mShadowArcs.clear();
@@ -241,6 +242,7 @@ namespace visilibDemo
             if (!mWorker.joinable() || mRunning)
                 return;
             mWorker.join();
+            mLastQuerySeconds = getQueryElapsed();
             result = mJob.result;
             mShadowArcs = mJob.arcs;
             mDisplayedReceiver = mJob.receiver;
@@ -276,50 +278,99 @@ namespace visilibDemo
             return std::chrono::duration<double>(std::chrono::steady_clock::now() - mQueryStart).count();
         }
 
+        /* One step of the animation: the light turns about the vertical axis, at its height and its distance to the
+        axis, in the shadow mode; the polygons turn in the region mode. */
+        void stepAnimation()
+        {
+            if (mDemoConfiguration.isLightingLayout())
+            {
+                mDemoConfiguration.sourceTheta += 0.005f;
+                if (mDemoConfiguration.sourceTheta > 2.0f * (float)M_PI)
+                    mDemoConfiguration.sourceTheta -= 2.0f * (float)M_PI;
+            }
+            else
+            {
+                mDemoConfiguration.phi += 0.005f;
+                mDemoConfiguration.eta += 0.001f;
+            }
+            forceDisplay = true;
+        }
+
+        /* The query polygons of the current settings, in the layout of the mode. */
+        void generateQueryPolygons()
+        {
+            if (mDemoConfiguration.isLightingLayout())
+            {
+                DemoHelper::generateLightingQuery(mDemoConfiguration, v0, v1);
+            }
+            else
+            {
+                DemoHelper::generatePolygon(v0, mDemoConfiguration.vertexCount0, mDemoConfiguration.scaling0, mDemoConfiguration.phi - (float)M_PI, mDemoConfiguration.globalScaling);
+                DemoHelper::generatePolygon(v1, mDemoConfiguration.vertexCount1, mDemoConfiguration.scaling1, mDemoConfiguration.phi, mDemoConfiguration.globalScaling);
+            }
+        }
+
+        /* Withdraw the answer and the debug data of the last query (no query runs meanwhile). */
+        void clearResults()
+        {
+            debugger->clear();
+            result = UNKNOWN;
+            mShadowArcs.clear();
+            mDisplayedReceiver = v1;
+            mInterrupted = false;
+        }
+
+        /* Compute the current settings: at the next frame, once the polygons are up to date. */
+        void requestCompute()
+        {
+            mComputeRequested = true;
+            setStatus("");
+        }
+
         void animate()
         {
             publishQuery();
 
-            /* The animation moves the light once the query of its last position is answered: each step is computed
-            in full, as when the query ran in this thread, but the interface is not frozen meanwhile. */
-            if (animated && !isQueryRunning())
+            /* The animation moves the light once the query of its last position is answered, and computes the new
+            position: each step is computed in full, but the interface is not frozen meanwhile. */
+            if (animated && !isQueryRunning() && !mComputeRequested)
             {
-                if (mDemoConfiguration.lightingLayout)
+                stepAnimation();
+                mComputeRequested = true;
+            }
+
+            /* A change of the settings redraws the query polygons, and withdraws the results, which describe the
+            settings of before: nothing is computed until Compute is pressed. A query in progress is stopped first,
+            and the change is applied once its worker is done (a later frame). */
+            if (forceDisplay)
+            {
+                if (isQueryRunning())
                 {
-                    // the light turns about the vertical axis, at its height and its distance to the axis
-                    mDemoConfiguration.sourceTheta += 0.005f;
-                    if (mDemoConfiguration.sourceTheta > 2.0f * (float)M_PI)
-                        mDemoConfiguration.sourceTheta -= 2.0f * (float)M_PI;
+                    debugger->getTimeout().requestStop();
                 }
                 else
                 {
-                    mDemoConfiguration.phi += 0.005f;
-                    mDemoConfiguration.eta += 0.001f;
+                    generateQueryPolygons();
+                    clearResults();
+                    mStale = true;
+                    forceDisplay = false;
                 }
-                forceDisplay = true;
             }
 
-            /* A change while a query runs stops it; the new query starts once the worker is done (a later frame),
-            with the settings as they are then. */
-            if (forceDisplay && isQueryRunning())
+            if (mComputeRequested && !forceDisplay && !isQueryRunning())
             {
-                debugger->getTimeout().requestStop();
-            }
-            else if (forceDisplay)
-            {
-                if (mDemoConfiguration.lightingLayout)
+                mComputeRequested = false;
+                mStale = false;
+                if (mDemoConfiguration.monteCarlo && mDemoConfiguration.isShadowDiscontinuity())
                 {
-                    DemoHelper::generateLightingQuery(mDemoConfiguration, v0, v1);
+                    // the shadow arcs have no sampled version: nothing is computed, nor drawn
+                    clearResults();
+                    setStatus("Monte Carlo: nothing to compute in the shadow discontinuity mode");
                 }
                 else
                 {
-                    DemoHelper::generatePolygon(v0, mDemoConfiguration.vertexCount0, mDemoConfiguration.scaling0, mDemoConfiguration.phi - (float)M_PI, mDemoConfiguration.globalScaling);
-                    DemoHelper::generatePolygon(v1, mDemoConfiguration.vertexCount1, mDemoConfiguration.scaling1, mDemoConfiguration.phi, mDemoConfiguration.globalScaling);
+                    startQuery();
                 }
-
-                startQuery();
-
-                forceDisplay = false;
             }
 #ifdef USE_GLUT
             glutPostRedisplay();
@@ -328,12 +379,47 @@ namespace visilibDemo
 
         void writeConfig(const std::string & filename)
         {
+            captureView();
             mDemoConfiguration.writeConfig(filename);
         }
 
+        /* Reads the settings and shows them as they were written: the display, the edit mode, the camera, and the
+        zoom of the global scaling. The animation stops, so that the situation stays the one of the file. */
         void readConfig(const std::string & filename)
         {
             mDemoConfiguration.readConfig(filename);
+            animated = false;
+            applyView();
+        }
+
+        /* The view of the interface into the configuration, before it is written: the edit mode and the camera (the
+        display options live in the configuration itself). */
+        void captureView()
+        {
+            mDemoConfiguration.editMode = active_source;
+#ifdef USE_GLUT
+            mDemoConfiguration.hasViewMatrix = true;
+            std::copy(_matrix, _matrix + 16, mDemoConfiguration.viewMatrix.begin());
+#endif
+        }
+
+        /* The view of the configuration into the interface, after it is read. A file without a camera resets it. */
+        void applyView()
+        {
+            active_source = mDemoConfiguration.editMode;
+#ifdef USE_GLUT
+            setViewPortScaling(mDemoConfiguration.globalScaling);
+            if (mDemoConfiguration.hasViewMatrix)
+            {
+                glMatrixMode(GL_MODELVIEW);
+                glLoadMatrixd(mDemoConfiguration.viewMatrix.data());
+                getMatrix();
+            }
+            else
+            {
+                resetView();
+            }
+#endif
         }
 
         void setStatus(const std::string& message)
@@ -348,6 +434,7 @@ namespace visilibDemo
         void saveTestCase()
         {
             std::string message;
+            captureView();
             mDemoConfiguration.writeTestCase(DemoHelper::testCaseFolder(), message);
             setStatus(message);
         }
@@ -355,95 +442,432 @@ namespace visilibDemo
         void openTestCase(const std::string& filename)
         {
             readConfig(DemoHelper::testCaseFolder() + "/" + filename);
-            resetView();
             initScene(mDemoConfiguration.sceneIndex);
             setStatus("loaded " + filename);
             forceDisplay = true;
         }
 
-        /* The size and vertex count of the two query polygons of the x layout. */
-        void drawQueryControls()
+        /* The header of a section with its Reset on the same line: the button puts the fields of the section back to
+        their defaults (DemoConfiguration::resetSection). Returns whether the section is open. A section of the scene
+        rebuilds the occluders, the others restart the query. */
+        bool sectionHeader(const char* label, DemoConfiguration::Section section, bool openByDefault, bool rebuildsScene = false)
         {
-            forceDisplay |= ImGui::RadioButton("Edit S", &active_source, 0);
-            forceDisplay |= ImGui::RadioButton("Edit R", &active_source, 1);
-            forceDisplay |= ImGui::RadioButton("Edit R & S", &active_source, 2);
-
-            int vertexCount0 = mDemoConfiguration.vertexCount0;
-            int vertexCount1 = mDemoConfiguration.vertexCount1;
-            int vertexCount2 = mDemoConfiguration.vertexCount1;
-
-            float scaling0 = mDemoConfiguration.scaling0;
-            float scaling1 = mDemoConfiguration.scaling1;
-            float scaling2 = mDemoConfiguration.scaling1;
-
-            if (active_source == 0)
+            ImGui::PushID(label);
+            ImGui::SetNextItemOpen(openByDefault, ImGuiCond_Once);
+            const bool open = ImGui::CollapsingHeader(label, ImGuiTreeNodeFlags_AllowOverlap);
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 50.0f);
+            if (ImGui::SmallButton("Reset"))
             {
-                forceDisplay |= ImGui::SliderInt("Vertices S", &vertexCount0, 1, 12);
-                forceDisplay |= ImGui::SliderFloat("Size S", &scaling0, 0.01, 1.0);
-                mDemoConfiguration.vertexCount0 = vertexCount0;
-                mDemoConfiguration.scaling0 = scaling0;
+                mDemoConfiguration.resetSection(section);
+                if (rebuildsScene)
+                    initScene(mDemoConfiguration.sceneIndex);
+                forceDisplay = true;
             }
-            else if (active_source == 1)
-            {
-                forceDisplay |= ImGui::SliderInt("Vertices R", &vertexCount1, 1, 12);
-                forceDisplay |= ImGui::SliderFloat("Size R", &scaling1, 0.01, 1.0);
-                mDemoConfiguration.vertexCount1 = vertexCount1;
-                mDemoConfiguration.scaling1 = scaling1;
-            }
-            else if (active_source == 2)
-            {
-                forceDisplay |= ImGui::SliderInt("Vertices R & S", &vertexCount2, 1, 12);
-                forceDisplay |= ImGui::SliderFloat("Size R & S", &scaling2, 0.01, 1.0);
-                mDemoConfiguration.vertexCount0 = vertexCount2;
-                mDemoConfiguration.vertexCount1 = vertexCount2;
-                mDemoConfiguration.scaling0 = scaling2;
-                mDemoConfiguration.scaling1 = scaling2;
-            }
+            ImGui::PopID();
+            return open;
         }
 
-        /* The lighting layout: the source on its sphere, the horizontal receiver, the occluders. A change of the
-        occluders rebuilds the scene and its occluder set. */
-        void drawLightingControls()
+        /* The status of the query, first in the window: in progress, interrupted, or answered. */
+        void drawStatus()
         {
-            DemoConfiguration& c = mDemoConfiguration;
-            const float twoPi = 2.0f * (float)M_PI;
-
-            forceDisplay |= ImGui::RadioButton("Source", &active_source, 0); ImGui::SameLine();
-            forceDisplay |= ImGui::RadioButton("Receiver", &active_source, 1); ImGui::SameLine();
-            forceDisplay |= ImGui::RadioButton("Occluders", &active_source, 2);
-
-            if (active_source == 0)
+            if (isQueryRunning())
             {
-                int vertexCount = int(c.vertexCount0);
-                forceDisplay |= ImGui::SliderInt("Vertices", &vertexCount, 1, 12);
-                c.vertexCount0 = size_t(vertexCount);
-                forceDisplay |= ImGui::SliderFloat("Size", &c.scaling0, 0.01f, 1.0f);
-                forceDisplay |= ImGui::SliderFloat("Theta", &c.sourceTheta, 0.0f, twoPi);
-                forceDisplay |= ImGui::SliderFloat("Phi", &c.sourcePhi, 0.0f, (float)M_PI);
-                forceDisplay |= ImGui::SliderFloat("Radius", &c.sourceRadius, 0.2f, 3.0f);
+                ImGui::Text("computing... %.1f s", getQueryElapsed());
             }
-            else if (active_source == 1)
+            else if (mInterrupted)
             {
-                int vertexCount = int(c.vertexCount1);
-                forceDisplay |= ImGui::SliderInt("Vertices", &vertexCount, 1, 12);
-                c.vertexCount1 = size_t(vertexCount);
-                forceDisplay |= ImGui::SliderFloat("Size", &c.scaling1, 0.01f, 1.0f);
-                forceDisplay |= ImGui::SliderFloat("Rotation", &c.receiverRotation, 0.0f, twoPi);
-                forceDisplay |= ImGui::SliderFloat("Height", &c.receiverHeight, -3.0f, 0.0f);
+                ImGui::Text("interrupted");
+                ImGui::SameLine();
+                if (ImGui::Button("Recompute"))
+                {
+                    // the same query again, from the start, with the settings as they are now
+                    requestCompute();
+                }
+            }
+            else if (result != UNKNOWN)
+            {
+                ImGui::Text("result: %s, in %.2f s", DemoConfiguration::toStr(result).c_str(), mLastQuerySeconds);
+            }
+            else if (mStale)
+            {
+                ImGui::TextDisabled("settings changed: press Compute");
             }
             else
             {
+                ImGui::Text("no result");
+            }
+        }
+
+        /* The top pane of the window, always visible: the Compute button and the status. A splitter below it sets
+        its height; the settings scroll in the pane beneath. */
+        void drawComputePane()
+        {
+            ImGui::BeginChild("compute", ImVec2(0, mComputePaneHeight), ImGuiChildFlags_Borders);
+            // one button: Compute, or Interrupt while a query runs
+            if (isQueryRunning())
+            {
+                if (ImGui::Button("Interrupt##compute", ImVec2(-FLT_MIN, 0)))
+                {
+                    // the animation stops too, or it would start the next query at once
+                    animated = false;
+                    stopQuery(false);
+                }
+            }
+            else if (ImGui::Button("Compute##compute", ImVec2(-FLT_MIN, 0)))
+            {
+                requestCompute();
+            }
+            drawStatus();
+            if (!mStatusMessage.empty())
+                ImGui::TextWrapped("%s", mStatusMessage.c_str());
+            ImGui::EndChild();
+
+            // the splitter: drag it to give the top pane more or less room
+            ImGui::InvisibleButton("splitter", ImVec2(-FLT_MIN, 6.0f));
+            if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+            if (ImGui::IsItemActive())
+                mComputePaneHeight = std::max(40.0f, std::min(400.0f, mComputePaneHeight + ImGui::GetIO().MouseDelta.y));
+            const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+            const float y = (a.y + b.y) * 0.5f;
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), ImGui::GetColorU32(ImGui::IsItemActive() ? ImGuiCol_SeparatorActive : ImGuiCol_Separator), 2.0f);
+        }
+
+        /* The mode, the minimum aperture, and Monte Carlo with its confidence. */
+        void drawMode()
+        {
+            DemoConfiguration& c = mDemoConfiguration;
+            int mode = int(c.mode);
+            bool modeChanged = ImGui::RadioButton("From-region visibility", &mode, DemoConfiguration::REGION_VISIBILITY);
+            ImGui::SameLine();
+            modeChanged |= ImGui::RadioButton("Shadow discontinuity", &mode, DemoConfiguration::SHADOW_DISCONTINUITY);
+            if (modeChanged && mode != int(c.mode))
+            {
+                c.mode = DemoConfiguration::Mode(mode);
+                active_source = 0;
+                resetView();
+                initScene(c.sceneIndex);
+                forceDisplay = true;
+            }
+
+            ImGui::Indent();
+            // Monte Carlo cannot run without an aperture: the checkbox is ticked and locked meanwhile
+            ImGui::BeginDisabled(c.monteCarlo);
+            bool apertureEnabled = c.minimumApertureEnabled || c.monteCarlo;
+            if (ImGui::Checkbox("##aperture", &apertureEnabled))
+            {
+                c.minimumApertureEnabled = apertureEnabled;
+                forceDisplay = true;
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!(c.minimumApertureEnabled || c.monteCarlo));
+            float aperture = float(c.minimumApertureSize);
+            if (ImGui::SliderFloat("Minimum aperture size", &aperture, 0.00001f, 0.1f, "%.5f", ImGuiSliderFlags_Logarithmic))
+            {
+                c.minimumApertureSize = aperture;
+                forceDisplay = true;
+            }
+            ImGui::EndDisabled();
+
+            if (ImGui::Checkbox("Monte Carlo", &c.monteCarlo))
+            {
+                if (c.monteCarlo && !(c.minimumApertureSize > 0.0))
+                    c.minimumApertureSize = 0.01;
+                forceDisplay = true;
+            }
+            if (c.monteCarlo)
+            {
+                ImGui::Indent();
+                float confidence = float(c.confidenceValue);
+                if (ImGui::SliderFloat("Confidence", &confidence, 0.5f, 0.999f, "%.3f"))
+                {
+                    c.confidenceValue = confidence;
+                    forceDisplay = true;
+                }
+                ImGui::Unindent();
+            }
+            ImGui::Unindent();
+        }
+
+        /* The geometry and the occluder transform, the same in both modes. A change rebuilds the occluders. */
+        void drawSceneSection()
+        {
+            DemoConfiguration& c = mDemoConfiguration;
+            if (!sectionHeader("Scene", DemoConfiguration::SECTION_SCENE, true, true))
+                return;
+
+            std::vector<const char*> names;
+            for (int i = 0; i < int(DemoConfiguration::COUNT); ++i)
+                names.push_back(DemoConfiguration::sceneName(DemoConfiguration::SCENE_TYPE(i)));
+            int sceneIndex = int(c.sceneIndex);
+            if (ImGui::Combo("Geometry", &sceneIndex, names.data(), int(names.size())))
+            {
+                c.sceneIndex = DemoConfiguration::SCENE_TYPE(sceneIndex);
+                initScene(c.sceneIndex);
+                forceDisplay = true;
+            }
+
+            ImGui::Indent();
+            if (sectionHeader("Occluders", DemoConfiguration::SECTION_OCCLUDERS, true, true))
+            {
                 bool changed = false;
-                changed |= ImGui::SliderFloat("Size", &c.occluderScaling, 0.1f, 3.0f);
-                changed |= ImGui::SliderFloat("Rotation X", &c.occluderRotationX, -(float)M_PI, (float)M_PI);
-                changed |= ImGui::SliderFloat("Rotation Y", &c.occluderRotationY, -(float)M_PI, (float)M_PI);
-                changed |= ImGui::SliderFloat("Rotation Z", &c.occluderRotationZ, -(float)M_PI, (float)M_PI);
+                changed |= ImGui::SliderFloat("Size##occluders", &c.occluderScaling, 0.1f, 3.0f);
+                changed |= ImGui::SliderFloat("Rotation X##occluders", &c.occluderRotationX, -(float)M_PI, (float)M_PI);
+                changed |= ImGui::SliderFloat("Rotation Y##occluders", &c.occluderRotationY, -(float)M_PI, (float)M_PI);
+                changed |= ImGui::SliderFloat("Rotation Z##occluders", &c.occluderRotationZ, -(float)M_PI, (float)M_PI);
                 if (changed)
                 {
                     initScene(c.sceneIndex);
                     forceDisplay = true;
                 }
             }
+            ImGui::Unindent();
+        }
+
+        /* The region mode: the size and vertex count of the two query polygons of the x layout, and their
+        orientation. */
+        void drawQueryPolygons()
+        {
+            DemoConfiguration& c = mDemoConfiguration;
+            if (!sectionHeader("Query: polygons", DemoConfiguration::SECTION_QUERY_POLYGONS, true))
+                return;
+
+            ImGui::RadioButton("S", &active_source, 0); ImGui::SameLine();
+            ImGui::RadioButton("R", &active_source, 1); ImGui::SameLine();
+            ImGui::RadioButton("S & R", &active_source, 2);
+
+            int vertexCount = int(active_source == 1 ? c.vertexCount1 : c.vertexCount0);
+            float scaling = active_source == 1 ? c.scaling1 : c.scaling0;
+            const bool countChanged = ImGui::SliderInt("Vertices##polygons", &vertexCount, 1, 12);
+            const bool sizeChanged = ImGui::SliderFloat("Size##polygons", &scaling, 0.01f, 1.0f);
+            if (countChanged)
+            {
+                if (active_source != 1) c.vertexCount0 = size_t(vertexCount);
+                if (active_source != 0) c.vertexCount1 = size_t(vertexCount);
+            }
+            if (sizeChanged)
+            {
+                if (active_source != 1) c.scaling0 = scaling;
+                if (active_source != 0) c.scaling1 = scaling;
+            }
+            forceDisplay |= countChanged || sizeChanged;
+
+            const float twoPi = 2.0f * (float)M_PI;
+            forceDisplay |= ImGui::SliderFloat("Phi", &c.phi, 0.0f, twoPi);
+            forceDisplay |= ImGui::SliderFloat("Eta", &c.eta, 0.0f, twoPi);
+        }
+
+        /* The shadow mode: the light on its sphere, and the horizontal receiver. */
+        void drawQueryLight()
+        {
+            DemoConfiguration& c = mDemoConfiguration;
+            if (!sectionHeader("Query: light", DemoConfiguration::SECTION_QUERY_LIGHT, true))
+                return;
+
+            const float twoPi = 2.0f * (float)M_PI;
+            if (active_source > 1)
+                active_source = 0;
+            ImGui::RadioButton("Light", &active_source, 0); ImGui::SameLine();
+            ImGui::RadioButton("Receiver", &active_source, 1);
+
+            if (active_source == 0)
+            {
+                const char* light_items[] = { "Area", "Point", "Directional" };
+                int light = int(c.lightKind);
+                if (ImGui::Combo("Light type", &light, light_items, IM_ARRAYSIZE(light_items)))
+                {
+                    c.lightKind = DemoConfiguration::LightKind(light);
+                    forceDisplay = true;
+                }
+
+                // a point or a directional light is a single vertex, which the slider shows without letting it change
+                const bool area = c.lightKind == DemoConfiguration::AREA;
+                int vertexCount = int(c.getSourceVertexCount());
+                ImGui::BeginDisabled(!area);
+                if (ImGui::SliderInt("Vertices##light", &vertexCount, area ? 2 : 1, 12) && area)
+                {
+                    c.areaLightVertexCount = size_t(vertexCount);
+                    forceDisplay = true;
+                }
+                forceDisplay |= ImGui::SliderFloat("Size##light", &c.scaling0, 0.01f, 1.0f) && area;
+                ImGui::EndDisabled();
+                forceDisplay |= ImGui::SliderFloat("Theta", &c.sourceTheta, 0.0f, twoPi);
+                forceDisplay |= ImGui::SliderFloat("Phi##light", &c.sourcePhi, 0.0f, (float)M_PI);
+                forceDisplay |= ImGui::SliderFloat("Radius", &c.sourceRadius, 0.2f, 3.0f);
+            }
+            else
+            {
+                int vertexCount = int(c.vertexCount1);
+                if (ImGui::SliderInt("Vertices##receiver", &vertexCount, 1, 12))
+                {
+                    c.vertexCount1 = size_t(vertexCount);
+                    forceDisplay = true;
+                }
+                forceDisplay |= ImGui::SliderFloat("Size##receiver", &c.scaling1, 0.01f, 1.0f);
+                forceDisplay |= ImGui::SliderFloat("Rotation", &c.receiverRotation, 0.0f, twoPi);
+                forceDisplay |= ImGui::SliderFloat("Height", &c.receiverHeight, -3.0f, 0.0f);
+                forceDisplay |= ImGui::Checkbox("enlarged receiver", &c.enlargedReceiver);
+            }
+        }
+
+        /* The traces the solver leaves in the debugger. */
+        void drawSolverTraces()
+        {
+            DemoDisplayOptions& d = mDemoConfiguration.display;
+            ImGui::Checkbox("removed edges", &d.removedEdges);
+            ImGui::Checkbox("removed triangles", &d.removedTriangles);
+            ImGui::Checkbox("sampling lines", &d.samplingLines);
+            ImGui::Checkbox("stabbing lines", &d.stabbingLines);
+            ImGui::Checkbox("extremal stabbing lines", &d.extremalStabbingLines);
+        }
+
+        /* What is drawn. Nothing here is computed: no change restarts the query. */
+        void drawDisplaySection()
+        {
+            DemoConfiguration& c = mDemoConfiguration;
+            DemoDisplayOptions& d = c.display;
+            if (!sectionHeader("Display", DemoConfiguration::SECTION_DISPLAY, true))
+                return;
+
+            ImGui::Checkbox("occluders", &d.scene);
+            ImGui::Checkbox("cull source back faces", &d.cullSourceBackFaces);
+            if (c.isShadowDiscontinuity())
+            {
+                // the number of arcs of each kind, those of a directional or a point light counted as VE
+                size_t eee = 0, ve = 0, internal = 0;
+                for (const visilib::ShadowDiscontinuityArc& arc : mShadowArcs)
+                {
+                    (arc.mEvent == visilib::ShadowDiscontinuityArc::EEE ? eee : ve)++;
+                    internal += arc.mContainment == visilib::ShadowDiscontinuityArc::INTERNAL ? 1 : 0;
+                }
+                ImGui::Text("Shadow arcs");
+                ImGui::Indent();
+                const std::string eeeLabel = "EEE (" + std::to_string(eee) + ")";
+                const std::string veLabel = "VE (" + std::to_string(ve) + ")";
+                const std::string internalLabel = "internal to the penumbra, EEE and VE (" + std::to_string(internal) + ")";
+                ImGui::Checkbox(eeeLabel.c_str(), &d.shadowEEE);
+                ImGui::Checkbox(veLabel.c_str(), &d.shadowVE);
+                ImGui::Checkbox(internalLabel.c_str(), &d.shadowInternal);
+                ImGui::Unindent();
+
+                ImGui::Indent();
+                if (sectionHeader("Solver traces", DemoConfiguration::SECTION_SOLVER_TRACES, false))
+                    drawSolverTraces();
+                ImGui::Unindent();
+            }
+            else
+            {
+                ImGui::Text("Solver traces");
+                ImGui::Indent();
+                drawSolverTraces();
+                ImGui::Unindent();
+                if (c.getMinimumApertureSize() > 0.0)
+                    ImGui::Checkbox("minimum aperture", &d.apertures);
+            }
+        }
+
+        /* The solver, the arithmetic and the optimisations: closed at the start of each session. */
+        void drawAdvancedSection()
+        {
+            DemoConfiguration& c = mDemoConfiguration;
+            if (!sectionHeader("Advanced", DemoConfiguration::SECTION_ADVANCED, false, true))
+                return;
+
+            if (!c.isShadowDiscontinuity())
+            {
+                ImGui::BeginDisabled(c.monteCarlo);
+                const char* solver_items[] = { "Aperture finder", "Sequential" };
+                int solver = c.solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER ? 1 : 0;
+                if (ImGui::Combo("Solver", &solver, solver_items, IM_ARRAYSIZE(solver_items)))
+                {
+                    c.solverType = solver == 1 ? VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER : VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
+                    forceDisplay = true;
+                }
+                if (c.solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER)
+                {
+                    ImGui::Indent();
+                    // the order the sequential solver subtracts the occluders and their faces in
+                    const char* ordering_items[] = { "Geometry id", "Closest to the light", "Closest to the beam axis", "Largest apparent size", "Random" };
+                    int ordering = int(c.occluderOrdering);
+                    if (ImGui::Combo("Occluder ordering", &ordering, ordering_items, IM_ARRAYSIZE(ordering_items)))
+                    {
+                        c.occluderOrdering = VisibilityExactQueryConfiguration::OccluderOrderingType(ordering);
+                        forceDisplay = true;
+                    }
+                    forceDisplay |= ImGui::Checkbox("Apply large occluders sorting", &c.largeOccluders);
+                    ImGui::Unindent();
+                }
+                ImGui::EndDisabled();
+            }
+
+            ImGui::Text("Arithmetic");
+            ImGui::Indent();
+            const char* precision_items[] = {
+                "FLOAT",
+                "DOUBLE"
+#ifdef ENABLE_LEDA
+                , "LEDA_REAL"
+#endif
+#ifdef ENABLE_GMP
+                , "GMP_FLOAT"
+                , "GMP_RATIONAL"
+#endif
+#ifdef ENABLE_MPFR
+                , "MPFR"
+#endif
+#if defined(ENABLE_GMP)
+                , "LAZY_RATIONAL"
+#endif
+            };
+            int precisionType = c.precisionType;
+            if (ImGui::Combo("Precision", &precisionType, precision_items, IM_ARRAYSIZE(precision_items)))
+            {
+                c.precisionType = (VisibilityExactQueryConfiguration::PrecisionType)precisionType;
+                forceDisplay = true;
+            }
+            ImGui::TextDisabled("%s", DemoConfiguration::toStr(c.precisionType).c_str()); // validate that the enum and the string list match up
+
+            const char* normalization_items[] = { "None", "Hypersphere", "Chart" };
+            int normalization = int(c.normalization);
+            if (ImGui::Combo("Normalization", &normalization, normalization_items, IM_ARRAYSIZE(normalization_items)))
+            {
+                c.normalization = NormalizationType(normalization);
+                forceDisplay = true;
+            }
+            forceDisplay |= ImGui::InputDouble("Tolerance (-1: default)", &c.tolerance, 0.0, 0.0, "%g", ImGuiInputTextFlags_EnterReturnsTrue);
+
+            ImGui::Text("Global scale %i%%", (int)round(c.globalScaling * 100.0f)); ImGui::SameLine();
+            if (ImGui::Button("-"))
+            {
+                c.globalScaling /= 2;
+                forceDisplay = true;
+                setViewPortScaling(c.globalScaling);
+                initScene(c.sceneIndex);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("+"))
+            {
+                c.globalScaling *= 2;
+                forceDisplay = true;
+                setViewPortScaling(c.globalScaling);
+                initScene(c.sceneIndex);
+            }
+            ImGui::Unindent();
+
+            ImGui::Text("Optimisations");
+            ImGui::Indent();
+            forceDisplay |= ImGui::Checkbox("silhouette optimisation", &c.silhouetteOptimisation);
+            if (c.isPencilChoiceAvailable())
+                forceDisplay |= ImGui::Checkbox("use pencil coordinates when possible", &c.pencilCoordinates);
+#if EMBREE
+            if (ImGui::Checkbox("embree ray tracing", &c.embree))
+            {
+                initScene(c.sceneIndex);
+                forceDisplay = true;
+            }
+#endif
+            ImGui::Unindent();
         }
 
         void drawTestCaseBrowser()
@@ -538,253 +962,41 @@ namespace visilibDemo
             {
                 ImGui::Begin("Visilib 1.0. Demo application");
 
-                forceDisplay |= ImGui::Checkbox("silhouette optimisation", &mDemoConfiguration.silhouetteOptimisation);
-                {
-                    const char* normalization_items[] = { "None", "Hypersphere", "Chart" };
-                    int normalization = int(mDemoConfiguration.normalization);
-                    if (ImGui::Combo("Normalization", &normalization, normalization_items, IM_ARRAYSIZE(normalization_items)))
-                    {
-                        mDemoConfiguration.normalization = NormalizationType(normalization);
-                        forceDisplay = true;
-                    }
-                }
-                {
-                    const char* light_items[] = { "Area", "Directional", "Point" };
-                    int light = int(mDemoConfiguration.lightType);
-                    if (ImGui::Combo("Light", &light, light_items, IM_ARRAYSIZE(light_items)))
-                    {
-                        mDemoConfiguration.lightType = VisibilityExactQueryConfiguration::LightType(light);
-                        forceDisplay = true;
-                    }
-                }
-                forceDisplay |= ImGui::Checkbox("shadow discontinuities", &mDemoConfiguration.shadowDiscontinuities);
-                if (mDemoConfiguration.shadowDiscontinuities)
-                {
-                    forceDisplay |= ImGui::Checkbox("enlarged receiver", &mDemoConfiguration.enlargedReceiver);
-                }
-                forceDisplay |= ImGui::Checkbox("optimised representative line", &mDemoConfiguration.optimisedRepresentativeLine);
-
-                const char* solver_type[] = { "Aperture", "Sequential", "MontCarlo" };
-               
-                int solverType = mDemoConfiguration.solverType;
-                forceDisplay |= ImGui::Combo("Solver type", &solverType, solver_type, IM_ARRAYSIZE(solver_type));
-                mDemoConfiguration.solverType = (VisibilityExactQueryConfiguration::SolverType)solverType;
-
-                // the order the sequential solver subtracts the occluders and their faces in
-                const char* ordering_items[] = { "Geometry id", "Closest to the light", "Closest to the beam axis", "Largest apparent size", "Random" };
-                int ordering = int(mDemoConfiguration.occluderOrdering);
-                forceDisplay |= ImGui::Combo("Occluder ordering", &ordering, ordering_items, IM_ARRAYSIZE(ordering_items));
-                mDemoConfiguration.occluderOrdering = (VisibilityExactQueryConfiguration::OccluderOrderingType)ordering;
-                forceDisplay |= ImGui::Checkbox("large occluders", &mDemoConfiguration.largeOccluders);
-#if EMBREE
-                if (ImGui::Checkbox("embree ray tracing", mDemoConfiguration.embree)) {
-                    initScene(mDemoConfiguration.sceneIndex);
-                    forceDisplay = true;
-                }
-#endif
-                //forceDisplay |= ImGui::Checkbox("representative line sampling strategy", &mDemoConfiguration.representativeLineSampling);
-                forceDisplay |= ImGui::Checkbox("detect aperture only", &mDemoConfiguration.detectApertureOnly);
-
-            
-                const char* precision_items[] = { 
-                    "FLOAT",     
-                    "DOUBLE"  
-            #ifdef ENABLE_LEDA
-                    , "LEDA_REAL" 
-        #endif
-        #ifdef ENABLE_GMP
-                    , "GMP_FLOAT"    
-                    , "GMP_RATIONAL"
-        #endif
-        #ifdef ENABLE_MPFR
-                    , "MPFR"
-        #endif
-        #if defined(ENABLE_GMP)
-                    , "LAZY_RATIONAL"
-        #endif
-                };
-                int precisionType = mDemoConfiguration.precisionType;
-                forceDisplay |= ImGui::Combo("Precision", &precisionType, precision_items, IM_ARRAYSIZE(precision_items));
-                mDemoConfiguration.precisionType = (VisibilityExactQueryConfiguration::PrecisionType)precisionType;
-
-                ImGui::SameLine();
-                ImGui::Text(DemoConfiguration::toStr(mDemoConfiguration.precisionType).c_str()); // validate that the enum and the string list match up...
-
-            
-                ImGui::Text("%i", mDemoConfiguration.sceneIndex);
-                ImGui::SameLine();
-                const char* scene_items[] = { 
-                     "SINGLE_TRIANGLE_01",
-                    "SINGLE_TRIANGLE_02",
-                    "SINGLE_TRIANGLE_03",
-                    "SINGLE_TRIANGLE_04",
-                    "SLOT_OFF_AXIS_01",
-                    "SLOT_OFF_AXIS_02",
-                    "SLOT_OFF_AXIS_03",
-                    "SLOT_OFF_AXIS_04",
-                    "SLOT_OFF_AXIS_05",
-                    "SLOT_ON_AXIS_01",
-                    "SPHERE_WITH_HOLES",
-                    "REGULAR_GRID",
-                    "NOISY_SPHERE",
-                    "SIMPLE_CUBE",
-                    "NOISY_CUBE",
-                    "CUBES_AND_GRID",
-                    "CUBES_AND_GRID_100",
-                    "DEGENERATE_FAN_PLATE",
-                    "DEGENERATE_HAIRLINE_SLOT",
-                    "DEGENERATE_ALIGNED_STACK",
-                    "DEGENERATE_REGULUS_FRAME",
-                    "DEGENERATE_CUBE_ON_GRID",
-                    "DEGENERATE_TRIANGLE_FAN_DISK",
-                    "DEGENERATE_CUBE_GRID",
-                    "DEGENERATE_CRACKED_CUBES",
-                    "DEGENERATE_OCCLUSION_FUSION",
-                    "DEGENERATE_SPIKE",
-                    "DEGENERATE_SPIRAL",
-                    "DEGENERATE_OCCLUSION_FUSION_BLOCKED",
-                    "MODEL_ABACUS",
-                    "MODEL_BIRCH01",
-                    "MODEL_CAVATAP2",
-                    "MODEL_CENTERPLANT",
-                    "MODEL_CENTERPLANT3",
-                    "MODEL_CERCLE",
-                    "MODEL_CHAINLNK",
-                    "MODEL_CONE",
-                    "MODEL_DNA",
-                    "MODEL_GLASSES",
-                    "MODEL_HAND",
-                    "MODEL_SMALL",
-                    "MODEL_SPHERE_WITH_HOLES",
-                    "MODEL_SPHERE_WITH_HOLES2",
-                    "MODEL_TENNIS_RACKET",
-                    "DEGENERATE_FOUR_PILLARS",
-                    "DEGENERATE_COMMON_TRANSVERSAL",
-                    "DEGENERATE_DIAGONAL_CUBES",
-                    "DEGENERATE_COPLANAR_CHECKERBOARD",
-                    "DEGENERATE_LIGHT_ON_EDGE_LINE",
-                    "DEGENERATE_HOMOTHETIC_CUBES",
-                    "DEGENERATE_EXACT_REGULUS"
-                };
-                int sceneIndex = mDemoConfiguration.sceneIndex;
-                if (ImGui::Combo("Scene", &sceneIndex, scene_items, IM_ARRAYSIZE(scene_items)))
-                {
-                    mDemoConfiguration.sceneIndex = DemoConfiguration::SCENE_TYPE(sceneIndex);
-                    initScene(mDemoConfiguration.sceneIndex);
-                    forceDisplay = true;
-                }
-               
-                if (ImGui::Checkbox("lighting layout", &mDemoConfiguration.lightingLayout))
-                {
-                    resetView();
-                    initScene(mDemoConfiguration.sceneIndex);
-                    forceDisplay = true;
-                }
-
-                if (mDemoConfiguration.lightingLayout)
-                {
-                    drawLightingControls();
-                }
+                drawComputePane();
+                ImGui::BeginChild("settings", ImVec2(0, 0));
+                drawMode();
+                drawSceneSection();
+                if (mDemoConfiguration.isShadowDiscontinuity())
+                    drawQueryLight();
                 else
-                {
-                    drawQueryControls();
-                }
+                    drawQueryPolygons();
+                drawDisplaySection();
+                drawAdvancedSection();
 
-                ImGui::Text("adjust global scaling %i%%", (int)round(mDemoConfiguration.globalScaling * 100.0f)); ImGui::SameLine();
-                if (ImGui::Button("+")) {
-                    mDemoConfiguration.globalScaling *= 2;
-                    forceDisplay = true;
-                    setViewPortScaling(mDemoConfiguration.globalScaling);
-                    initScene(mDemoConfiguration.sceneIndex);
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("-")) {
-                    mDemoConfiguration.globalScaling /= 2;
-                    forceDisplay = true;
-                    setViewPortScaling(mDemoConfiguration.globalScaling);
-                    initScene(mDemoConfiguration.sceneIndex);
-                }
-
-                if (ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen))
-                {
-                    ImGui::Checkbox("scene", &mDisplayOptions.scene);
-                    ImGui::Checkbox("removed edges", &mDisplayOptions.removedEdges);
-                    ImGui::Checkbox("removed triangles", &mDisplayOptions.removedTriangles);
-                    ImGui::Checkbox("stabbing lines", &mDisplayOptions.stabbingLines);
-                    ImGui::Checkbox("extremal stabbing lines", &mDisplayOptions.extremalStabbingLines);
-                    ImGui::Checkbox("sampling lines", &mDisplayOptions.samplingLines);
-                    ImGui::Checkbox("show shadow discontinuities", &mDisplayOptions.shadowDiscontinuities);
-                    if (mDisplayOptions.shadowDiscontinuities)
-                    {
-                        // the number of arcs of each kind, those of a directional or a point light counted as VE
-                        size_t eee = 0, ve = 0, internal = 0;
-                        for (const visilib::ShadowDiscontinuityArc& arc : mShadowArcs)
-                        {
-                            (arc.mEvent == visilib::ShadowDiscontinuityArc::EEE ? eee : ve)++;
-                            internal += arc.mContainment == visilib::ShadowDiscontinuityArc::INTERNAL ? 1 : 0;
-                        }
-                        ImGui::Indent();
-                        const std::string eeeLabel = "EEE (" + std::to_string(eee) + ")";
-                        const std::string veLabel = "VE (" + std::to_string(ve) + ")";
-                        const std::string internalLabel = "internal, EEE and VE (" + std::to_string(internal) + ")";
-                        ImGui::Checkbox(eeeLabel.c_str(), &mDisplayOptions.shadowEEE);
-                        ImGui::Checkbox(veLabel.c_str(), &mDisplayOptions.shadowVE);
-                        ImGui::Checkbox(internalLabel.c_str(), &mDisplayOptions.shadowInternal);
-                        ImGui::Unindent();
-                    }
-                    ImGui::Checkbox("apertures", &mDisplayOptions.apertures);
-                    ImGui::Checkbox("cull source back faces", &mDisplayOptions.cullSourceBackFaces);
-                }
-
+                ImGui::Separator();
+                ImGui::BeginDisabled(isQueryRunning());
                 if (ImGui::Button("step")) {
-                //    step = true;
+                    // one step of the animation, computed
                     animated = false;
-                    forceDisplay = true;
+                    stepAnimation();
+                    requestCompute();
                 }
+                ImGui::EndDisabled();
                 ImGui::SameLine();
-                forceDisplay |= ImGui::Checkbox("animation", &animated);
+                ImGui::Checkbox("animate", &animated);
 
-                if (ImGui::Button("write config")) {
+                ImGui::Separator();
+                if (ImGui::Button("Save case")) {
                     saveTestCase();
                 }
                 ImGui::SameLine();
-                if (ImGui::Button("open config")) {
+                if (ImGui::Button("Open case...")) {
                     browseTestCases = true;
                 }
                 drawTestCaseBrowser();
 
-                if (isQueryRunning())
-                {
-                    ImGui::Text("computing... %.1f s", getQueryElapsed());
-                    ImGui::SameLine();
-                    if (ImGui::Button("Interrupt"))
-                    {
-                        // the animation stops too, or it would start the next query at once
-                        animated = false;
-                        stopQuery(false);
-                    }
-                }
-                else if (mInterrupted)
-                {
-                    ImGui::Text("interrupted");
-                    ImGui::SameLine();
-                    if (ImGui::Button("recompute"))
-                    {
-                        // the same query again, from the start, with the settings as they are now
-                        forceDisplay = true;
-                    }
-                }
-
-                if (!mStatusMessage.empty())
-                    ImGui::Text("%s", mStatusMessage.c_str());
-
-                ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
-                ImGui::End();
-            }
-
-            {
-                ImGui::Begin("Output");
-               // ImGui::Text(output.c_str());
+                ImGui::TextDisabled("%.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
+                ImGui::EndChild();
                 ImGui::End();
             }
 
@@ -818,7 +1030,7 @@ namespace visilibDemo
             drawn as that one point, as a source of a single vertex would be, rather than as the polygon it
             stands for. The query itself still receives the polygon. */
             std::vector<float> source = v0;
-            if (mDemoConfiguration.lightType == VisibilityExactQueryConfiguration::POINT_LIGHT && v0.size() > 3)
+            if (mDemoConfiguration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT && v0.size() > 3)
             {
                 const size_t count = v0.size() / 3;
                 source.assign(3, 0.0f);
@@ -829,7 +1041,7 @@ namespace visilibDemo
             }
             // the worker adds to the debug data as it goes: it is read under its lock
             std::lock_guard<std::mutex> myLock(debugger->getMutex());
-            DemoDebugVisualisationGl::display(debugger, *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDisplayOptions, mDemoConfiguration.minimumApertureSize * mDemoConfiguration.globalScaling, mShadowArcs);
+            DemoDebugVisualisationGl::display(debugger, *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowArcs);
         }
 
         void displaySettings()
@@ -849,14 +1061,11 @@ namespace visilibDemo
 #if EMBREE
             std::cout << "  g: enable/disable embree ray tracing" << std::endl;
 #endif
-            std::cout << "  f: enable/disable detect aperture only" << std::endl;
-
-            std::cout << "  a: enable/disable aggressive" << std::endl;
+            std::cout << "  a: switch the exact solver (aperture finder, sequential)" << std::endl;
+            std::cout << "  l: cycle the light of the shadow mode (area, point, directional)" << std::endl;
 
             std::cout << "  n: cycle the Plucker normalization (none, hypersphere, chart)" << std::endl;
 
-            std::cout << "  r: enable/disable the optimised representative line" << std::endl;
-            
             std::cout << "  x: change scene " << std::endl;
             std::cout << "  +/-: increase/decrease scaling of query polygons" << std::endl;
             std::cout << "  1/2: increase/decrease number of vertices of query polygons" << std::endl;
@@ -954,23 +1163,19 @@ namespace visilibDemo
                 forceDisplay = true;
                 break;
             case 'l':
-                mDemoConfiguration.lightType = VisibilityExactQueryConfiguration::LightType((int(mDemoConfiguration.lightType) + 1) % int(VisibilityExactQueryConfiguration::LIGHT_TYPE_COUNT));
+                // the light of the shadow mode: area, point, directional
+                mDemoConfiguration.lightKind = DemoConfiguration::LightKind((int(mDemoConfiguration.lightKind) + 1) % int(DemoConfiguration::LIGHT_KIND_COUNT));
                 displaySettings();
                 forceDisplay = true;
                 break;
             case 'a':
-                current = static_cast<int>(mDemoConfiguration.solverType);
-                current++;
-                if (current >= static_cast<int>(VisibilityExactQueryConfiguration::SOLVER_COUNT)) current = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
-                mDemoConfiguration.solverType = static_cast<VisibilityExactQueryConfiguration::SolverType>(current);
+                // the exact solvers: Monte Carlo is a checkbox of its own
+                mDemoConfiguration.solverType = mDemoConfiguration.solverType == VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER
+                    ? VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER
+                    : VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
                 displaySettings();
                 forceDisplay = true;
                break;
-            case 'f':
-                mDemoConfiguration.detectApertureOnly = !mDemoConfiguration.detectApertureOnly;
-                forceDisplay = true;
-
-                break;
 
             case '0': mDemoConfiguration.sceneIndex = DemoConfiguration::SINGLE_TRIANGLE_01; forceDisplay = true; initScene(mDemoConfiguration.sceneIndex); break;
             case '1': mDemoConfiguration.sceneIndex = DemoConfiguration::SINGLE_TRIANGLE_02; forceDisplay = true;  initScene(mDemoConfiguration.sceneIndex);break;
@@ -1017,12 +1222,6 @@ namespace visilibDemo
                 forceDisplay = true;
                 break;
 
-            case 'r':
-                mDemoConfiguration.optimisedRepresentativeLine = !mDemoConfiguration.optimisedRepresentativeLine;
-
-                forceDisplay = true;
-                break;
-
             case 32:
                 show_demo_window = !show_demo_window;
                 break;
@@ -1044,11 +1243,14 @@ namespace visilibDemo
         QueryJob mJob;                        // the inputs and outputs of the worker
         bool mInterrupted = false;            // whether the last query was stopped before it answered
         std::chrono::steady_clock::time_point mQueryStart; // when the query in progress started
+        double mLastQuerySeconds = 0.0;       // how long the last published query took
+        bool mComputeRequested = false;       // Compute was asked for: the query starts at the next frame it can
+        bool mStale = false;                  // the settings changed since the last query: its results are withdrawn
+        float mComputePaneHeight = 70.0f;     // the height of the top pane, set by its splitter
 
         DemoConfiguration mDemoConfiguration;
         bool forceDisplay = true;
         bool animated = false;
-        DemoDisplayOptions mDisplayOptions;
         int active_source = 0;
     };
 }

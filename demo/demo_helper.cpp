@@ -831,16 +831,37 @@ void DemoHelper::getDefaultOrientation(DemoConfiguration::SCENE_TYPE s, float& t
     }
 }
 
+void DemoHelper::transformOccluders(HelperTriangleMeshContainer* container, const DemoConfiguration& configuration)
+{
+    HelperSyntheticMeshBuilder::scale(container, configuration.occluderScaling);
+    HelperSyntheticMeshBuilder::rotate(container, configuration.occluderRotationX, configuration.occluderRotationY, configuration.occluderRotationZ);
+}
+
+HelperTriangleMeshContainer* DemoHelper::createRegionScene(const DemoConfiguration& configuration)
+{
+    HelperTriangleMeshContainer* container = createScene(configuration.sceneIndex, configuration.globalScaling);
+    if (container != nullptr)
+    {
+        transformOccluders(container, configuration);
+    }
+    return container;
+}
+
 HelperTriangleMeshContainer* DemoHelper::createLightingScene(const DemoConfiguration& configuration)
 {
     HelperTriangleMeshContainer* container = createScene(configuration.sceneIndex, configuration.globalScaling);
+    if (container == nullptr)
+    {
+        return nullptr;
+    }
 
     float theta = 0.0f, phi = 0.0f;
     getDefaultOrientation(configuration.sceneIndex, theta, phi);
 
-    HelperSyntheticMeshBuilder::scale(container, configuration.occluderScaling);
+    /* The scale commutes with the rotations: the default orientation, then the occluder transform, as in the region
+    scene. */
     HelperSyntheticMeshBuilder::rotate(container, 0.0f, phi, theta);
-    HelperSyntheticMeshBuilder::rotate(container, configuration.occluderRotationX, configuration.occluderRotationY, configuration.occluderRotationZ);
+    transformOccluders(container, configuration);
     return container;
 }
 
@@ -863,7 +884,7 @@ void DemoHelper::generateLightingQuery(const DemoConfiguration& configuration, s
     {
         std::vector<MathVector3f> vertices;
         std::vector<int> indices;
-        HelperSyntheticMeshBuilder::generateRegularPolygon(indices, vertices, configuration.vertexCount0);
+        HelperSyntheticMeshBuilder::generateRegularPolygon(indices, vertices, configuration.getSourceVertexCount());
         HelperSyntheticMeshBuilder::scale(vertices, configuration.scaling0 * scaling);
         HelperSyntheticMeshBuilder::rotate(vertices, 0.0f, configuration.sourcePhi, configuration.sourceTheta);
         const float phi = configuration.sourcePhi, theta = configuration.sourceTheta;
@@ -942,6 +963,130 @@ void DemoHelper::configureDemoConfiguration(const std::string& name, DemoConfigu
 {
 }
 
+const char* DemoConfiguration::modeName(Mode aMode)
+{
+    return aMode == SHADOW_DISCONTINUITY ? "SHADOW DISCONTINUITY" : "REGION VISIBILITY";
+}
+
+VisibilityExactQueryConfiguration::LightType DemoConfiguration::getLightType() const
+{
+    if (mode == SHADOW_DISCONTINUITY)
+    {
+        switch (lightKind)
+        {
+        case DIRECTIONAL: return VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
+        case POINT: return pencilCoordinates ? VisibilityExactQueryConfiguration::POINT_LIGHT : VisibilityExactQueryConfiguration::AREA_LIGHT;
+        default: return VisibilityExactQueryConfiguration::AREA_LIGHT;
+        }
+    }
+    return isPencilChoiceAvailable() && pencilCoordinates ? VisibilityExactQueryConfiguration::POINT_LIGHT : VisibilityExactQueryConfiguration::AREA_LIGHT;
+}
+
+bool DemoConfiguration::isSourceSwapped() const
+{
+    return getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT && mode == REGION_VISIBILITY && vertexCount1 == 1 && vertexCount0 != 1;
+}
+
+size_t DemoConfiguration::getSourceVertexCount() const
+{
+    if (mode == SHADOW_DISCONTINUITY)
+    {
+        return lightKind == AREA ? std::max<size_t>(areaLightVertexCount, 2) : 1;
+    }
+    return vertexCount0;
+}
+
+VisibilityExactQueryConfiguration::SolverType DemoConfiguration::getSolverType() const
+{
+    if (monteCarlo)
+    {
+        return VisibilityExactQueryConfiguration::MONTE_CARLO;
+    }
+    // the shadow arcs are extracted by the aperture finder only
+    return mode == SHADOW_DISCONTINUITY ? VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER : solverType;
+}
+
+double DemoConfiguration::getMinimumApertureSize() const
+{
+    return (minimumApertureEnabled || monteCarlo) ? minimumApertureSize : 0.0;
+}
+
+bool DemoConfiguration::isPencilChoiceAvailable() const
+{
+    if (mode == SHADOW_DISCONTINUITY)
+    {
+        return lightKind == POINT;
+    }
+    // a single point at exactly one end: two points are a segment, cast as one ray
+    return (vertexCount0 == 1) != (vertexCount1 == 1);
+}
+
+void DemoConfiguration::resetSection(Section section)
+{
+    const DemoConfiguration d;
+    switch (section)
+    {
+    case SECTION_SCENE:
+        sceneIndex = d.sceneIndex;
+        resetSection(SECTION_OCCLUDERS);
+        break;
+    case SECTION_OCCLUDERS:
+        occluderScaling = d.occluderScaling;
+        occluderRotationX = d.occluderRotationX;
+        occluderRotationY = d.occluderRotationY;
+        occluderRotationZ = d.occluderRotationZ;
+        break;
+    case SECTION_QUERY_POLYGONS:
+        vertexCount0 = d.vertexCount0;
+        vertexCount1 = d.vertexCount1;
+        scaling0 = d.scaling0;
+        scaling1 = d.scaling1;
+        phi = d.phi;
+        eta = d.eta;
+        break;
+    case SECTION_QUERY_LIGHT:
+        lightKind = d.lightKind;
+        areaLightVertexCount = d.areaLightVertexCount;
+        scaling0 = d.scaling0;
+        sourceTheta = d.sourceTheta;
+        sourcePhi = d.sourcePhi;
+        sourceRadius = d.sourceRadius;
+        vertexCount1 = d.vertexCount1;
+        scaling1 = d.scaling1;
+        receiverRotation = d.receiverRotation;
+        receiverHeight = d.receiverHeight;
+        enlargedReceiver = d.enlargedReceiver;
+        break;
+    case SECTION_DISPLAY:
+        display = d.display;
+        break;
+    case SECTION_SOLVER_TRACES:
+        display.removedEdges = d.display.removedEdges;
+        display.removedTriangles = d.display.removedTriangles;
+        display.samplingLines = d.display.samplingLines;
+        display.stabbingLines = d.display.stabbingLines;
+        display.extremalStabbingLines = d.display.extremalStabbingLines;
+        break;
+    case SECTION_ADVANCED:
+        if (mode == REGION_VISIBILITY)
+        {
+            solverType = d.solverType;
+            occluderOrdering = d.occluderOrdering;
+            largeOccluders = d.largeOccluders;
+        }
+        precisionType = d.precisionType;
+        normalization = d.normalization;
+        tolerance = d.tolerance;
+        globalScaling = d.globalScaling;
+        silhouetteOptimisation = d.silhouetteOptimisation;
+        pencilCoordinates = d.pencilCoordinates;
+#if EMBREE
+        embree = d.embree;
+#endif
+        break;
+    }
+}
+
 void DemoConfiguration::displaySettings()
 {
     std::cout << std::endl << "Current Demo Settings: " << std::endl;
@@ -953,12 +1098,12 @@ void DemoConfiguration::displaySettings()
     std::cout << "[Tolerance:" << tolerance << "]";
     std::cout << std::endl;
 
-    std::cout << "  [Early stop: " << getStatusString(detectApertureOnly) << "]";
+    std::cout << "  [Mode: " << modeName(mode) << "]";
     std::cout << "[Silhouette: " << getStatusString(silhouetteOptimisation) << "]";
     std::cout << "[Normalization: " << normalizationName(normalization) << "]";
-    std::cout << "[Light: " << lightName(lightType) << "]";
-    std::cout << "[Rep. line: " << (optimisedRepresentativeLine ? "OPTIMISED" : "GRAVITY CENTER") << "]";
-    std::cout << "[SolverType: " << toStr(solverType)<< "]";
+    std::cout << "[Light: " << lightName(getLightType()) << "]";
+    std::cout << "[SolverType: " << toStr(getSolverType())<< "]";
+    std::cout << "[Minimum aperture: " << getMinimumApertureSize() << "]";
   
     std::cout << "  [Arithmetic: " << toStr(precisionType) << "]" << std::endl;
 #if EMBREE           
@@ -973,12 +1118,18 @@ namespace
     /* Keys written by writeConfig: used to tell a typo apart from a key that belongs to
     a newer build of the demo. */
     const char* const cConfigKeys[] = {
-        "vertexCount0", "vertexCount1", "silhouetteOptimisation", "detectApertureOnly",
-        "normalization", "normalizationType", "scaling", "scaling0", "scaling1", "phi", "eta", "sceneIndex", "globalScaling",
-        "precisionType", "solverType", "tolerance", "minimumApertureSize", "confidenceValue",
-        "expected", "directionalLight", "lightType", "occluderOrdering", "largeOccluders",
-        "lightingLayout", "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "receiverHeight",
-        "occluderRotationX", "occluderRotationY", "occluderRotationZ", "occluderScaling"
+        "mode", "vertexCount0", "vertexCount1", "silhouetteOptimisation",
+        "normalizationType", "scaling0", "scaling1", "phi", "eta", "sceneIndex", "globalScaling",
+        "precisionType", "solverType", "monteCarlo", "tolerance", "minimumApertureEnabled", "minimumApertureSize", "confidenceValue",
+        "expected", "occluderOrdering", "largeOccluders",
+        "lightKind", "areaLightVertexCount", "pencilCoordinates",
+        "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "receiverHeight",
+        "occluderRotationX", "occluderRotationY", "occluderRotationZ", "occluderScaling",
+        "enlargedReceiver", "view",
+        /* The keys of the case files of before the two modes, still in the test case folder until the tests are
+        refactored: "scaling" and "normalization" are read, the others are known and ignored. */
+        "scaling", "normalization", "detectApertureOnly", "directionalLight", "lightType", "lightingLayout",
+        "shadowDiscontinuities", "optimisedRepresentativeLine"
 #if EMBREE
         , "embree"
 #endif
@@ -1165,66 +1316,95 @@ namespace
             --end;
         return text.substr(0, end);
     }
+
+    /* The flags of the display options, by their name in the "display" object of the view. */
+    template <typename O, typename F>
+    void forEachDisplayFlag(O& options, F f)
+    {
+        f("scene", options.scene);
+        f("removedEdges", options.removedEdges);
+        f("removedTriangles", options.removedTriangles);
+        f("stabbingLines", options.stabbingLines);
+        f("extremalStabbingLines", options.extremalStabbingLines);
+        f("samplingLines", options.samplingLines);
+        f("shadowEEE", options.shadowEEE);
+        f("shadowVE", options.shadowVE);
+        f("shadowInternal", options.shadowInternal);
+        f("apertures", options.apertures);
+        f("cullSourceBackFaces", options.cullSourceBackFaces);
+    }
+
+    /* The keys that change what is computed: every key but the view. Two files that agree on them hold the
+    same case, whatever they show. */
+    nlohmann::json withoutView(nlohmann::json root)
+    {
+        if (root.is_object())
+            root.erase("view");
+        return root;
+    }
 }
 
 std::string DemoConfiguration::jsonString() const
 {
+    /* Every setting is written, whatever its value: a case file holds no default left implicit. */
     nlohmann::json root;
+
+    root["mode"] = int(mode);
+    root["sceneIndex"] = sceneIndex;
+    root["occluderScaling"] = asJsonNumber(occluderScaling);
+    root["occluderRotationX"] = asJsonNumber(occluderRotationX);
+    root["occluderRotationY"] = asJsonNumber(occluderRotationY);
+    root["occluderRotationZ"] = asJsonNumber(occluderRotationZ);
 
     root["vertexCount0"] = vertexCount0;
     root["vertexCount1"] = vertexCount1;
-    root["silhouetteOptimisation"] = silhouetteOptimisation;
-    root["detectApertureOnly"] = detectApertureOnly;
-    root["normalizationType"] = int(normalization);
     root["scaling0"] = asJsonNumber(scaling0);
     root["scaling1"] = asJsonNumber(scaling1);
-
-    /* While the two sizes are one, the file also carries the single key of the builds that
-    know no other: they read it, and ignore the per-source ones. */
-    if (scaling0 == scaling1)
-        root["scaling"] = asJsonNumber(scaling0);
     root["phi"] = asJsonNumber(phi);
     root["eta"] = asJsonNumber(eta);
-    root["sceneIndex"] = sceneIndex;
-    root["globalScaling"] = asJsonNumber(globalScaling);
-    root["precisionType"] = precisionType;
+
+    root["lightKind"] = int(lightKind);
+    root["areaLightVertexCount"] = areaLightVertexCount;
+    root["sourceTheta"] = asJsonNumber(sourceTheta);
+    root["sourcePhi"] = asJsonNumber(sourcePhi);
+    root["sourceRadius"] = asJsonNumber(sourceRadius);
+    root["receiverRotation"] = asJsonNumber(receiverRotation);
+    root["receiverHeight"] = asJsonNumber(receiverHeight);
+    root["enlargedReceiver"] = enlargedReceiver;
+
+    root["monteCarlo"] = monteCarlo;
+    root["minimumApertureEnabled"] = minimumApertureEnabled;
+    root["minimumApertureSize"] = minimumApertureSize;
+    root["confidenceValue"] = confidenceValue;
+
     root["solverType"] = solverType;
     root["occluderOrdering"] = int(occluderOrdering);
     root["largeOccluders"] = largeOccluders;
+    root["precisionType"] = precisionType;
+    root["normalizationType"] = int(normalization);
     root["tolerance"] = tolerance;
-    root["minimumApertureSize"] = minimumApertureSize;
-    root["confidenceValue"] = confidenceValue;
+    root["globalScaling"] = asJsonNumber(globalScaling);
+    root["silhouetteOptimisation"] = silhouetteOptimisation;
+    root["pencilCoordinates"] = pencilCoordinates;
+#if EMBREE
+    root["embree"] = embree;
+#endif
 
     /* Only written when set: a file exported straight from the interface carries no
     expectation, and its absence must not show up as an empty key. */
     if (!expected.empty())
         root["expected"] = expected;
 
-    /* Same sparingness for the light: the area light is what every file written
-    before the directional query means, and it says nothing. A directional light keeps
-    the key the files of before the light type have, which the older demos read. */
-    if (lightType == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
-        root["directionalLight"] = true;
-    else if (lightType != VisibilityExactQueryConfiguration::AREA_LIGHT)
-        root["lightType"] = int(lightType);
-
-    /* The lighting layout is written only when it is on: the files of the x layout keep what they hold. */
-    if (lightingLayout)
+    nlohmann::json view;
+    view["editMode"] = editMode;
+    nlohmann::json flags;
+    forEachDisplayFlag(display, [&flags](const char* key, const bool& value) { flags[key] = value; });
+    view["display"] = flags;
+    if (hasViewMatrix)
     {
-        root["lightingLayout"] = true;
-        root["sourceTheta"] = asJsonNumber(sourceTheta);
-        root["sourcePhi"] = asJsonNumber(sourcePhi);
-        root["sourceRadius"] = asJsonNumber(sourceRadius);
-        root["receiverRotation"] = asJsonNumber(receiverRotation);
-        root["receiverHeight"] = asJsonNumber(receiverHeight);
-        root["occluderRotationX"] = asJsonNumber(occluderRotationX);
-        root["occluderRotationY"] = asJsonNumber(occluderRotationY);
-        root["occluderRotationZ"] = asJsonNumber(occluderRotationZ);
-        root["occluderScaling"] = asJsonNumber(occluderScaling);
+        view["matrix"] = viewMatrix;
     }
-#if EMBREE
-    root["embree"] = embree;
-#endif
+    root["view"] = view;
 
     return root.dump(2);
 }
@@ -1290,46 +1470,58 @@ const char* DemoConfiguration::modelName(SCENE_TYPE scene)
 
 std::string DemoConfiguration::caseFileName() const
 {
+    /* The mode and the scene, then one segment per setting that differs from the default of a configuration of the
+    same mode: the name stays short, and two different setups still never share it. */
+    DemoConfiguration d;
+    d.mode = mode;
+
     std::ostringstream file;
+    file << (mode == SHADOW_DISCONTINUITY ? "shadow" : "region") << "__" << tolowerCopy(sceneName(sceneIndex));
 
-    file << tolowerCopy(sceneName(sceneIndex))
-        << "__s" << vertexCount0 << "_" << vertexCount1
-        << "__sc" << fileNameTag(scaling0);
+    auto segment = [&file](bool differs, const std::string& tag, const std::string& value)
+    {
+        if (differs)
+            file << "__" << tag << value;
+    };
+    auto pair = [](const std::string& a, const std::string& b) { return a + "_" + b; };
 
-    /* The name takes a second size only when the two differ, so that the files of the
-    case where they are one keep the name they always had. */
-    if (scaling0 != scaling1)
-        file << "_" << fileNameTag(scaling1);
+    segment(occluderScaling != d.occluderScaling || occluderRotationX != d.occluderRotationX
+            || occluderRotationY != d.occluderRotationY || occluderRotationZ != d.occluderRotationZ,
+        "oc", pair(pair(fileNameTag(occluderRotationX), fileNameTag(occluderRotationY)), pair(fileNameTag(occluderRotationZ), fileNameTag(occluderScaling))));
 
-    file << "__phi" << fileNameTag(phi)
-        << "__eta" << fileNameTag(eta)
-        << "__gs" << fileNameTag(globalScaling)
-        << "__f" << (silhouetteOptimisation ? "1" : "0")
-                 << int(normalization)
-                 << (detectApertureOnly ? "1" : "0")
-        << "__" << DemoHelper::precisionTag(precisionType)
-        << "__" << solverTag(solverType)
-        << "__tol" << fileNameTag(tolerance)
-        << "__ap" << fileNameTag(minimumApertureSize)
-        << "__cf" << fileNameTag(confidenceValue);
+    if (mode == REGION_VISIBILITY)
+    {
+        segment(vertexCount0 != d.vertexCount0 || vertexCount1 != d.vertexCount1, "s", pair(std::to_string(vertexCount0), std::to_string(vertexCount1)));
+        segment(scaling0 != d.scaling0 || scaling1 != d.scaling1, "sc", pair(fileNameTag(scaling0), fileNameTag(scaling1)));
+        segment(phi != d.phi || eta != d.eta, "pe", pair(fileNameTag(phi), fileNameTag(eta)));
+        segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));
+        segment(solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER && !monteCarlo
+                && (occluderOrdering != d.occluderOrdering || largeOccluders != d.largeOccluders),
+            "ord", pair(std::to_string(int(occluderOrdering)), largeOccluders ? "1" : "0"));
+    }
+    else
+    {
+        static const char* lights[] = { "area", "point", "dir" };
+        segment(lightKind != d.lightKind, "", lights[lightKind]);
+        segment(lightKind == AREA && (areaLightVertexCount != d.areaLightVertexCount || scaling0 != d.scaling0),
+            "l", pair(std::to_string(areaLightVertexCount), fileNameTag(scaling0)));
+        segment(sourceTheta != d.sourceTheta || sourcePhi != d.sourcePhi || sourceRadius != d.sourceRadius,
+            "st", pair(pair(fileNameTag(sourceTheta), fileNameTag(sourcePhi)), fileNameTag(sourceRadius)));
+        segment(vertexCount1 != d.vertexCount1 || scaling1 != d.scaling1 || receiverRotation != d.receiverRotation || receiverHeight != d.receiverHeight,
+            "rc", pair(pair(std::to_string(vertexCount1), fileNameTag(scaling1)), pair(fileNameTag(receiverRotation), fileNameTag(receiverHeight))));
+        segment(enlargedReceiver != d.enlargedReceiver, "enl", "1");
+    }
 
-    /* The area light needs no mark: the cases written before the directional query
-    keep the names they have, and only the sun and the bulb take a segment of their own. */
-    if (lightType == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
-        file << "__dir1";
-    else if (lightType == VisibilityExactQueryConfiguration::POINT_LIGHT)
-        file << "__pt1";
-
-    /* The lighting layout places the polygons and the occluders by its own values, and takes a segment of its own,
-    which also keeps its cases out of the tests (see DemoHelper::listTestCaseFiles). */
-    if (lightingLayout)
-        file << DemoHelper::cLightingTag
-             << "__st" << fileNameTag(sourceTheta) << "_" << fileNameTag(sourcePhi) << "_" << fileNameTag(sourceRadius)
-             << "__rc" << fileNameTag(receiverRotation) << "_" << fileNameTag(receiverHeight)
-             << "__oc" << fileNameTag(occluderRotationX) << "_" << fileNameTag(occluderRotationY) << "_"
-             << fileNameTag(occluderRotationZ) << "_" << fileNameTag(occluderScaling);
+    segment(monteCarlo, "mc", fileNameTag(confidenceValue));
+    segment(getMinimumApertureSize() != d.getMinimumApertureSize(), "ap", fileNameTag(getMinimumApertureSize()));
+    segment(precisionType != d.precisionType, "", DemoHelper::precisionTag(precisionType));
+    segment(normalization != d.normalization, "n", std::to_string(int(normalization)));
+    segment(tolerance != d.tolerance, "tol", fileNameTag(tolerance));
+    segment(globalScaling != d.globalScaling, "gs", fileNameTag(globalScaling));
+    segment(silhouetteOptimisation != d.silhouetteOptimisation, "sil", "0");
+    segment(isPencilChoiceAvailable() && pencilCoordinates != d.pencilCoordinates, "pc", "0");
 #if EMBREE
-    file << "__emb" << (embree ? "1" : "0");
+    segment(embree != d.embree, "emb", embree ? "1" : "0");
 #endif
     file << ".json";
 
@@ -1345,10 +1537,40 @@ bool DemoConfiguration::writeTestCase(const std::string& folder, std::string& me
     std::string existing;
     if (readFile(path, existing))
     {
-        message = trimmed(existing) == body
-            ? name + " already holds these settings"
-            : name + " already exists with different content, keeping it as it is";
-        return false;
+        if (trimmed(existing) == body)
+        {
+            message = name + " already holds these settings";
+            return false;
+        }
+
+        /* The same case seen differently: the view is brought up to date, and every other key of the file,
+        the expectation written by hand among them, stays as it is. The expectation is the only key the
+        interface does not set, so it is left out of the comparison. */
+        nlohmann::json old = nlohmann::json::parse(existing, nullptr, false);
+        nlohmann::json current = nlohmann::json::parse(body, nullptr, false);
+        nlohmann::json oldCase = withoutView(old);
+        nlohmann::json currentCase = withoutView(current);
+        if (!old.is_discarded() && old.is_object())
+        {
+            if (oldCase.contains("expected") && !currentCase.contains("expected"))
+                currentCase["expected"] = oldCase["expected"];
+
+        }
+        if (old.is_discarded() || !old.is_object() || oldCase != currentCase)
+        {
+            message = name + " already exists with different content, keeping it as it is";
+            return false;
+        }
+        old["view"] = current["view"];
+        std::ofstream output(path.c_str());
+        if (!output.is_open())
+        {
+            message = "could not write " + path;
+            return false;
+        }
+        output << old.dump(2) << std::endl;
+        message = "updated the view of " + path;
+        return true;
     }
 
     ensureFolder(folder);
@@ -1384,10 +1606,10 @@ void DemoConfiguration::readConfig(const std::string& filename)
         return;
     }
 
+    readEnum(root, "mode", mode, MODE_COUNT);
     readCount(root, "vertexCount0", vertexCount0);
     readCount(root, "vertexCount1", vertexCount1);
     readBool(root, "silhouetteOptimisation", silhouetteOptimisation);
-    readBool(root, "detectApertureOnly", detectApertureOnly);
     /* The normalization was a flag, the hypersphere or nothing, before the chart joined them: a file of that time
     still says which of the two it was. */
     bool myHyperSphere = false;
@@ -1408,24 +1630,11 @@ void DemoConfiguration::readConfig(const std::string& filename)
             std::cerr << "config: unknown normalizationType " << myType << ", kept " << normalizationName(normalization) << std::endl;
         }
     }
-    bool myDirectional = false;
-    readBool(root, "directionalLight", myDirectional);
-    if (myDirectional)
-    {
-        lightType = VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
-    }
-    if (root.contains("lightType") && root["lightType"].is_number_integer())
-    {
-        const int myType = root["lightType"].get<int>();
-        if (myType >= int(VisibilityExactQueryConfiguration::AREA_LIGHT) && myType < int(VisibilityExactQueryConfiguration::LIGHT_TYPE_COUNT))
-        {
-            lightType = VisibilityExactQueryConfiguration::LightType(myType);
-        }
-        else
-        {
-            std::cerr << "config: unknown lightType " << myType << ", kept " << lightName(lightType) << std::endl;
-        }
-    }
+    readEnum(root, "lightKind", lightKind, LIGHT_KIND_COUNT);
+    readCount(root, "areaLightVertexCount", areaLightVertexCount);
+    readBool(root, "pencilCoordinates", pencilCoordinates);
+    readBool(root, "monteCarlo", monteCarlo);
+    readBool(root, "minimumApertureEnabled", minimumApertureEnabled);
 
     /* A file of before the per-source sizes gives one "scaling" to the two of them: it
     fills both, where the per-source keys, which a newer file carries, have the last word. */
@@ -1443,6 +1652,12 @@ void DemoConfiguration::readConfig(const std::string& filename)
     readNumber(root, "globalScaling", globalScaling);
     readEnum(root, "precisionType", precisionType, VisibilityExactQueryConfiguration::PRECISION_COUNT);
     readEnum(root, "solverType", solverType, VisibilityExactQueryConfiguration::SOLVER_COUNT);
+    // Monte Carlo is a checkbox of its own: the combo holds the exact solvers only
+    if (solverType == VisibilityExactQueryConfiguration::MONTE_CARLO)
+    {
+        solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
+        monteCarlo = true;
+    }
     readEnum(root, "occluderOrdering", occluderOrdering, VisibilityExactQueryConfiguration::OCCLUDER_ORDERING_COUNT);
     readBool(root, "largeOccluders", largeOccluders);
     readNumber(root, "tolerance", tolerance);
@@ -1450,10 +1665,6 @@ void DemoConfiguration::readConfig(const std::string& filename)
     readNumber(root, "confidenceValue", confidenceValue);
     readString(root, "expected", expected);
 
-    /* A file without them is of the x layout: the lighting values keep what they hold, so that opening a test case
-    does not lose the setting of the light. */
-    lightingLayout = false;
-    readBool(root, "lightingLayout", lightingLayout);
     readNumber(root, "sourceTheta", sourceTheta);
     readNumber(root, "sourcePhi", sourcePhi);
     readNumber(root, "sourceRadius", sourceRadius);
@@ -1463,6 +1674,41 @@ void DemoConfiguration::readConfig(const std::string& filename)
     readNumber(root, "occluderRotationY", occluderRotationY);
     readNumber(root, "occluderRotationZ", occluderRotationZ);
     readNumber(root, "occluderScaling", occluderScaling);
+
+    readBool(root, "enlargedReceiver", enlargedReceiver);
+
+    /* The view: without it, or without its matrix, the demo keeps its display and resets the camera. */
+    hasViewMatrix = false;
+    if (root.contains("view") && root["view"].is_object())
+    {
+        const nlohmann::json& view = root["view"];
+        if (view.contains("editMode") && view["editMode"].is_number_integer())
+        {
+            const int myMode = view["editMode"].get<int>();
+            if (myMode >= 0 && myMode <= 2)
+                editMode = myMode;
+        }
+        if (view.contains("display") && view["display"].is_object())
+        {
+            const nlohmann::json& flags = view["display"];
+            forEachDisplayFlag(display, [&flags](const char* key, bool& value) { readBool(flags, key, value); });
+        }
+        if (view.contains("matrix") && view["matrix"].is_array() && view["matrix"].size() == 16)
+        {
+            hasViewMatrix = true;
+            for (size_t i = 0; i < 16; ++i)
+            {
+                const nlohmann::json& entry = view["matrix"][i];
+                if (!entry.is_number() || !std::isfinite(entry.get<double>()))
+                {
+                    std::cerr << "config: the view matrix is not 16 finite numbers, the view is reset" << std::endl;
+                    hasViewMatrix = false;
+                    break;
+                }
+                viewMatrix[i] = entry.get<double>();
+            }
+        }
+    }
 #if EMBREE
     readBool(root, "embree", embree);
 #endif
@@ -1638,7 +1884,7 @@ std::vector<std::string> DemoHelper::listTestCaseFiles(const std::string& folder
     if (!withLightingLayout)
     {
         files.erase(std::remove_if(files.begin(), files.end(),
-            [](const std::string& name) { return name.find(cLightingTag) != std::string::npos; }), files.end());
+            [](const std::string& name) { return name.find(cLightingTag) != std::string::npos || name.compare(0, 8, "shadow__") == 0; }), files.end());
     }
 
     /* The list is what the interface shows, so it must come out in the same order every

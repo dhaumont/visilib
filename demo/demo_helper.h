@@ -20,12 +20,43 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <array>
 #include <vector>
 #include "visilib.h"
 #include "helper_triangle_mesh_container.h"
 
 namespace visilibDemo
 {
+    /* Which of the data a query collected are drawn, each one switched on its own in the interface. */
+    struct DemoDisplayOptions
+    {
+        bool scene = true;                    /* the occluders, wireframe and filled ("occluders" in the interface) */
+        bool removedEdges = true;             /* the occluder edges the solver split with */
+        bool removedTriangles = true;         /* the occluder triangles the solver processed */
+        bool stabbingLines = false;           /* the stabbing lines of the visible cells */
+        bool extremalStabbingLines = false;   /* the extremal stabbing lines of the visible cells */
+        bool samplingLines = false;           /* the lines cast to collect the occluders */
+        /* Which of the shadow discontinuities are drawn, by their event and by what they separate: an arc is drawn
+        when its kind is on (the arcs of a directional or a point light are VE arcs, the edge seen from the light),
+        and, if it lies inside the penumbra (INTERNAL, see ShadowContainment), when the internal ones are on too. */
+        bool shadowEEE = true;                /* the EEE arcs, three edges */
+        bool shadowVE = true;                 /* the VE arcs, a vertex and an edge */
+        bool shadowInternal = false;          /* the arcs inside the penumbra, EEE and VE */
+
+        /* Whether an arc is drawn with these options. */
+        bool isShown(const visilib::ShadowDiscontinuityArc& anArc) const
+        {
+            const bool eee = anArc.mEvent == visilib::ShadowDiscontinuityArc::EEE;
+            if (eee ? !shadowEEE : !shadowVE)
+            {
+                return false;
+            }
+            return shadowInternal || anArc.mContainment != visilib::ShadowDiscontinuityArc::INTERNAL;
+        }
+        bool apertures = false;               /* the minimum aperture size, around each source, while it is on */
+        bool cullSourceBackFaces = false;     /* draw the query polygons from their front side only */
+    };
+
     struct DemoConfiguration
     {
         enum SCENE_TYPE
@@ -108,7 +139,6 @@ namespace visilibDemo
         size_t vertexCount1 = 3;
         bool silhouetteOptimisation = true;
         VisibilityExactQueryConfiguration::PrecisionType precisionType = VisibilityExactQueryConfiguration::DOUBLE;
-        bool detectApertureOnly = false;
         NormalizationType normalization = NO_NORMALIZATION;
         VisibilityExactQueryConfiguration::OccluderOrderingType occluderOrdering = VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING; // the sequential solver
         bool largeOccluders = false; // the sequential solver: the occluders hiding the most silhouette edges first
@@ -122,13 +152,44 @@ namespace visilibDemo
             default: return "NONE";
             }
         }
-        /* The light. The directional light: the rays all run parallel to the line joining
-        the centers of the two query polygons, and the solver works on the screen of that
-        family rather than the full six dimensional space. The point light: the rays all
-        leave the center of the first polygon, and the solver works on the screen of their
-        pencil. It is a light of the configuration, not of the scene: the same walls, the
-        same squares, and the query answers for the sun or the bulb instead of the lamp. */
-        VisibilityExactQueryConfiguration::LightType lightType = VisibilityExactQueryConfiguration::AREA_LIGHT;
+        /* The two modes of the demo (see gui.md). From-region visibility: is any line from the source polygon S to
+        the receiver polygon R left unblocked, in the x layout of the test cases, the query stopping at the first
+        aperture. Shadow discontinuity: the arcs of the shadow of the occluders on the receiver, in the lighting
+        layout, every visible cell searched. */
+        enum Mode
+        {
+            REGION_VISIBILITY,
+            SHADOW_DISCONTINUITY,
+            MODE_COUNT
+        };
+        Mode mode = REGION_VISIBILITY;
+
+        /* The light of the shadow mode. The point and the directional lights are a source of one vertex: the rays
+        all leave the point, or all run parallel to the line from the light to the receiver. */
+        enum LightKind
+        {
+            AREA,
+            POINT,
+            DIRECTIONAL,
+            LIGHT_KIND_COUNT
+        };
+        LightKind lightKind = AREA;
+
+        /* The vertex count of an area light, kept while the light is a point or a direction, so that switching back
+        to the area restores it. At least 2: an area light of 1 vertex is the point light. */
+        size_t areaLightVertexCount = 3;
+
+        /* Whether a query with a single point at one end works in the pencil of lines through that point
+        (MathPluckerPerspective6) rather than in the whole space (MathPlucker6). The directional light has no such
+        choice: it always works in its parallel lines (MathPluckerParallel6). */
+        bool pencilCoordinates = true;
+
+        /* Monte Carlo replaces the exact solvers in both modes. solverType then plays no part. */
+        bool monteCarlo = false;
+
+        /* The minimum aperture size is optional for the exact solvers, which read 0 when it is off, and mandatory for
+        Monte Carlo, which turns it on. */
+        bool minimumApertureEnabled = false;
 
         static const char* lightName(VisibilityExactQueryConfiguration::LightType aType)
         {
@@ -139,31 +200,32 @@ namespace visilibDemo
             default: return "AREA";
             }
         }
-        /* Trace the shadow discontinuities of the light (the first source) on the receiver (the second one), and
-        whether on the whole plane of the receiver. Interface switches only, not part of a test case file. */
-        bool shadowDiscontinuities = false;
+        /* The shadow mode traces the arcs on the receiver polygon, or on the whole plane of the receiver. */
         bool enlargedReceiver = false;
-        /* Which of the two procedures finds the representative line of a cell. It is deliberately not part of a
-        test case file, and so not in its name either: it is there to be switched in the interface and watched,
-        not to be pinned down as the data of a case. The tests run the optimised one, which the library default
-        already is. */
-        bool optimisedRepresentativeLine = true;
+
+        /* What the interface shows, so that a case file opens on the very view it was written from: the drawn
+        data, the edit mode of the sliders (active_source of the demo), and the model view matrix of the camera,
+        column major as OpenGL keeps it. None of it changes what is computed, so none of it is in the file name.
+        hasViewMatrix is false for a file written before the camera was saved: the demo then resets the view. */
+        DemoDisplayOptions display;
+        int editMode = 0;
+        bool hasViewMatrix = false;
+        std::array<double, 16> viewMatrix = {};
         /* The size of each query polygon, S then R, in the order of the vertex
-        counts. The interface edits them independently, as it does the counts; a
-        case file written before the split carries one "scaling" for both. */
+        counts. */
         float scaling0 = 0.1f;
         float scaling1 = 0.1f;
         float phi = 0;
         float eta = 0;
         DemoConfiguration::SCENE_TYPE sceneIndex = DemoConfiguration::SINGLE_TRIANGLE_01;
 
-        /* The lighting layout: the scene stands on the vertical axis z, instead of the x axis of the test cases.
-        The source (the light) is above, on the sphere of radius sourceRadius centred on the origin, at the polar
-        angle sourcePhi from +z and the azimuth sourceTheta, tangent to the sphere. The occluders are in the middle,
-        centred on the origin. The receiver is below, horizontal, centred on the axis at the height receiverHeight.
-        The lengths are in units of globalScaling, as in the x layout. phi and eta play no part in it. See
-        DemoHelper::generateLightingQuery and DemoHelper::createLightingScene. */
-        bool lightingLayout = false;
+        /* The lighting layout of the shadow mode: the scene stands on the vertical axis z, instead of the x axis of
+        the test cases. The source (the light) is above, on the sphere of radius sourceRadius centred on the origin,
+        at the polar angle sourcePhi from +z and the azimuth sourceTheta, tangent to the sphere. The occluders are
+        in the middle, centred on the origin. The receiver is below, horizontal, centred on the axis at the height
+        receiverHeight. The lengths are in units of globalScaling, as in the x layout. phi and eta play no part in
+        it. See DemoHelper::generateLightingQuery and DemoHelper::createLightingScene. The occluder size and
+        rotations apply in both modes (see DemoHelper::transformOccluders). */
         float sourceTheta = 0;
         float sourcePhi = 0.5f;
         float sourceRadius = 1;
@@ -188,6 +250,48 @@ namespace visilibDemo
 #if EMBREE
         bool embree = false;
 #endif
+        /* What the mode and the settings make of the query. */
+        bool isLightingLayout() const { return mode == SHADOW_DISCONTINUITY; }
+        bool isShadowDiscontinuity() const { return mode == SHADOW_DISCONTINUITY; }
+        bool isDetectApertureOnly() const { return mode == REGION_VISIBILITY; }
+
+        /* The library light: in the region mode, the point light when exactly one end is a single point and the
+        pencil coordinates are on; in the shadow mode, the light kind, the point light falling back to an area light
+        of one vertex without the pencil coordinates. */
+        VisibilityExactQueryConfiguration::LightType getLightType() const;
+
+        /* Whether the region query takes R as its source: R is the single point and S is not. The query is
+        symmetric, and the pencil is built around the first polygon. */
+        bool isSourceSwapped() const;
+
+        /* The vertex count of the source: 1 for a point or a directional light of the shadow mode. */
+        size_t getSourceVertexCount() const;
+
+        /* Monte Carlo, or the exact solver chosen. */
+        VisibilityExactQueryConfiguration::SolverType getSolverType() const;
+
+        /* The minimum aperture size the solvers read: 0 when it is off. */
+        double getMinimumApertureSize() const;
+
+        /* Whether the pencil coordinates checkbox applies to the settings. */
+        bool isPencilChoiceAvailable() const;
+
+        /* The sections of the interface, each with its Reset: resetSection puts the fields of one section back to
+        their defaults and leaves the others as they are. */
+        enum Section
+        {
+            SECTION_SCENE,
+            SECTION_OCCLUDERS,
+            SECTION_QUERY_POLYGONS,
+            SECTION_QUERY_LIGHT,
+            SECTION_DISPLAY,
+            SECTION_SOLVER_TRACES,
+            SECTION_ADVANCED
+        };
+        void resetSection(Section section);
+
+        static const char* modeName(Mode aMode);
+
         void displaySettings();
         void readConfig(const std::string& filename);
         void writeConfig(const std::string& filename);
@@ -195,14 +299,16 @@ namespace visilibDemo
         /* The settings as a JSON document, without touching the disk. */
         std::string jsonString() const;
 
-        /* The name these settings give themselves: the scene and every parameter that
-        changes what is computed, so that two different setups never land on the same
-        file. Used for the test case files. */
+        /* The name these settings give themselves: the mode, the scene, then a segment for
+        each setting that changes what is computed and differs from its default, so that
+        two different setups never land on the same file. Used for the test case files. */
         std::string caseFileName() const;
 
         /* Stores the settings in the test case folder under caseFileName(). Never
-        overwrites: a file of that name already holds these settings, or it was edited
-        since and must not be destroyed. The reason ends up in message. */
+        overwrites what is computed: a file of that name already holds these settings, or
+        it was edited since and must not be destroyed. Only its "view" (what is shown, see
+        display) is brought up to date when that is all that differs. The reason ends up
+        in message. */
         bool writeTestCase(const std::string& folder, std::string& message) const;
 
         static const char* sceneName(SCENE_TYPE scene);
@@ -226,15 +332,22 @@ namespace visilibDemo
         static int getSubdivision(DemoConfiguration::SCENE_TYPE s);
         static visilib::HelperTriangleMeshContainer* createScene(DemoConfiguration::SCENE_TYPE s, float globalScalingFactor);
 
-        /* The lighting layout (see DemoConfiguration::lightingLayout). The default orientation of a scene in it: the
+        /* The lighting layout of the shadow mode (see DemoConfiguration::isLightingLayout). The default orientation of a scene in it: the
         rotation by phi about y then by theta about z that stands the scene on the vertical axis. Every scene starts
         at phi = pi/2, theta = 0, which turns the x axis of the test cases into -z: the side of the scene the source
         faced at -x faces the light above. */
         static void getDefaultOrientation(DemoConfiguration::SCENE_TYPE s, float& theta, float& phi);
 
-        /* The occluders of the lighting layout: the scene scaled by occluderScaling, turned by its default
-        orientation, then by the occluder rotations about x, y and z, centred on the origin. */
+        /* The occluders of the lighting layout: the scene turned by its default
+        orientation, then by the occluder transform (transformOccluders), centred on the origin. */
         static visilib::HelperTriangleMeshContainer* createLightingScene(const DemoConfiguration& configuration);
+
+        /* The occluders of the region mode: the scene, then the occluder transform, in the x layout. */
+        static visilib::HelperTriangleMeshContainer* createRegionScene(const DemoConfiguration& configuration);
+
+        /* The occluder transform of both modes: the scale by occluderScaling, then the rotations about x, y and z,
+        about the origin. */
+        static void transformOccluders(visilib::HelperTriangleMeshContainer* container, const DemoConfiguration& configuration);
 
         /* The two query polygons of the lighting layout: the source v0 on its sphere, facing the origin, and the
         horizontal receiver v1 below, each a regular polygon of its vertex count and size. */

@@ -373,11 +373,8 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
         DemoDebugVisualisationGl::drawLines(debugger->getExtremalStabbingLines());
     }
 
-    if (options.shadowDiscontinuities)
-    {
-        // drawn from the arcs, by their kind (see DemoDisplayOptions::isShown)
-        DemoDebugVisualisationGl::drawShadowDiscontinuities(someArcs, v0, v1, options);
-    }
+    // the arcs of the shadow mode, by their kind (see DemoDisplayOptions::isShown): none in the region mode
+    DemoDebugVisualisationGl::drawShadowDiscontinuities(someArcs, v0, v1, options);
 
     if (options.samplingLines)
     {

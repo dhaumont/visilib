@@ -635,7 +635,8 @@ namespace
 
 namespace
 {
-    /* The traces of the shadow discontinuities of a case file, as the demo computes them, as segments in 3D. */
+    /* The traces of the shadow discontinuities of a case file under a directional light, as the demo computes them, as
+    segments in 3D. */
     bool traceCase(const std::string& aPath, VisibilityExactQueryConfiguration::PrecisionType aPrecision, std::vector<std::pair<MathVector3d, MathVector3d>>& traces)
     {
         DemoConfiguration c;
@@ -651,7 +652,8 @@ namespace
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
         VisibilityExactQueryConfiguration config;
         config.precision = aPrecision;
-        config.lightType = c.lightType;
+        // the case files of this check are lit by a directional light
+        config.lightType = VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
         config.silhouetteOptimization = c.silhouetteOptimisation;
         HelperVisualDebugger debugger;
         debugger.getTimeout().setMaximumDuration(60.0);

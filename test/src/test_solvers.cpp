@@ -129,10 +129,10 @@ namespace
     
     VisibilityResult solveWith(GeometryOccluderSet* occluderSet, const std::vector<float>& v0, const std::vector<float>& v1,
                                const DemoConfiguration& configuration, VisibilityExactQueryConfiguration::SolverType solverType,
-                               double timeoutSeconds, bool& budgetExhausted, const std::string& label, std::string& imagePath)
+                               bool detectApertureOnly, double timeoutSeconds, bool& budgetExhausted, const std::string& label, std::string& imagePath)
     {
         VisibilityExactQueryConfiguration query;
-        query.detectApertureOnly = configuration.detectApertureOnly;
+        query.detectApertureOnly = detectApertureOnly;
         query.normalization = configuration.normalization;
         query.silhouetteOptimization = configuration.silhouetteOptimisation;
         query.precision = configuration.precisionType;
@@ -481,7 +481,6 @@ namespace
         DemoConfiguration settings = configuration;
         settings.globalScaling = sweepVariant.mGlobalScaling;
         settings.silhouetteOptimisation = sweepVariant.mSilhouetteOptimisation;
-        settings.detectApertureOnly = sweepVariant.mDetectApertureOnly;
         settings.precisionType = sweepVariant.mPrecision;
 
         const std::string description = variantDescription(sweepVariant);
@@ -507,7 +506,7 @@ namespace
 
         std::string imagePath;
         const auto start = std::chrono::steady_clock::now();
-        outcome.mAnswer = solveWith(occluderSet, v0, v1, settings, sweepVariant.mSolver, queryBudgetSeconds(), budgetExhausted,
+        outcome.mAnswer = solveWith(occluderSet, v0, v1, settings, sweepVariant.mSolver, sweepVariant.mDetectApertureOnly, queryBudgetSeconds(), budgetExhausted,
                                     "#" + std::to_string(variantId) + "_" + DemoConfiguration::sceneName(settings.sceneIndex) + "_" + description, imagePath);
         const long elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
 
@@ -1053,7 +1052,6 @@ namespace
         configuration.vertexCount1 = 3;
         configuration.scaling0 = 2.0f;
         configuration.scaling1 = 2.0f;
-        configuration.detectApertureOnly = detectApertureOnly;
 
         std::vector<float> v0;
         std::vector<float> v1;
@@ -1069,8 +1067,7 @@ namespace
         VisibilityExactQueryConfiguration query;
         query.silhouetteOptimization = configuration.silhouetteOptimisation;
         query.normalization = configuration.normalization;
-        query.optimisedRepresentativeLine = configuration.optimisedRepresentativeLine;
-        query.lightType = configuration.lightType;
+        query.lightType = configuration.getLightType();
         query.precision = configuration.precisionType;
         query.solverType = solver;
         query.detectApertureOnly = detectApertureOnly;
