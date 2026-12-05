@@ -99,21 +99,16 @@ namespace visilibDemo
             return initScene(mDemoConfiguration.sceneIndex);
         }
 
-        /* The view of the layout: the x layout looks along the diagonal with x up, the lighting layout from the
-        side and a little above, with z up, so that the light is at the top and the receiver at the bottom. */
+        /* The view of both layouts: from the side and a little above, with z up. In the lighting layout the light is
+        at the top and the receiver at the bottom. */
         void resetView()
         {
 #ifdef USE_GLUT
             glMatrixMode(GL_MODELVIEW);
             glLoadIdentity();
-            if (mDemoConfiguration.isLightingLayout())
-                gluLookAt(1, -1, 0.5,
-                    0, 0, 0,
-                    0, 0, 1);
-            else
-                gluLookAt(1, 1, 1,
-                    0, 0, 0,
-                    1, 0, 0);
+            gluLookAt(1, -1, 0.5,
+                0, 0, 0,
+                0, 0, 1);
             getMatrix();
 #endif
         }
