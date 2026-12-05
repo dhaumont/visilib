@@ -1,0 +1,249 @@
+# Visilib: algorithms and code map
+
+A working reference for investigating visilib: what each algorithm does, where it lives, and the traps found while
+debugging it. Paths are relative to the repository root; the library is header only, under `visilib/`.
+
+## 1. The problem and the entry points
+
+Two convex sources (polygon, segment or point) and a set of triangle meshes (occluders). The question is whether some
+line segment joins the two sources without crossing an occluder, and optionally the full set of such lines.
+
+`visilib/visilib.h`:
+
+- `areVisible(scene, v0, n0, v1, n1, config, debugger)`: returns VISIBLE / HIDDEN / UNKNOWN / FAILURE.
+- `computeShadowDiscontinuities(scene, light, nl, receiver, nr, arcs, config, debugger)`: source 0 is the light,
+  source 1 the receiver polygon; returns the discontinuity curves of the shadow on the receiver plane (section 7).
+  Always runs without early stop.
+- `VisibilityExactQueryConfiguration`: every option (solver, light type, precision, normalization, orderings,
+  silhouette optimization, large occluders, rejection test, minimum aperture, integer predicates, SoS, monitor...).
+
+`visilib/visibility_exact_query.h`, `VisibilityExactQuery_<P, S>` (P the Plücker point type, S the scalar):
+`arePolygonsVisible` runs the whole pipeline:
+
+1. optional snapping to an integer grid (`integerPredicates`, `MathIntegerGrid`);
+2. the axis of the query (light centre to receiver centre), the normalization, the symbolic perturbation flag;
+3. silhouette extraction (`SilhouetteProcessor`, section 3) into a `SilhouetteContainer`;
+4. the initial cell: `PluckerPolytopeBuilder::build` (section 2.3);
+5. the solver (section 4): `VisibilityApertureFinder`, `VisibilitySequentialSolver` or `VisibilityAggressiveSolver`
+   (Monte Carlo).
+
+## 2. Plücker space
+
+### 2.1 Points, hyperplanes, the quadric
+
+- `math_plucker_6.h`: an oriented line is a point (d, m) of the 5D oriented projective space: direction d, moment m.
+  Built from two points a, b: `MathPlucker6(a, b)`.
+- The **Klein / permuted inner product** `d1·m2 + m1·d2`: its sign says on which side line 1 passes line 2; zero means
+  they meet (or are parallel). It is linear in each argument, so an edge E of an occluder is a **hyperplane** of the
+  space, and "lines passing E on one side" is a half space.
+- Real lines are the points of the **Plücker quadric** `d·m = 0`. Vertices of cells are generally *not* on it (they
+  are imaginary lines); the real lines of a cell are found where its edges cross the quadric (the **extremal stabbing
+  lines**, ESL).
+- `MathGeometry::getProjectionOnQuadric` brings a point back to the quadric (double).
+
+### 2.2 Line families (point and directional lights)
+
+- `math_plucker_parallel_6.h`: rays of a directional light (fixed direction).
+- `math_plucker_perspective_6.h`: rays of a point light (through a fixed point).
+- Every value of these families is a real line. Their cells are 2D (on a "screen"), not 4D.
+- `math_plucker_traits.h`, `MathPluckerCellTraits<P>`: `cAllLinesReal`, `cCommonFacetsForEdge` (3 in the general
+  space, 1 in a family), `cPerspectiveScreen`. Much code branches on `if constexpr (cAllLinesReal)`. **Trap:**
+  `convert<MathPlucker6d>` does not exist for the family types (link error); guard such code with that trait.
+
+### 2.3 Polytopes, polyhedron, builder, splitter
+
+- `plucker_polyhedron.h`, `PluckerPolyhedron<P>`: the global store of every point (vertex) and hyperplane, with each
+  vertex's **facet description** (the hyperplanes it lies on), its normalization and its side of the quadric.
+- `plucker_polytope.h`, `PluckerPolytope<P>`: a cell, kept as a **skeleton only**: vertex indices and edges (pairs
+  of vertices). Facets are implicit, from the facet descriptions.
+  - `getCellFacets(polyhedron, tol, facets, flat)`: the hyperplanes of the hull of the vertices, each with the side
+    the cell lies on (`sign` 1: the cell is where the plane is negative). An overload takes candidate hyperplanes
+    (every registered edge the cell lies behind). These facets bound a **superset** of the cell's real lines.
+  - `computeEdgesIntersectingQuadric`, `containsRealLines`, `computeExtremalStabbingLines`.
+  - caches the representative line, the facets, and the shadow traces of the cell.
+- `plucker_polytope_builder.h`: the **minimal initial polytope** of all lines through the two sources (Charneau,
+  Aveneau, Fuchs 2007). Registers the source edges in the event registry (light = polygon 0, receiver = polygon 1).
+- `plucker_polytope_splitter.h`, `PluckerPolytopeSplitter::split`: splits a skeleton by a hyperplane, using the
+  vertices' signs: new vertices where edges cross, new edges from the **combinatorial facet descriptions** (in the
+  general space a vertex lies on four facets and an edge joins two vertices sharing three; in a line family, two and
+  one). Returns ON_BOTH_SIDES, or the side the whole cell lies on.
+- `plucker_polytope_complex.h`: the root polytope and the polyhedron.
+
+### 2.4 Normalization and the representative line
+
+- `math_plucker_normalization.h`: none, unit hypersphere (sqrt), or **chart** (`d·n = 1`, rational, exact for
+  rational arithmetics; hyperplanes scaled by a power of two).
+- `MathGeometry::representativeLine` (`math_geometry.h`): a line standing for the cell. First the gravity centre
+  of the vertices projected on the quadric; with `optimisedRepresentativeLine` (default true), when it is not
+  inside, a search for a point of the quadric as far as possible from the facets. Reports `insideCell`, `boundary`,
+  `margin` ("Thinnest cell" statistic: `WORST_ACCEPTED_MARGIN`).
+
+## 3. Silhouettes
+
+`silhouette_processor.h`, `SilhouetteProcessor::extractSilhouette`:
+
+- the **shaft** (`GeometryConvexHull`, the convex hull of the two sources): faces outside it are dropped
+  (`MathGeometry::isEdgePotentiallyInsideShaft`);
+- with `silhouetteOptimization`, only **potential silhouette edges** are kept: `isPotentialSilhouetteEdgeInternal`.
+  For each source not cut by the planes of the two faces, if the source sees both faces on the same side, the edge is
+  no silhouette. When both sources straddle a plane, a fallback decides (the sign of `plane.d` at the origin, then
+  convexity): a heuristic from the original code, worth suspecting.
+- a cache of that answer per edge (`mPotentialSilhouetteEdgeCache`), keyed by the **pair of faces**. (It used to be
+  keyed by the sum of the two face addresses: edges with the same index sum collided. Fixed in 47c36e4.)
+- `silhouette.h`: a `Silhouette` is a connected patch of faces with its edges (`SilhouetteEdge`: face, edge index,
+  hyperplane index and sign, active/processed flags).
+- `silhouette_container.h`: ray / **beam capsule** casts against the silhouettes (`isOccluded`), optional Embree
+  (`silhouette_container_embree.h`).
+- `VisibilitySolver::isFlatEdge`: an edge between coplanar faces (a triangulation diagonal) is a silhouette for no
+  viewpoint; registered with `mFlat`, never an event.
+
+## 4. Solvers
+
+All derive from `VisibilitySolver<P, S>` (`visibility_solver.h`). Both exact solvers build the same kind of
+arrangement: the initial cell is cut by the hyperplanes of silhouette edges; a cell is **hidden** when every line of
+it crosses an occluder, **visible** when it is a leaf (no silhouette edge crosses it) whose lines are free.
+
+### 4.1 Aperture finder (default for `areVisible`)
+
+`visibility_aperture_finder.h`, `resolveInternal(cell, occluders, lines, depth)`, a DFS:
+
+1. edges of the cell crossing the quadric; no real line → HIDDEN;
+2. `collectAllOccluders`: cast the representative line (and a beam capsule around it,
+   `computeOccluderSearchBeam`) to find the silhouettes the cell may need. 0 = the ray is free (VISIBLE noted),
+   -1 = no usable line (in shadow mode the cell is split further by all silhouettes);
+3. `isCellBelowMinimumAperture` (only with `exactMinimumAperture`; after the ray cast, so a free ray still counts);
+4. `isOccluded`: every line of the cell blocked by the collected silhouettes → HIDDEN;
+5. loop on `findNextEdge` (active edges of the silhouettes, in the ordering of section 5): an edge whose hyperplane
+   does not cross the cell, or is rejected by the Fig. 3 test (section 5.3), is set aside; the first one that
+   splits gives two children, searched recursively (occluders reused on the side of the line);
+6. no edge left: a leaf; `validateLeafPolytope` (representative line inside the cell and both polygons, cast in the
+   full scene) certifies it; visible leaves go to `addVisibleCell` (shadows) and `extractStabbingLines`.
+   - when the representative line is no witness, `findLeafWitness` tries lines built from the ESL of the cell (sum,
+     sum pulled to each, pairwise sums), projected, strictly inside the facets. Without this, thin visible leaves
+     were silently dropped (c307d43).
+
+### 4.2 Sequential solver
+
+`visibility_sequential_solver.h`, `resolve()`: occluders one at a time (in the ordering), CSG-subtracting each from
+the set of cells:
+
+- `FaceShadow` / `cellAgainstFace`: a cell strictly inside the three edge planes of a triangle is wholly blocked by it
+  (FACE_BLOCKS), strictly outside one is untouched (FACE_AVOIDS);
+- `isBlockedBySilhouette`: the representative line cast against one silhouette;
+- `splitWithAllSilhouetteEdges` / `treatIntersectedPolytopes`: the cells the occluder intersects are split by its
+  edges; children blocked or empty are dropped (`earlyBlocked`), a pass that blocked nothing is reverted;
+- at the end, each surviving cell is checked with `validateLeafPolytope` against the full scene, then
+  `addVisibleCell`.
+- `largeOccluders` (this solver only): `visibility_large_occluders.h`, Charneau et al. 2007 §3.2.1: convex coplanar
+  patches that hide the most silhouette edges are added first, and the edges they hide are skipped.
+
+### 4.3 Monte Carlo
+
+`visibility_aggressive_solver.h`: random lines; the count comes from `minimumNormalizedApertureSize` and
+`confidenceValue`. Aggressive, not exact; traces no shadow arc.
+
+## 5. Accelerations and filters
+
+### 5.1 Orderings
+
+`visibility_occluder_ordering.h`: GEOMETRY_ID, LIGHT_DISTANCE, BEAM_AXIS, APPARENT_SIZE, RANDOM (seeded), or a
+caller's (`customOccluderOrdering`). They order occluders and faces (the edges of a face stay together); the answer
+must not depend on them, only the work. The aperture finder follows them in `findNextEdge`.
+
+### 5.2 Minimum aperture (`exactMinimumAperture`, off by default)
+
+`MathGeometry::cellDiameter` (largest distance between unit 6D vertices) as a filter, then `cellInradius`: the
+Chebyshev centre by a small dense simplex (`math_linear_program.h`, Bland's rule) on the chart through the centroid.
+Threshold `sqrt(minimumNormalizedApertureSize) × diameter(initial cell)`. A small cell is treated as hidden (an
+optimization; a ray that already went through still answers visible).
+
+### 5.3 Useless edge rejection (`rejectUselessEdges`, default true; area light only)
+
+Charneau et al. 2007, Fig. 3: `MathGeometry::isEdgeRejectedByCell`. The generators of an edge (lines from the source
+and receiver vertices through its endpoints) all beyond one facet of the cell → no line of the cell meets the segment,
+the edge does not split it (`EDGE_CELL_REJECTED_COUNT`). `isEdgeInsidePolytope` is the older, weaker test still run
+first. Known cost: some arcs on SINGLE_TRIANGLE_03/04 with silhouettes on (accepted).
+
+## 6. Robustness
+
+- `math_arithmetic.h`: tolerances per scalar type (`MathArithmetic<S>::Tolerance()`), float/double/LEDA real/GMP
+  float/GMP rational/MPFR.
+- `math_lazy_rational.h`: GMP rational values decided by double intervals, then MPFI, then exact (a DAG of
+  expressions, pruned once exact).
+- `math_integer_predicates.h`: occluders and sources snapped to an integer grid; exact predicates on 128-bit integers
+  between input lines.
+- `math_sos.h`: Simulation of Simplicity (Edelsbrunner–Mücke) for the CSG in exact arithmetic: each hyperplane gets a
+  symbolic perturbation `h + εu`; ties of signs are broken by the ε-polynomial; `MathSignFilter` filters in double.
+- `math_predicates.h`, `MathGeometry` (`math_geometry.h`, the largest file): incidence, side tests, watertight
+  ray–triangle, beam capsule, back to 3D (`getBackTo3D`), cell measures.
+
+## 7. Shadow discontinuities
+
+Pipeline: the solver runs without early stop; every certified visible cell goes to
+`VisibilityExactQuery_::addVisibleCell` → `ShadowDiscontinuityExtractor::addVisibleCell`
+(`shadow_discontinuity_extractor.h`); `getArcs` joins the ranges at the end.
+
+- `visibility_event_registry.h`: maps hyperplane indices to **features** (3D edges: LIGHT_EDGE, RECEIVER_EDGE,
+  OCCLUDER_EDGE, with flat flag and face normals); collinear edges grouped; for directional/point lights, grouped by
+  their projection.
+- Candidates: every subset of `cCommonFacetsForEdge` facets at each vertex of the cell. Each is read
+  (`addEvent` → `addSegmentEvent`) as:
+  - an edge of the receiver: no event;
+  - two edges sharing a real vertex: **VE** (VE_LIGHT_VERTEX, VE_OCCLUDER_VERTEX), the pencil through the vertex
+    over the third edge;
+  - three pairwise skew edges: **EEE**, the transversals (a regulus; trace is a conic);
+  - exactly one coplanar pair with no common vertex: **EE_COPLANAR** (`addCoplanarEvent`), the pencil of the plane
+    of the pair through the point where the third edge crosses it (the walls of a crack); skipped when that plane is
+    the plane of an occluder face. Coplanarity tolerance is 1e-6 relative (float input);
+  - directional / point light: DIRECTIONAL, POINT_LIGHT (one edge).
+- `shadow_event_family.h`, `ShadowEventFamily`: the event as a one-parameter family L(t), t in [0, 1]
+  (`buildVertexPencil`, `buildTransversals`, `buildDirectional`); `getFreeIntervals` cuts [0,1] at the roots of the
+  Klein polynomials of the cell facets, of the orientation and of the support segments, and keeps the pieces whose
+  midpoint `isFree` (inside every facet, meeting the support segments).
+- Ranges are gathered per event key across cells and joined; `traceArc` maps them to the receiver plane (SEGMENT or
+  CONIC). **Consequence:** an event appears only if some visible cell has it on a vertex; anything that loses visible
+  cells (dropped leaves, missing silhouette edges) loses arcs, often asymmetrically.
+- Classification (`shadow_containment.h`, Teller's containment function): INTERNAL (penumbra) or UMBRA_BOUNDARY,
+  INDETERMINATE, UNCLASSIFIED (light-vertex VE and EE_COPLANAR are left unclassified).
+- `shadow_receiver.h`: the enlarged receiver; `shadow_discontinuity_monitor.h`: live traces readable from another
+  thread (cells keep their traces, `PluckerPolytope::getShadowTraces`).
+- Demo display: `demo/demo_helper.h` `isShown` groups EE_COPLANAR with EEE, every other kind with VE.
+
+## 8. Demo, tests, case files
+
+- Demo: `demo/demo_main.cpp` (ImGui/GLUT), scenes in `demo/demo_helper.cpp` (`createLightingScene`,
+  `generateLightingQuery`, `DemoConfiguration` read from JSON).
+- Case files: `test/test_cases/*.json` (saved by the demo; **untracked** in git). The name encodes the settings
+  (`oc` occluder orientation, `l` light kind/size, `st`, `rc`, `oh` height, solver...). `scaling0` is the light size.
+- Tests: `release/test/visilibTest <TestName>`; suites include SolverConsistencyTest, SolverDegenerateTests,
+  SolverEdgeCases, PointVisibilityTest, DirectionalVisibilityTest, SolverFatRayTest, SolverOrderingTest,
+  SolverMinimumApertureTest, MathOccluderOrderingTest, MathLargeOccluderTest, ShadowDiscontinuityTest (long: ~15 min).
+  `test/src/test_shadow.cpp` has `replayShadowCase(path, solver, reject, large, budget, replay, lightSize)`, which
+  builds a query from a case file as the demo does.
+- Build: `export LEDA_DIR=$HOME/code/LEDA-7` before any CMake reconfigure; `cmake --build release` / `debug`.
+
+## 9. Investigation recipes that worked
+
+- **Scratch replay**: a small program in the scratchpad that includes `visilib.h` and `../demo/demo_helper.h`,
+  replays a case file (both solvers, several light sizes) and prints arcs; compile with the flags of
+  `release/test/CMakeFiles/visilibTest.dir/flags.make` plus `demo/demo_helper.cpp`, linking LEDA, MPFI, MPFR, GMP,
+  GLUT.
+- **Temporary instrumentation** guarded by an environment variable (`if (getenv("DBG...")) fprintf(stderr, ...)`),
+  every line tagged with a marker comment, then removed by `git checkout` of the file once the cause is known.
+- **Follow one line**: pick a line known to be free (a ray cast with clearance against the boxes, in Python), then
+  test cell membership with `getCellFacets` at every place a solver drops a cell (HIDDEN returns, *and* the silent
+  "LEAF REJECTED" path) and in the extractor's visible cells.
+- **Symmetric scenes** (cracked cubes, `sceneIndex` 24) expose asymmetric losses quickly: compare each arc with its
+  mirror images.
+- Check the edge registry (`registerOccluderEdge`) to see whether a silhouette edge was ever used as a splitter.
+
+## 10. Known issues and open questions
+
+- SINGLE_TRIANGLE_03/04 planar checks (silhouettes on) report missing arcs since the Fig. 3 rejection (accepted).
+- NOISY_CUBE arcs depended on the previous queries in the process; probably the silhouette cache collision (fixed in
+  47c36e4), not re-verified.
+- The fallback of `isPotentialSilhouetteEdgeInternal` (sign of `plane.d` at the origin) is a heuristic.
+- `findLeafWitness` still finds no witness for many thin leaves (about 200 asked, 30 decided on the wide-light cracked
+  cubes); their visibility stays undecided (dropped).
+- EE_COPLANAR keeps only the pencil through the crossing point; the other component (lines through the meeting
+  point of the pair, at infinity for parallel edges) is ignored.
