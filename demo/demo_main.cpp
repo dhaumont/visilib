@@ -757,7 +757,7 @@ namespace visilibDemo
                 }
                 forceDisplay |= ImGui::SliderFloat("Size##receiver", &c.scaling1, 0.01f, 1.0f);
                 forceDisplay |= ImGui::SliderFloat("Rotation", &c.receiverRotation, 0.0f, twoPi);
-                forceDisplay |= ImGui::SliderFloat("Height", &c.receiverHeight, -3.0f, 0.0f);
+                forceDisplay |= ImGui::SliderFloat("Height", &c.receiverHeight, 0.0f, 3.0f);
                 forceDisplay |= ImGui::Checkbox("enlarged receiver", &c.enlargedReceiver);
             }
         }

@@ -31,7 +31,7 @@ namespace visilibDemo
     struct DemoDisplayOptions
     {
         bool scene = true;                    /* the occluders, wireframe and filled ("occluders" in the interface) */
-        bool grid = true;                     /* a checkerboard in the horizontal plane z = 0, to read the depth */
+        bool grid = true;                     /* a horizontal checkerboard at the lowest height of the scene, to read the depth */
         bool axes = true;                     /* the x, y and z axes from the origin, in red, green and blue */
         bool removedEdges = true;             /* the occluder edges the solver split with */
         bool removedTriangles = true;         /* the occluder triangles the solver processed */
@@ -230,15 +230,15 @@ namespace visilibDemo
         /* The lighting layout of the shadow mode: the scene stands on the vertical axis z, instead of the x axis of
         the test cases. The source (the light) is above, on the sphere of radius sourceRadius centred on the origin,
         at the polar angle sourcePhi from +z and the azimuth sourceTheta, tangent to the sphere. The occluders are
-        in the middle, centred on the origin. The receiver is below, horizontal, centred on the axis at the height
-        receiverHeight. The lengths are in units of globalScaling, as in the x layout. phi and eta play no part in
+        centred on the origin. The receiver is horizontal, centred on the axis at the height receiverHeight, from 0 (the
+        origin, the default) upwards. The lengths are in units of globalScaling, as in the x layout. phi and eta play no part in
         it. See DemoHelper::generateLightingQuery and DemoHelper::createLightingScene. The occluder size and
         rotations apply in both modes (see DemoHelper::transformOccluders). */
         float sourceTheta = 0;
         float sourcePhi = 0.5f;
         float sourceRadius = 1;
         float receiverRotation = 0;
-        float receiverHeight = -1;
+        float receiverHeight = 0;
         float occluderRotationX = 0;
         float occluderRotationY = 0;
         float occluderRotationZ = 0;

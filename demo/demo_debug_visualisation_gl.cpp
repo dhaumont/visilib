@@ -20,6 +20,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -268,10 +269,11 @@ void DemoDebugVisualisationGl::drawShadowDiscontinuities(const std::vector<Shado
 #endif
 }
 
-/* The horizontal checkerboard of the plane z = 0 and the axes from the origin, sized to hold the query polygons: a square
-of 10 by 10 cells, each a round size (1, 2 or 5 times a power of ten). The checkerboard is translucent and leaves the
-depth buffer as it is, so that it hides nothing drawn after it. */
-void DemoDebugVisualisationGl::drawGridAndAxes(const std::vector<float>& v0, const std::vector<float>& v1, const DemoDisplayOptions& options)
+/* The horizontal checkerboard under the scene, at the lowest height of the occluders and of the query polygons, and the
+axes from the origin, sized to hold the query polygons: a square of 10 by 10 cells, each a round size (1, 2 or 5 times a
+power of ten). The checkerboard is translucent and leaves the depth buffer as it is, so that it hides nothing drawn after
+it. */
+void DemoDebugVisualisationGl::drawGridAndAxes(const visilib::HelperTriangleMeshContainer& aScene, const std::vector<float>& v0, const std::vector<float>& v1, const DemoDisplayOptions& options)
 {
 #ifdef USE_GLUT
     if (!options.grid && !options.axes)
@@ -287,6 +289,27 @@ void DemoDebugVisualisationGl::drawGridAndAxes(const std::vector<float>& v0, con
         }
     }
     extent *= 1.25f;
+
+    // the floor: the lowest point of the occluders and of the query polygons
+    float floor = std::numeric_limits<float>::max();
+    for (const HelperTriangleMesh* mesh : aScene.getMeshArray())
+    {
+        for (const MathVector3f& p : mesh->getVertices())
+        {
+            floor = std::min(floor, p.z);
+        }
+    }
+    for (const std::vector<float>* v : { &v0, &v1 })
+    {
+        for (size_t i = 2; i < v->size(); i += 3)
+        {
+            floor = std::min(floor, (*v)[i]);
+        }
+    }
+    if (floor == std::numeric_limits<float>::max())
+    {
+        floor = 0.0f;
+    }
     const float magnitude = std::pow(10.0f, std::floor(std::log10(extent / 5.0f)));
     float cell = magnitude;
     for (float factor : { 1.0f, 2.0f, 5.0f, 10.0f })
@@ -314,10 +337,10 @@ void DemoDebugVisualisationGl::drawGridAndAxes(const std::vector<float>& v0, con
                 const float shade = ((i + j) & 1) ? 0.55f : 0.3f;
                 glColor4f(shade, shade, shade, 0.35f);
                 const float x = i * cell, y = j * cell;
-                glVertex3f(x, y, 0.0f);
-                glVertex3f(x + cell, y, 0.0f);
-                glVertex3f(x + cell, y + cell, 0.0f);
-                glVertex3f(x, y + cell, 0.0f);
+                glVertex3f(x, y, floor);
+                glVertex3f(x + cell, y, floor);
+                glVertex3f(x + cell, y + cell, floor);
+                glVertex3f(x, y + cell, floor);
             }
         }
         glEnd();
@@ -456,7 +479,7 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
     }
 
     // last of the solids: the checkerboard is translucent, and must not hide what is behind it
-    DemoDebugVisualisationGl::drawGridAndAxes(v0, v1, options);
+    DemoDebugVisualisationGl::drawGridAndAxes(scene, v0, v1, options);
 
     if (!options.apertures)
     {
