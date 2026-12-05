@@ -488,8 +488,8 @@ namespace
         std::vector<float> v0;
         std::vector<float> v1;
 
-        DemoHelper::generatePolygon(v0, settings.vertexCount0, settings.scaling0, settings.phi - cSourceHalfTurn, settings.globalScaling);
-        DemoHelper::generatePolygon(v1, settings.vertexCount1, settings.scaling1, settings.phi, settings.globalScaling);
+        DemoHelper::generatePolygon(v0, settings.vertexCount0, settings.scaling0, settings.phi0 - cSourceHalfTurn, settings.globalScaling);
+        DemoHelper::generatePolygon(v1, settings.vertexCount1, settings.scaling1, settings.phi1, settings.globalScaling);
 
         HelperTriangleMeshContainer* meshContainer = DemoHelper::createScene(settings.sceneIndex, settings.globalScaling);
         V_ASSERT(meshContainer != nullptr);
@@ -1056,8 +1056,8 @@ namespace
         std::vector<float> v0;
         std::vector<float> v1;
 
-        DemoHelper::generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi - cSourceHalfTurn, configuration.globalScaling);
-        DemoHelper::generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi, configuration.globalScaling);
+        DemoHelper::generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi0 - cSourceHalfTurn, configuration.globalScaling);
+        DemoHelper::generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi1, configuration.globalScaling);
 
         HelperTriangleMeshContainer* meshContainer = DemoHelper::createScene(configuration.sceneIndex, configuration.globalScaling);
         V_ASSERT(meshContainer != nullptr);
@@ -1371,8 +1371,8 @@ bool SolverOrderingTest(std::string& errorMessage)
             continue;
         }
         std::vector<float> v0, v1;
-        DemoHelper::generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi - cSourceHalfTurn, configuration.globalScaling);
-        DemoHelper::generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi, configuration.globalScaling);
+        DemoHelper::generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi0 - cSourceHalfTurn, configuration.globalScaling);
+        DemoHelper::generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi1, configuration.globalScaling);
         HelperTriangleMeshContainer* meshContainer = DemoHelper::createScene(configuration.sceneIndex, configuration.globalScaling);
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
 

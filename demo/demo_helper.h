@@ -215,8 +215,13 @@ namespace visilibDemo
         counts. */
         float scaling0 = 0.1f;
         float scaling1 = 0.1f;
-        float phi = 0;
-        float eta = 0;
+        /* Where each query polygon of the region mode sits, S then R: on the sphere of radius globalScaling, at the
+        azimuth phi about z (S on the opposite side, phi0 + pi) and the elevation eta above the xy plane, facing the
+        origin. The S, R and S & R choice of the interface edits one or both. */
+        float phi0 = 0;
+        float eta0 = 0;
+        float phi1 = 0;
+        float eta1 = 0;
         DemoConfiguration::SCENE_TYPE sceneIndex = DemoConfiguration::SINGLE_TRIANGLE_01;
 
         /* The lighting layout of the shadow mode: the scene stands on the vertical axis z, instead of the x axis of
@@ -334,7 +339,12 @@ namespace visilibDemo
     class DemoHelper
     {
     public:
-        static void generatePolygon(std::vector<float>& v, size_t vertexCount, float size, float phi, float scaling);
+        /* A regular polygon of the region mode: of the given size, on the sphere of radius scaling at the azimuth phi
+        about z and the elevation eta above the xy plane, facing the origin. */
+        static void generatePolygon(std::vector<float>& v, size_t vertexCount, float size, float phi, float scaling, float eta = 0.0f);
+
+        /* The two query polygons of the region mode: S at phi0 + pi, eta0, and R at phi1, eta1. */
+        static void generateRegionQuery(const DemoConfiguration& configuration, std::vector<float>& v0, std::vector<float>& v1);
         static bool load(visilib::HelperTriangleMeshContainer* scene, const std::string& fileName, bool removeDegeneratedTriangles = false);
         static double getApertureSize(DemoConfiguration::SCENE_TYPE s);
         static int getSubdivision(DemoConfiguration::SCENE_TYPE s);

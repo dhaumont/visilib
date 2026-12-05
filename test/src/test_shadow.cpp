@@ -646,8 +646,8 @@ namespace
             return false;
         }
         std::vector<float> v0, v1;
-        DemoHelper::generatePolygon(v0, c.vertexCount0, c.scaling0, c.phi - float(M_PI), c.globalScaling);
-        DemoHelper::generatePolygon(v1, c.vertexCount1, c.scaling1, c.phi, c.globalScaling);
+        DemoHelper::generatePolygon(v0, c.vertexCount0, c.scaling0, c.phi0 - float(M_PI), c.globalScaling);
+        DemoHelper::generatePolygon(v1, c.vertexCount1, c.scaling1, c.phi1, c.globalScaling);
         auto meshContainer = DemoHelper::createScene(c.sceneIndex, c.globalScaling);
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
         VisibilityExactQueryConfiguration config;

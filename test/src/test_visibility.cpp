@@ -35,8 +35,8 @@ bool testConfiguration(const DemoConfiguration& configuration, VisibilityResult 
     std::vector<float> v0, v1;
 
 
-    DemoHelper::generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi - 3.14519f, configuration.globalScaling);
-    DemoHelper::generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi, configuration.globalScaling);
+    DemoHelper::generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi0 - 3.14519f, configuration.globalScaling);
+    DemoHelper::generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi1, configuration.globalScaling);
 
     VisibilityExactQueryConfiguration config;
     config.silhouetteOptimization = true;
@@ -114,7 +114,7 @@ bool VisibilityTest(std::string& )
                             {
                                 DemoConfiguration configuration;
                                 configuration.globalScaling = globalScaling;
-                                configuration.phi = phi;
+                                configuration.phi0 = configuration.phi1 = phi;
                                 configuration.vertexCount0 = v0;
                                 configuration.vertexCount1 = v1;
                                 configuration.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;

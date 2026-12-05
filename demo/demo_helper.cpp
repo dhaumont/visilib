@@ -49,21 +49,30 @@ demo_helper.cpp without adding demo/external/json to its include dirs, still fin
 using namespace visilib;
 using namespace visilibDemo;
 
-void DemoHelper::generatePolygon(std::vector<float>& v, size_t vertexCount, float size, float phi, float scaling)
+void DemoHelper::generatePolygon(std::vector<float>& v, size_t vertexCount, float size, float phi, float scaling, float eta)
 {
     std::vector<MathVector3f> vertices;
     std::vector<int> indices;
 
+    /* The polygon of the xy plane, its normal z turned by pi/2 - eta about y, to (cos eta, 0, sin eta), then by phi
+    about z, to the radial direction (cos eta cos phi, cos eta sin phi, sin eta), and moved out along it. At eta = 0
+    it is the polygon of the x layout. */
     HelperSyntheticMeshBuilder::generateRegularPolygon(indices, vertices, vertexCount);
     HelperSyntheticMeshBuilder::scale(vertices, size * scaling);
-    HelperSyntheticMeshBuilder::rotate(vertices, 0, (float)M_PI_2, phi);
-    HelperSyntheticMeshBuilder::translate(vertices,  MathVector3f(scaling * cos(phi), scaling * sin(phi), 0));
+    HelperSyntheticMeshBuilder::rotate(vertices, 0, (float)M_PI_2 - eta, phi);
+    HelperSyntheticMeshBuilder::translate(vertices,  MathVector3f(scaling * cos(eta) * cos(phi), scaling * cos(eta) * sin(phi), scaling * sin(eta)));
 
     v.clear();
     for (size_t i = 0; i < vertices.size(); i++)
     {
         v.push_back(vertices[i].x); v.push_back(vertices[i].y); v.push_back(vertices[i].z);
     }
+}
+
+void DemoHelper::generateRegionQuery(const DemoConfiguration& configuration, std::vector<float>& v0, std::vector<float>& v1)
+{
+    generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi0 - (float)M_PI, configuration.globalScaling, configuration.eta0);
+    generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi1, configuration.globalScaling, configuration.eta1);
 }
 
 bool DemoHelper::load(visilib::HelperTriangleMeshContainer* scene, const std::string& fileName, bool removeDegeneratedTriangles)
@@ -1011,8 +1020,10 @@ VisibilityExactQueryConfiguration::SolverType DemoConfiguration::getSolverType()
     {
         return VisibilityExactQueryConfiguration::MONTE_CARLO;
     }
-    // the shadow arcs are extracted by the aperture finder only
-    return mode == SHADOW_DISCONTINUITY ? VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER : solverType;
+    /* The region mode runs the aperture finder. The shadow mode offers the sequential solver too, though the library
+    still traces the arcs with the aperture finder (computeShadowDiscontinuities): the choice is passed on, for when
+    the sequential solver traces them too. */
+    return mode == REGION_VISIBILITY ? VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER : solverType;
 }
 
 double DemoConfiguration::getMinimumApertureSize() const
@@ -1062,8 +1073,10 @@ void DemoConfiguration::resetSection(Section section)
         vertexCount1 = d.vertexCount1;
         scaling0 = d.scaling0;
         scaling1 = d.scaling1;
-        phi = d.phi;
-        eta = d.eta;
+        phi0 = d.phi0;
+        eta0 = d.eta0;
+        phi1 = d.phi1;
+        eta1 = d.eta1;
         break;
     case SECTION_QUERY_LIGHT:
         lightKind = d.lightKind;
@@ -1089,7 +1102,7 @@ void DemoConfiguration::resetSection(Section section)
         display.extremalStabbingLines = d.display.extremalStabbingLines;
         break;
     case SECTION_ADVANCED:
-        if (mode == REGION_VISIBILITY)
+        if (mode == SHADOW_DISCONTINUITY)
         {
             solverType = d.solverType;
             occluderOrdering = d.occluderOrdering;
@@ -1140,7 +1153,7 @@ namespace
     a newer build of the demo. */
     const char* const cConfigKeys[] = {
         "mode", "vertexCount0", "vertexCount1", "silhouetteOptimisation",
-        "normalizationType", "scaling0", "scaling1", "phi", "eta", "sceneIndex", "globalScaling",
+        "normalizationType", "scaling0", "scaling1", "phi0", "eta0", "phi1", "eta1", "sceneIndex", "globalScaling",
         "precisionType", "solverType", "monteCarlo", "tolerance", "minimumApertureEnabled", "minimumApertureSize", "confidenceValue",
         "expected", "occluderOrdering", "largeOccluders",
         "lightKind", "areaLightVertexCount", "pencilCoordinates",
@@ -1149,7 +1162,7 @@ namespace
         "enlargedReceiver", "view",
         /* The keys of the case files of before the two modes, still in the test case folder until the tests are
         refactored: "scaling" and "normalization" are read, the others are known and ignored. */
-        "scaling", "normalization", "detectApertureOnly", "directionalLight", "lightType", "lightingLayout",
+        "scaling", "normalization", "phi", "eta", "detectApertureOnly", "directionalLight", "lightType", "lightingLayout",
         "shadowDiscontinuities", "optimisedRepresentativeLine"
 #if EMBREE
         , "embree"
@@ -1381,8 +1394,10 @@ std::string DemoConfiguration::jsonString() const
     root["vertexCount1"] = vertexCount1;
     root["scaling0"] = asJsonNumber(scaling0);
     root["scaling1"] = asJsonNumber(scaling1);
-    root["phi"] = asJsonNumber(phi);
-    root["eta"] = asJsonNumber(eta);
+    root["phi0"] = asJsonNumber(phi0);
+    root["eta0"] = asJsonNumber(eta0);
+    root["phi1"] = asJsonNumber(phi1);
+    root["eta1"] = asJsonNumber(eta1);
 
     root["lightKind"] = int(lightKind);
     root["areaLightVertexCount"] = areaLightVertexCount;
@@ -1514,11 +1529,8 @@ std::string DemoConfiguration::caseFileName() const
     {
         segment(vertexCount0 != d.vertexCount0 || vertexCount1 != d.vertexCount1, "s", pair(std::to_string(vertexCount0), std::to_string(vertexCount1)));
         segment(scaling0 != d.scaling0 || scaling1 != d.scaling1, "sc", pair(fileNameTag(scaling0), fileNameTag(scaling1)));
-        segment(phi != d.phi || eta != d.eta, "pe", pair(fileNameTag(phi), fileNameTag(eta)));
-        segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));
-        segment(solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER && !monteCarlo
-                && (occluderOrdering != d.occluderOrdering || largeOccluders != d.largeOccluders),
-            "ord", pair(std::to_string(int(occluderOrdering)), largeOccluders ? "1" : "0"));
+        segment(phi0 != d.phi0 || eta0 != d.eta0 || phi1 != d.phi1 || eta1 != d.eta1, "pe",
+            pair(pair(fileNameTag(phi0), fileNameTag(eta0)), pair(fileNameTag(phi1), fileNameTag(eta1))));
     }
     else
     {
@@ -1531,6 +1543,10 @@ std::string DemoConfiguration::caseFileName() const
         segment(vertexCount1 != d.vertexCount1 || scaling1 != d.scaling1 || receiverRotation != d.receiverRotation || receiverHeight != d.receiverHeight,
             "rc", pair(pair(std::to_string(vertexCount1), fileNameTag(scaling1)), pair(fileNameTag(receiverRotation), fileNameTag(receiverHeight))));
         segment(enlargedReceiver != d.enlargedReceiver, "enl", "1");
+        segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));
+        segment(solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER && !monteCarlo
+                && (occluderOrdering != d.occluderOrdering || largeOccluders != d.largeOccluders),
+            "ord", pair(std::to_string(int(occluderOrdering)), largeOccluders ? "1" : "0"));
     }
 
     segment(monteCarlo, "mc", fileNameTag(confidenceValue));
@@ -1667,8 +1683,23 @@ void DemoConfiguration::readConfig(const std::string& filename)
     readNumber(root, "scaling0", scaling0);
     readNumber(root, "scaling1", scaling1);
 
-    readNumber(root, "phi", phi);
-    readNumber(root, "eta", eta);
+    /* The case files of before the per-polygon angles give one phi and one eta to both polygons; the per-polygon
+    keys, which a newer file carries, have the last word. */
+    float myAngle = 0.0f;
+    if (root.contains("phi") && root["phi"].is_number())
+    {
+        readNumber(root, "phi", myAngle);
+        phi0 = phi1 = myAngle;
+    }
+    if (root.contains("eta") && root["eta"].is_number())
+    {
+        readNumber(root, "eta", myAngle);
+        eta0 = eta1 = myAngle;
+    }
+    readNumber(root, "phi0", phi0);
+    readNumber(root, "eta0", eta0);
+    readNumber(root, "phi1", phi1);
+    readNumber(root, "eta1", eta1);
     readEnum(root, "sceneIndex", sceneIndex, DemoConfiguration::COUNT);
     readNumber(root, "globalScaling", globalScaling);
     readEnum(root, "precisionType", precisionType, VisibilityExactQueryConfiguration::PRECISION_COUNT);
@@ -1828,7 +1859,7 @@ void DemoConfiguration::displaySummary()
 {
     std::string method = toStr(solverType);
     std::cout << method << " [SceneIndex : " << sceneIndex << ", scaling: " << globalScaling << std::endl;
-    std::cout << ", v0: " << vertexCount0 << ", vv1: " << vertexCount1 << "; phi:" << phi;
+    std::cout << ", v0: " << vertexCount0 << ", vv1: " << vertexCount1 << "; phi: " << phi0 << ", " << phi1 << "; eta: " << eta0 << ", " << eta1;
     std::cout << "; precision: "<< toStr(precisionType) <<"; tolerance:" << tolerance << "; normalization: " << normalizationName(normalization) << "] ";
 }
 

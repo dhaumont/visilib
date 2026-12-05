@@ -283,8 +283,12 @@ namespace visilibDemo
             }
             else
             {
-                mDemoConfiguration.phi += 0.005f;
-                mDemoConfiguration.eta += 0.001f;
+                // both polygons turn about the axis, and tilt slowly up and down
+                const float twoPi = 2.0f * (float)M_PI;
+                mDemoConfiguration.phi0 = fmodf(mDemoConfiguration.phi0 + 0.005f, twoPi);
+                mDemoConfiguration.phi1 = fmodf(mDemoConfiguration.phi1 + 0.005f, twoPi);
+                mEtaAnimation += 0.001f;
+                mDemoConfiguration.eta0 = mDemoConfiguration.eta1 = 0.5f * sinf(mEtaAnimation);
             }
             forceDisplay = true;
         }
@@ -298,8 +302,7 @@ namespace visilibDemo
             }
             else
             {
-                DemoHelper::generatePolygon(v0, mDemoConfiguration.vertexCount0, mDemoConfiguration.scaling0, mDemoConfiguration.phi - (float)M_PI, mDemoConfiguration.globalScaling);
-                DemoHelper::generatePolygon(v1, mDemoConfiguration.vertexCount1, mDemoConfiguration.scaling1, mDemoConfiguration.phi, mDemoConfiguration.globalScaling);
+                DemoHelper::generateRegionQuery(mDemoConfiguration, v0, v1);
             }
         }
 
@@ -652,9 +655,23 @@ namespace visilibDemo
             }
             forceDisplay |= countChanged || sizeChanged;
 
+            // the azimuth about z and the elevation above the xy plane, of S, R or both
             const float twoPi = 2.0f * (float)M_PI;
-            forceDisplay |= ImGui::SliderFloat("Phi", &c.phi, 0.0f, twoPi);
-            forceDisplay |= ImGui::SliderFloat("Eta", &c.eta, 0.0f, twoPi);
+            float phi = active_source == 1 ? c.phi1 : c.phi0;
+            float eta = active_source == 1 ? c.eta1 : c.eta0;
+            const bool phiChanged = ImGui::SliderFloat("Phi##polygons", &phi, 0.0f, twoPi);
+            const bool etaChanged = ImGui::SliderFloat("Eta##polygons", &eta, -(float)M_PI_2, (float)M_PI_2);
+            if (phiChanged)
+            {
+                if (active_source != 1) c.phi0 = phi;
+                if (active_source != 0) c.phi1 = phi;
+            }
+            if (etaChanged)
+            {
+                if (active_source != 1) c.eta0 = eta;
+                if (active_source != 0) c.eta1 = eta;
+            }
+            forceDisplay |= phiChanged || etaChanged;
         }
 
         /* The shadow mode: the light on its sphere, and the horizontal receiver. */
@@ -775,7 +792,8 @@ namespace visilibDemo
             if (!sectionHeader("Advanced", DemoConfiguration::SECTION_ADVANCED, false, true))
                 return;
 
-            if (!c.isShadowDiscontinuity())
+            // the solver choice belongs to the shadow mode; the region mode runs the aperture finder
+            if (c.isShadowDiscontinuity())
             {
                 ImGui::BeginDisabled(c.monteCarlo);
                 const char* solver_items[] = { "Aperture finder", "Sequential" };
@@ -1248,6 +1266,7 @@ namespace visilibDemo
         bool mComputeRequested = false;       // Compute was asked for: the query starts at the next frame it can
         bool mStale = false;                  // the settings changed since the last query: its results are withdrawn
         float mComputePaneHeight = 70.0f;     // the height of the top pane, set by its splitter
+        float mEtaAnimation = 0.0f;           // the phase of the tilt of the polygons in the region animation
 
         DemoConfiguration mDemoConfiguration;
         bool forceDisplay = true;
