@@ -164,6 +164,8 @@ namespace visilibDemo
             config.confidenceValue = mDemoConfiguration.confidenceValue;
             config.enlargedReceiver = mDemoConfiguration.enlargedReceiver;
             config.minimumNormalizedApertureSize = mDemoConfiguration.getNormalizedMinimumApertureSize();
+            // the exact solvers drop the cells smaller than the aperture when it is checked (Monte Carlo always reads it)
+            config.exactMinimumAperture = mDemoConfiguration.minimumApertureEnabled && !mDemoConfiguration.monteCarlo;
 #if EMBREE 
             config.useEmbree = mDemoConfiguration.embree;
 #endif
@@ -246,13 +248,16 @@ namespace visilibDemo
             mLastSplitCount = counts.count("Splits") ? counts["Splits"] : 0;
             mLastOccluderCount = counts.count("Occluders") ? counts["Occluders"] : 0;
             mLastEdgeCount = debugger->getRemovedEdgeTouchCounts().size();
+            mLastSmallCellCount = (counts.count("Small cells (diameter)") ? counts["Small cells (diameter)"] : 0)
+                + (counts.count("Small cells (inradius)") ? counts["Small cells (inradius)"] : 0);
         }
 
         /* The counts of captureQueryCounts, as shown beside the time of the query. */
         std::string queryCountsText() const
         {
             return std::to_string(mLastSplitCount) + " splits, " + std::to_string(mLastOccluderCount) + " occluder triangles, "
-                + std::to_string(mLastEdgeCount) + " edges";
+                + std::to_string(mLastEdgeCount) + " edges"
+                + (mLastSmallCellCount > 0 ? ", " + std::to_string(mLastSmallCellCount) + " small cells dropped" : std::string());
         }
 
         void publishQuery()
@@ -1338,6 +1343,7 @@ namespace visilibDemo
         visilib::ShadowDiscontinuityMonitor mShadowMonitor; // the arcs of the shadow query in progress, read by pollShadowArcs
         std::chrono::steady_clock::time_point mLastArcPoll; // when pollShadowArcs last read the monitor
         double mLastQuerySeconds = 0.0;       // how long the last published query took
+        int mLastSmallCellCount = 0;          // the cells dropped as smaller than the minimum aperture (exact solvers)
         int mLastSplitCount = 0;              // the counts of the last published query (see captureQueryCounts)
         int mLastOccluderCount = 0;
         size_t mLastEdgeCount = 0;

@@ -281,6 +281,16 @@ namespace visilib
         lights, whose cells live in a family of lines rather than in the general space.*/
         bool isEdgeUselessForCell(const SilhouetteEdge& anEdge, PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* aPolyhedron);
 
+        /**@brief Whether the cell is smaller than the minimum aperture (see VisibilityExactQueryConfiguration::exactMinimumAperture):
+        its diameter, or else twice its inradius, below the threshold of the query. Always false with the option off.*/
+        bool isCellBelowMinimumAperture(PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* aPolyhedron);
+
+        /**@brief Whether the query drops the cells smaller than a minimum aperture (see isCellBelowMinimumAperture)*/
+        bool hasMinimumAperture() const
+        {
+            return mMinimumApertureThreshold > 0.0;
+        }
+
         /**@brief Return the configuration the query is running with */
         const VisibilityExactQueryConfiguration& getConfiguration() const
         {
@@ -357,6 +367,7 @@ namespace visilib
             std::vector<P> receiver;
         };
         std::map<std::pair<const SilhouetteMeshFace*, size_t>, EdgeGenerators> mEdgeGenerators; /**< @brief Per edge, computed once a query*/
+        double mMinimumApertureThreshold = 0.0;  /**< @brief The size under which a cell is dropped (0: none), see isCellBelowMinimumAperture*/
         void buildEdgeGenerators(const MathVector3d& a, const MathVector3d& b, EdgeGenerators& someGenerators) const;
         /** @brief The links between the silhouettes and the polytopes*/
     //    std::unordered_map<PluckerPolytope<P>*, std::unordered_set<VisibilitySilhouette*>> mPolytopeToSilhouetteDictionary;
@@ -662,6 +673,18 @@ namespace visilib
                 builder.setSourceAxis(mSourceAxis);
                 PluckerPolytope<P>* myPolytope = builder.build(*mQueryPolygon[0], *mQueryPolygon[1], getComplex()->getPolyhedron());
                 getComplex()->appendPolytope(myPolytope);
+
+                /* The minimum aperture, read against the initial cell: the lines through the two polygons stand for
+                their size, as the normalized aperture is the square of the aperture over that size.*/
+                mMinimumApertureThreshold = 0.0;
+                if (mConfiguration.exactMinimumAperture && mConfiguration.minimumNormalizedApertureSize > 0.0)
+                {
+                    const double diameter = MathGeometry::cellDiameter<P, S>(myPolytope, getComplex()->getPolyhedron());
+                    if (diameter > 0.0)
+                    {
+                        mMinimumApertureThreshold = std::sqrt(mConfiguration.minimumNormalizedApertureSize) * diameter;
+                    }
+                }
             }
             VisibilitySolver<P, S>* solver;
 
@@ -852,6 +875,34 @@ namespace visilib
             }
             return false;
         }
+    }
+
+    template<class P, class S>
+    bool VisibilityExactQuery_<P, S>::isCellBelowMinimumAperture(PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* aPolyhedron)
+    {
+        if (!(mMinimumApertureThreshold > 0.0))
+        {
+            return false;
+        }
+        const double diameter = MathGeometry::cellDiameter<P, S>(aPolytope, aPolyhedron);
+        if (diameter < 0.0)
+        {
+            return false;
+        }
+        if (diameter < mMinimumApertureThreshold)
+        {
+            getStatistic()->inc(SMALL_CELL_DIAMETER_REJECTED_COUNT);
+            return true;
+        }
+        // the inradius is at most half the diameter: only a cell wide enough on the whole asks for the program
+        getStatistic()->inc(SMALL_CELL_PROGRAM_COUNT);
+        const double inradius = MathGeometry::cellInradius<P, S>(aPolytope, aPolyhedron, mTolerance, diameter);
+        if (inradius >= 0.0 && 2.0 * inradius < mMinimumApertureThreshold)
+        {
+            getStatistic()->inc(SMALL_CELL_INRADIUS_REJECTED_COUNT);
+            return true;
+        }
+        return false;
     }
 
     template<class P, class S>

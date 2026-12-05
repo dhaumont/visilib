@@ -33,6 +33,7 @@ bool MathOccluderOrderingTest(std::string&);
 bool MathLargeOccluderTest(std::string&);
 bool MathExactToleranceTest(std::string&);
 bool SolverOrderingTest(std::string&);
+bool SolverMinimumApertureTest(std::string&);
 bool testConfiguration(bool& retflag);
 bool VisibilityTest(std::string&);
 bool DirectionalVisibilityTest(std::string&);

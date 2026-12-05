@@ -89,6 +89,7 @@ const TestDefinition cTests[] =
     { "SolverModelTests", &SolverModelTests },
     { "SolverPrecisionTests", &SolverPrecisionTests },
     { "SolverOrderingTest", &SolverOrderingTest },
+    { "SolverMinimumApertureTest", &SolverMinimumApertureTest },
     { "ShadowDiscontinuityTest", &ShadowDiscontinuityTest }
 };
 

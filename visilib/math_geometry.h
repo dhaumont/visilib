@@ -20,6 +20,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <array>
+#include "math_linear_program.h"
 #include "math_plucker_2.h"
 #include "math_plucker_6.h"
 #include "math_plucker_parallel_6.h"
@@ -276,6 +278,21 @@ namespace visilib
         tolerance of the facet never rejects: the test only spares splits, and keeps any edge it is not sure of.*/
         template<class P, class S>
         static bool isEdgeRejectedByCell(const std::vector<P>& someGenerators, PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* polyhedron, const S& tolerance);
+
+        /** @brief The size of a cell, for the minimum aperture of the exact solvers (see
+        VisibilityExactQueryConfiguration::exactMinimumAperture)
+
+        Both are read on the unit sphere of the six dimensional space, in the metric of the margin of a representative
+        line (see verifyRepresentativeLine): the vertices divided by their norm, the facets by theirs. The diameter is the
+        largest distance between two vertices, an upper bound on the distance between any two lines of the cell. The
+        inradius is the largest margin a point of the cell can have, the radius of the largest ball inside it (its
+        Chebyshev centre, by a linear program on the chart through the centroid of the vertices): at most half the
+        diameter. A cell lying in one of its facets has an inradius of nought. -1 when the cell gives nothing to measure
+        or the program fails: no conclusion is to be drawn from it.*/
+        template<class P, class S>
+        static double cellDiameter(PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* polyhedron);
+        template<class P, class S>
+        static double cellInradius(PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* polyhedron, const S& tolerance, double aDiameter);
 
         template<class S>
         static bool isBoxInsideConvexHull(const MathVector3_<S>& AABBMin, const MathVector3_<S>& AABBMax, const std::vector<MathPlane3_<S> >& convexHullPlanes);
@@ -1328,6 +1345,154 @@ namespace visilib
         }
 
         return hasPointInside1 && hasPointInside2;
+    }
+
+    namespace
+    {
+        typedef std::array<double, 6> CellPoint6;
+
+        // the point (direction, location) of the space, in double, divided by its norm; false for the zero point
+        template<class P>
+        inline bool unitCellPoint(const P& aPoint, CellPoint6& aUnit)
+        {
+            const MathVector3d d = convert<MathVector3d>(aPoint.getDirection());
+            const MathVector3d l = convert<MathVector3d>(aPoint.getLocation());
+            aUnit = { d.x, d.y, d.z, l.x, l.y, l.z };
+            double norm = 0.0;
+            for (double v : aUnit) norm += v * v;
+            norm = std::sqrt(norm);
+            if (!(norm > 0.0)) return false;
+            for (double& v : aUnit) v /= norm;
+            return true;
+        }
+    }
+
+    template<class P, class S>
+    double MathGeometry::cellDiameter(PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* polyhedron)
+    {
+        std::vector<CellPoint6> points;
+        for (size_t v : aPolytope->getVertices())
+        {
+            CellPoint6 p;
+            if (unitCellPoint(polyhedron->get(v), p)) points.push_back(p);
+        }
+        if (points.empty()) return -1.0;
+        double best = 0.0;
+        for (size_t i = 0; i < points.size(); i++)
+        {
+            for (size_t j = i + 1; j < points.size(); j++)
+            {
+                double d = 0.0;
+                for (int k = 0; k < 6; k++) d += (points[i][k] - points[j][k]) * (points[i][k] - points[j][k]);
+                if (d > best) best = d;
+            }
+        }
+        return std::sqrt(best);
+    }
+
+    template<class P, class S>
+    double MathGeometry::cellInradius(PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* polyhedron, const S& tolerance, double aDiameter)
+    {
+        std::vector<typename PluckerPolytope<P>::CellFacet> facets;
+        bool flat = false;
+        aPolytope->getCellFacets(polyhedron, tolerance, facets, flat);
+        if (flat) return 0.0;
+        if (facets.empty()) return -1.0;
+
+        // the centroid of the unit vertices, inside the cell: the chart through it, and the feasible start of the program
+        CellPoint6 c = { 0, 0, 0, 0, 0, 0 };
+        size_t count = 0;
+        for (size_t v : aPolytope->getVertices())
+        {
+            CellPoint6 p;
+            if (unitCellPoint(polyhedron->get(v), p))
+            {
+                for (int k = 0; k < 6; k++) c[k] += p[k];
+                count++;
+            }
+        }
+        double norm = 0.0;
+        for (double v : c) norm += v * v;
+        norm = std::sqrt(norm);
+        if (count == 0 || !(norm > 0.0)) return -1.0;
+        for (double& v : c) v /= norm;
+
+        // an orthonormal basis of the hyperplane orthogonal to c (Gram-Schmidt on the axes, the five best kept)
+        std::vector<CellPoint6> basis;
+        for (int axis = 0; axis < 6 && basis.size() < 5; axis++)
+        {
+            CellPoint6 e = { 0, 0, 0, 0, 0, 0 };
+            e[axis] = 1.0;
+            auto project = [&e](const CellPoint6& u) { double d = 0; for (int k = 0; k < 6; k++) d += e[k] * u[k]; for (int k = 0; k < 6; k++) e[k] -= d * u[k]; };
+            project(c);
+            for (const CellPoint6& u : basis) project(u);
+            double n2 = 0.0;
+            for (double v : e) n2 += v * v;
+            if (n2 > 1e-6)
+            {
+                const double n = std::sqrt(n2);
+                for (double& v : e) v /= n;
+                basis.push_back(e);
+            }
+        }
+        if (basis.size() != 5) return -1.0;
+
+        /* The facet form on a point x = (d, m): direction . m + location . d, positive away from the cell for a sign of
+        one. With s = -sign, the depth of x in the facet is s (a . x). Variables u (5) and r; maximize r subject to
+        r - s (a . E) u <= s (a . c) for every facet, and |u_k| <= aDiameter: every point of the cell lies within its
+        diameter of the centroid, and the bound keeps the chart point close to the unit sphere, where the margin of r
+        is the one read on it.*/
+        const size_t n = 6;
+        std::vector<std::vector<double>> A;
+        std::vector<double> b;
+        double r0 = 0.0;
+        bool first = true;
+        for (const typename PluckerPolytope<P>::CellFacet& facet : facets)
+        {
+            const CellPoint6 a = { facet.location.x, facet.location.y, facet.location.z, facet.direction.x, facet.direction.y, facet.direction.z };
+            const double sgn = -facet.sign;
+            std::vector<double> row(n, 0.0);
+            for (size_t k = 0; k < 5; k++)
+            {
+                double ae = 0.0;
+                for (int q = 0; q < 6; q++) ae += a[q] * basis[k][q];
+                row[k] = -sgn * ae;
+            }
+            row[5] = 1.0;
+            double ac = 0.0;
+            for (int q = 0; q < 6; q++) ac += a[q] * c[q];
+            A.push_back(row);
+            b.push_back(sgn * ac);
+            if (first || sgn * ac < r0) { r0 = sgn * ac; first = false; }
+        }
+        const double bound = aDiameter > 0.0 ? aDiameter : 1.0;
+        for (size_t k = 0; k < 5; k++)
+        {
+            std::vector<double> plus(n, 0.0), minus(n, 0.0);
+            plus[k] = 1.0;
+            minus[k] = -1.0;
+            A.push_back(plus); b.push_back(bound);
+            A.push_back(minus); b.push_back(bound);
+        }
+        std::vector<double> objective(n, 0.0);
+        objective[5] = 1.0;
+        std::vector<double> x0(n, 0.0);
+        x0[5] = r0;
+        std::vector<double> x;
+        if (!MathLinearProgram::maximize(objective, A, b, x0, x))
+        {
+            return -1.0;
+        }
+        // the margin of the unit point of the centre: r divided by the norm of c + E u
+        CellPoint6 centre = c;
+        for (size_t k = 0; k < 5; k++)
+        {
+            for (int q = 0; q < 6; q++) centre[q] += x[k] * basis[k][q];
+        }
+        double centreNorm = 0.0;
+        for (double v : centre) centreNorm += v * v;
+        centreNorm = std::sqrt(centreNorm);
+        return centreNorm > 0.0 ? x[5] / centreNorm : -1.0;
     }
 
     template<class P, class S>

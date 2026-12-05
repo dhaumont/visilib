@@ -39,6 +39,7 @@ set(HelperSrc
 set(MathSrc
     math_arithmetic.h
     math_geometry.h
+    math_linear_program.h
     math_combinatorial.h
     math_predicates.h
     math_matrix_4.h

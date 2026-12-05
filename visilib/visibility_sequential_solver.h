@@ -701,7 +701,15 @@ namespace visilib
                     myPolytopeLeft->computeEdgesIntersectingQuadric(myPolyhedron, mTolerance);
                     myPolytopeRight->computeEdgesIntersectingQuadric(myPolyhedron, mTolerance);
                  
-                    if (myPolytopeLeft->containsRealLines())
+                    /* A child smaller than the minimum aperture is dropped like one without a real line, and counts as
+                    blocked: the pass is kept (see exactMinimumAperture). */
+                    const bool smallLeft = myPolytopeLeft->containsRealLines()
+                        && VisibilitySolver<P, S>::mQuery->isCellBelowMinimumAperture(myPolytopeLeft, myPolyhedron);
+                    if (smallLeft)
+                    {
+                        earlyBlocked = true;
+                    }
+                    if (myPolytopeLeft->containsRealLines() && !smallLeft)
                     {
                         complex->appendPolytope(myPolytopeLeft);
                     }
@@ -711,7 +719,15 @@ namespace visilib
                         myPolytopeLeft = nullptr;
                     }
 
-                    if (myPolytopeRight->containsRealLines())
+                    /* A child smaller than the minimum aperture is dropped like one without a real line, and counts as
+                    blocked: the pass is kept (see exactMinimumAperture). */
+                    const bool smallRight = myPolytopeRight->containsRealLines()
+                        && VisibilitySolver<P, S>::mQuery->isCellBelowMinimumAperture(myPolytopeRight, myPolyhedron);
+                    if (smallRight)
+                    {
+                        earlyBlocked = true;
+                    }
+                    if (myPolytopeRight->containsRealLines() && !smallRight)
                     {
                         complex->appendPolytope(myPolytopeRight);
                     }

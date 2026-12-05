@@ -1547,3 +1547,91 @@ bool SolverOrderingTest(std::string& errorMessage)
     }
     return true;
 }
+
+/* The minimum aperture of the exact solvers (exactMinimumAperture): a cell smaller than the aperture is not searched any
+further, an optimization. The slot scenes have a known slot width (DemoHelper::getApertureSize). The aperture finder keeps
+the visibility its rays find, through a slot of any width: its answer is the one without the option, in no more splits.
+The sequential solver drops the small cells as blocked: asked for an aperture well above the slot it answers HIDDEN, and
+well below it still sees through. The linear program the inradius is computed by is checked first on a square. */
+bool SolverMinimumApertureTest(std::string& errorMessage)
+{
+    bool ok = true;
+    {
+        // the largest disk in the square [-1, 1]^2, from its corner (0.9, 0.9): maximize r subject to |x|, |y| <= 1 - r
+        const std::vector<std::vector<double>> A = { { 1, 0, 1 }, { -1, 0, 1 }, { 0, 1, 1 }, { 0, -1, 1 } };
+        const std::vector<double> b = { 1, 1, 1, 1 };
+        std::vector<double> x;
+        const bool solved = MathLinearProgram::maximize({ 0, 0, 1 }, A, b, { 0.9, 0.9, 0.05 }, x);
+        const bool good = solved && std::fabs(x[2] - 1.0) < 1e-9 && std::fabs(x[0]) < 1e-9 && std::fabs(x[1]) < 1e-9;
+        std::cout << "    linear program, largest disk in a square: " << (solved ? std::to_string(x[2]) : std::string("not solved")) << (good ? " OK" : " FAILED") << std::endl;
+        if (!good)
+        {
+            errorMessage += "the linear program does not find the largest disk in a square\n";
+            ok = false;
+        }
+    }
+
+    for (DemoConfiguration::SCENE_TYPE scene : { DemoConfiguration::SLOT_OFF_AXIS_01, DemoConfiguration::SLOT_OFF_AXIS_02, DemoConfiguration::SLOT_OFF_AXIS_03 })
+    {
+        const double slot = DemoHelper::getApertureSize(scene);
+        for (VisibilityExactQueryConfiguration::SolverType solver : { VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER, VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER })
+        {
+            struct Run { const char* name; bool enabled; double aperture; VisibilityResult expected; };
+            const Run runs[] = { { "off", false, 0.0, VISIBLE }, { "4 x slot", true, 4.0 * slot, HIDDEN }, { "slot / 8", true, slot / 8.0, VISIBLE } };
+            const bool finder = solver == VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
+            int offSplits = 0;
+            for (const Run& run : runs)
+            {
+                const float size = 0.5f;
+                std::vector<float> v0, v1;
+                DemoHelper::generatePolygon(v0, 3, size, -cSourceHalfTurn, 1.0f);
+                DemoHelper::generatePolygon(v1, 3, size, 0.0f, 1.0f);
+                HelperTriangleMeshContainer* meshContainer = DemoHelper::createScene(scene, 1.0f);
+                GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
+
+                VisibilityExactQueryConfiguration query;
+                query.solverType = solver;
+                query.detectApertureOnly = false;
+                query.exactMinimumAperture = run.enabled;
+                const double side = 2.0 * size;
+                query.minimumNormalizedApertureSize = (run.aperture * run.aperture) / (side * side);
+
+                HelperVisualDebugger debugger;
+                debugger.getTimeout().setMaximumDuration(cDefaultQueryBudgetSeconds);
+                debugger.setDisplayStatistics(false);
+                VisibilityResult answer;
+                if (solver == VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER)
+                {
+                    answer = visilib::areVisible(occluderSet, &v0[0], 3, &v1[0], 3, query, &debugger);
+                }
+                else
+                {
+                    // the sequential solver is reached through the shadow query (areVisible runs the aperture finder)
+                    std::vector<ShadowDiscontinuityArc> arcs;
+                    answer = visilib::computeShadowDiscontinuities(occluderSet, &v0[0], 3, &v1[0], 3, arcs, query, &debugger);
+                }
+                std::map<std::string, int>& counts = debugger.getCounters();
+                if (!run.enabled)
+                {
+                    offSplits = counts["Splits"];
+                }
+                const VisibilityResult expected = finder ? VISIBLE : run.expected;
+                const bool good = answer == expected && !debugger.getTimeout().isOver() && (!run.enabled || counts["Splits"] <= offSplits);
+                std::cout << "    " << DemoConfiguration::sceneName(scene) << " (slot " << slot << "), "
+                          << (solver == VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER ? "aperture finder" : "sequential") << ", aperture " << run.name
+                          << ": " << DemoConfiguration::toStr(answer) << " in " << counts["Splits"] << " splits, small cells " << counts["Small cells (diameter)"]
+                          << " by diameter, " << counts["Small cells (inradius)"] << " by inradius (" << counts["Small cell programs"] << " programs)"
+                          << (good ? " OK" : " FAILED") << std::endl;
+                if (!good)
+                {
+                    errorMessage += std::string(DemoConfiguration::sceneName(scene)) + ", aperture " + run.name + ": expected " + DemoConfiguration::toStr(expected)
+                        + " in no more splits than without the option\n";
+                    ok = false;
+                }
+                delete occluderSet;
+                delete meshContainer;
+            }
+        }
+    }
+    return ok;
+}

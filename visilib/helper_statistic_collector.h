@@ -116,6 +116,11 @@ namespace visilib
         /** @brief The edges a cell was not split with, because none of its lines meets them: the lines from the source
         (or the receiver) through the edge all lie beyond one facet of the cell (Charneau et al., Fig. 3).*/
         EDGE_CELL_REJECTED_COUNT,
+        /** @brief The cells dropped as smaller than the minimum aperture (see exactMinimumAperture): by their diameter, or
+        by their inradius, and the linear programs solved for the inradius.*/
+        SMALL_CELL_DIAMETER_REJECTED_COUNT,
+        SMALL_CELL_INRADIUS_REJECTED_COUNT,
+        SMALL_CELL_PROGRAM_COUNT,
         COUNTER_LAST
     };
 
@@ -302,6 +307,9 @@ namespace visilib
             counts["Large occluders"] = mCounts[LARGE_OCCLUDER_COUNT];
             counts["Hidden edges dropped"] = mCounts[HIDDEN_EDGE_DROPPED_COUNT];
             counts["Rejected edges"] = mCounts[EDGE_CELL_REJECTED_COUNT];
+            counts["Small cells (diameter)"] = mCounts[SMALL_CELL_DIAMETER_REJECTED_COUNT];
+            counts["Small cells (inradius)"] = mCounts[SMALL_CELL_INRADIUS_REJECTED_COUNT];
+            counts["Small cell programs"] = mCounts[SMALL_CELL_PROGRAM_COUNT];
         }
 
         /**@brief The real valued statistics, of which only the smallest seen is kept
@@ -338,6 +346,11 @@ namespace visilib
                       << ", walked " << mCounts[REPRESENTATIVE_LINE_WALKED_COUNT]
                       << ", refused " << mCounts[REPRESENTATIVE_LINE_REJECTED_COUNT] << ")]" << std::endl;
 
+            if (mCounts[SMALL_CELL_DIAMETER_REJECTED_COUNT] || mCounts[SMALL_CELL_INRADIUS_REJECTED_COUNT] || mCounts[SMALL_CELL_PROGRAM_COUNT])
+            {
+                std::cout << "  [Small cells:    " << mCounts[SMALL_CELL_DIAMETER_REJECTED_COUNT] << " by diameter, " << mCounts[SMALL_CELL_INRADIUS_REJECTED_COUNT]
+                          << " by inradius (" << mCounts[SMALL_CELL_PROGRAM_COUNT] << " programs)]" << std::endl;
+            }
             if (mCounts[EDGE_CELL_REJECTED_COUNT])
             {
                 std::cout << "  [Rejected edges: " << mCounts[EDGE_CELL_REJECTED_COUNT] << "]" << std::endl;
