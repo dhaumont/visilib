@@ -165,15 +165,7 @@ namespace visilibDemo
             config.tolerance = mDemoConfiguration.tolerance;
             config.confidenceValue = mDemoConfiguration.confidenceValue;
             config.enlargedReceiver = mDemoConfiguration.enlargedReceiver;
-            /* The aperture is normalised by the area of the sources, and there are two of them
-            now: the larger rules, so that the threshold does not tighten when the smaller
-            alone is moved. */
-            double areaSources = 2 * (mDemoConfiguration.scaling0 > mDemoConfiguration.scaling1
-                ? mDemoConfiguration.scaling0 : mDemoConfiguration.scaling1);
-            areaSources *= areaSources;
-            double minimumAreAperture =  mDemoConfiguration.getMinimumApertureSize();
-            minimumAreAperture *= minimumAreAperture;
-            config.minimumNormalizedApertureSize = minimumAreAperture/ areaSources;
+            config.minimumNormalizedApertureSize = mDemoConfiguration.getNormalizedMinimumApertureSize();
 #if EMBREE 
             config.useEmbree = mDemoConfiguration.embree;
 #endif
@@ -217,7 +209,8 @@ namespace visilibDemo
             if (mDemoConfiguration.isSourceSwapped())
                 std::swap(mJob.v0, mJob.v1);
             mJob.config = makeQueryConfiguration();
-            mJob.shadowDiscontinuities = mDemoConfiguration.isShadowDiscontinuity();
+            // Monte Carlo samples the visibility of the light: the shadow arcs are only traced by the exact search
+            mJob.shadowDiscontinuities = mDemoConfiguration.isShadowDiscontinuity() && !mDemoConfiguration.monteCarlo;
 
             result = UNKNOWN;
             mShadowArcs.clear();
@@ -361,16 +354,7 @@ namespace visilibDemo
             {
                 mComputeRequested = false;
                 mStale = false;
-                if (mDemoConfiguration.monteCarlo && mDemoConfiguration.isShadowDiscontinuity())
-                {
-                    // the shadow arcs have no sampled version: nothing is computed, nor drawn
-                    clearResults();
-                    setStatus("Monte Carlo: nothing to compute in the shadow discontinuity mode");
-                }
-                else
-                {
-                    startQuery();
-                }
+                startQuery();
             }
 #ifdef USE_GLUT
             glutPostRedisplay();
@@ -472,7 +456,18 @@ namespace visilibDemo
         {
             if (isQueryRunning())
             {
-                ImGui::Text("computing... %.1f s", getQueryElapsed());
+                // Monte Carlo knows how many of its lines it has cast; the exact search does not tell
+                const double progress = debugger->getProgress();
+                if (progress >= 0.0)
+                {
+                    char text[64];
+                    snprintf(text, sizeof(text), "%.0f%%, %.1f s", 100.0 * progress, getQueryElapsed());
+                    ImGui::ProgressBar(float(progress), ImVec2(-FLT_MIN, 0), text);
+                }
+                else
+                {
+                    ImGui::Text("computing... %.1f s", getQueryElapsed());
+                }
             }
             else if (mInterrupted)
             {
@@ -574,6 +569,8 @@ namespace visilibDemo
             {
                 if (c.monteCarlo && !(c.minimumApertureSize > 0.0))
                     c.minimumApertureSize = 0.01;
+                // the lines Monte Carlo casts are its sampling lines: shown while it is on
+                c.display.samplingLines = c.monteCarlo;
                 forceDisplay = true;
             }
             if (c.monteCarlo)
@@ -585,6 +582,8 @@ namespace visilibDemo
                     c.confidenceValue = confidence;
                     forceDisplay = true;
                 }
+                // the count follows from the confidence and the minimum aperture size, normalised as the query does
+                ImGui::TextDisabled("%zu rays will be cast", c.getMonteCarloRayCount());
                 ImGui::Unindent();
             }
             ImGui::Unindent();
@@ -681,11 +680,13 @@ namespace visilibDemo
                     forceDisplay = true;
                 }
 
-                // a point or a directional light is a single vertex, which the slider shows without letting it change
-                const bool area = c.lightKind == DemoConfiguration::AREA;
+                /* A point light is a single vertex, which the slider shows without letting it change. The directional
+                light keeps a polygon of 3 vertices at least (see DemoConfiguration::getSourceVertexCount). */
+                const bool area = c.lightKind != DemoConfiguration::POINT;
+                const int minimumCount = c.lightKind == DemoConfiguration::DIRECTIONAL ? 3 : (area ? 2 : 1);
                 int vertexCount = int(c.getSourceVertexCount());
                 ImGui::BeginDisabled(!area);
-                if (ImGui::SliderInt("Vertices##light", &vertexCount, area ? 2 : 1, 12) && area)
+                if (ImGui::SliderInt("Vertices##light", &vertexCount, minimumCount, 12) && area)
                 {
                     c.areaLightVertexCount = size_t(vertexCount);
                     forceDisplay = true;

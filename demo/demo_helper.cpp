@@ -41,6 +41,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "helper_geometry_scene_reader.h"
 #include "helper_synthetic_mesh_builder.h"
 #include "visilib_core.h"
+#include "visibility_aggressive_solver.h"
 /* Included by path relative to this file so that the test target, which also compiles
 demo_helper.cpp without adding demo/external/json to its include dirs, still finds it. */
 #include "external/json/json.hpp"
@@ -991,7 +992,15 @@ size_t DemoConfiguration::getSourceVertexCount() const
 {
     if (mode == SHADOW_DISCONTINUITY)
     {
-        return lightKind == AREA ? std::max<size_t>(areaLightVertexCount, 2) : 1;
+        /* A point light is its single vertex. The directional light keeps a polygon: its rays run parallel to the
+        line from its center to the receiver's, and the screen of the query is cut from both polygons, which needs
+        3 vertices each (PluckerPolytopeBuilder::addDirectionalScreenCell). */
+        switch (lightKind)
+        {
+        case POINT: return 1;
+        case DIRECTIONAL: return std::max<size_t>(areaLightVertexCount, 3);
+        default: return std::max<size_t>(areaLightVertexCount, 2);
+        }
     }
     return vertexCount0;
 }
@@ -1009,6 +1018,18 @@ VisibilityExactQueryConfiguration::SolverType DemoConfiguration::getSolverType()
 double DemoConfiguration::getMinimumApertureSize() const
 {
     return (minimumApertureEnabled || monteCarlo) ? minimumApertureSize : 0.0;
+}
+
+double DemoConfiguration::getNormalizedMinimumApertureSize() const
+{
+    const double polygonSize = 2.0 * std::max(scaling0, scaling1);
+    const double aperture = getMinimumApertureSize();
+    return (aperture * aperture) / (polygonSize * polygonSize);
+}
+
+size_t DemoConfiguration::getMonteCarloRayCount() const
+{
+    return GeometryConvexPolygonRandomSampler::getSampleCount(getNormalizedMinimumApertureSize(), confidenceValue);
 }
 
 bool DemoConfiguration::isPencilChoiceAvailable() const
@@ -1503,7 +1524,7 @@ std::string DemoConfiguration::caseFileName() const
     {
         static const char* lights[] = { "area", "point", "dir" };
         segment(lightKind != d.lightKind, "", lights[lightKind]);
-        segment(lightKind == AREA && (areaLightVertexCount != d.areaLightVertexCount || scaling0 != d.scaling0),
+        segment(lightKind != POINT && (areaLightVertexCount != d.areaLightVertexCount || scaling0 != d.scaling0),
             "l", pair(std::to_string(areaLightVertexCount), fileNameTag(scaling0)));
         segment(sourceTheta != d.sourceTheta || sourcePhi != d.sourcePhi || sourceRadius != d.sourceRadius,
             "st", pair(pair(fileNameTag(sourceTheta), fileNameTag(sourcePhi)), fileNameTag(sourceRadius)));

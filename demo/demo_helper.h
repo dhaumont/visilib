@@ -273,6 +273,14 @@ namespace visilibDemo
         /* The minimum aperture size the solvers read: 0 when it is off. */
         double getMinimumApertureSize() const;
 
+        /* The minimum aperture size as the query takes it: its square divided by the squared size of the larger
+        query polygon (twice its scaling), so that the threshold does not tighten when the smaller alone is moved. */
+        double getNormalizedMinimumApertureSize() const;
+
+        /* The number of lines Monte Carlo casts, for this aperture size and confidence (0 without an aperture). It
+        stops earlier in the region mode, at the first line the occluders leave free. */
+        size_t getMonteCarloRayCount() const;
+
         /* Whether the pencil coordinates checkbox applies to the settings. */
         bool isPencilChoiceAvailable() const;
 

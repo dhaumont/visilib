@@ -23,6 +23,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <vector>
 #include <map>
 #include <mutex>
+#include <atomic>
 #include "math_vector_3.h"
 #include "visilib.h"
 #include "helper_timeout.h"
@@ -102,6 +103,11 @@ namespace visilib
         The timeout is part of the debugger because the debugger is what a client attaches to
         be told more about a query, and a query without a debugger has no time limit: only the
         client who sets a budget can be told the answer is missing. */
+        /* The share of its work a solver that knows it has done, from 0 to 1, for a client that watches the query
+        from another thread; negative when the solver does not tell (the exact solvers). Reset by clear(). */
+        void setProgress(double aProgress) { mProgress = aProgress; }
+        double getProgress() const { return mProgress; }
+
         HelperTimeout& getTimeout();
 
         /** @brief Return the wall clock budget the solvers interrupt the query with*/
@@ -144,6 +150,7 @@ namespace visilib
 
         HelperTimeout mTimeout; /** <@brief The wall clock budget the solvers interrupt the query with*/
         mutable std::mutex mMutex; /** <@brief See getMutex*/
+        std::atomic<double> mProgress{ -1.0 }; /** <@brief See getProgress*/
 
         bool mDisplayStatistics; /** <@brief Whether the statistics of a query are displayed when it ends*/
 #ifdef OUTPUT_DEBUG_FILE
@@ -298,7 +305,7 @@ namespace visilib
         so the clock is set back here rather than left running from whenever the debugger was
         built. */
         mTimeout.restart();
-
+        mProgress = -1.0;
     }
 
     inline const GeometryTriangleMeshDescription& HelperVisualDebugger::getRemovedTriangles() const
