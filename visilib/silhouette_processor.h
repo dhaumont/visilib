@@ -20,7 +20,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <map>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <math.h>
 #include <stack>
@@ -100,7 +102,7 @@ namespace visilib
         const GeometryConvexPolygon* mSource[2];                                       /**< @brief The two source polygons*/
         std::unordered_map<SilhouetteMeshFace*, Silhouette*>mSilhouetteCache;  /**< @brief A silhouette cache associating a silhouette to a face of an occluder*/
         std::unordered_map<SilhouetteMeshFace*, bool> mPolygonBetweenSourcePlanesCache;  /**< @brief A cache storing if a polygon is between the source polygons*/
-        std::unordered_map<size_t, bool> mPotentialSilhouetteEdgeCache;                /**< @brief A cache storing if an edge is a potential silhouette edge*/
+        std::map<std::pair<const SilhouetteMeshFace*, const SilhouetteMeshFace*>, bool> mPotentialSilhouetteEdgeCache; /**< @brief A cache storing if an edge is a potential silhouette edge, by its two faces*/
 
         GeometryConvexHull* mConvexHull;                                               /**< @brief The convex hull of the source polygons*/
         HelperVisualDebugger* mDebugger;                                                     /**< @brief A debugger collecting debugging information during silhouette extraction*/
@@ -156,20 +158,23 @@ namespace visilib
         return inside;
     }
 
-    static inline size_t getKey(SilhouetteMeshFace * face0, SilhouetteMeshFace * face1)
+    /* The edge, by its two faces in a fixed order. (The sum of their addresses was used: faces stored in one array, at the
+    indices i and j, then share their key with every other pair of the same sum i + j, and an edge read the answer of
+    another one.)*/
+    static inline std::pair<const SilhouetteMeshFace*, const SilhouetteMeshFace*> getKey(const SilhouetteMeshFace * face0, const SilhouetteMeshFace * face1)
     {
-        return ((size_t)(face0)+(size_t)(face1));
+        return face0 < face1 ? std::make_pair(face0, face1) : std::make_pair(face1, face0);
     }
 
     inline bool SilhouetteProcessor::isPotentialSilhouetteEdge(SilhouetteMeshFace * face0, SilhouetteMeshFace * face1)
     {
-        size_t key = getKey(face0, face1);
+        const auto key = getKey(face0, face1);
         auto iter = mPotentialSilhouetteEdgeCache.find(key);
         if (iter != mPotentialSilhouetteEdgeCache.end())
             return iter->second;
 
         bool result = isPotentialSilhouetteEdgeInternal(face0, face1);
-        mPotentialSilhouetteEdgeCache.insert(std::pair<size_t, bool>(key, result));
+        mPotentialSilhouetteEdgeCache.insert(std::make_pair(key, result));
         return result;
     }
 
