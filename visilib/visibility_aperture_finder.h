@@ -124,17 +124,6 @@ namespace visilib
             return HIDDEN;
         }
 
-        /* A cell smaller than the minimum aperture is not searched any further (see exactMinimumAperture): an optimization
-        that spares the splits of the small cells. The visibility already found stays found: a ray through a hole
-        smaller than the aperture still answers visible. The initial cell is the measure of the others, never dropped. */
-        if (aDepth > 0 && VisibilitySolver<P, S>::mQuery->isCellBelowMinimumAperture(aPolytope, myPolyhedron))
-        {
-#ifdef OUTPUT_DEBUG_FILE
-            V_LOG(debugOutput, "RESULT HIDDEN: cell smaller than the minimum aperture", occlusionTreeNodeSymbol);
-#endif
-            return HIDDEN;
-        }
-
         V_ASSERT(aPolytope->isValid(myPolyhedron, mNormalization.isUnitNorm(), mTolerance));
 
         bool hasRay = false;
@@ -177,6 +166,17 @@ namespace visilib
                 V_LOG(debugOutput, "RAY: IS OCCLUDED", occlusionTreeNodeSymbol);
 #endif
             }
+        }
+
+        /* A cell smaller than the minimum aperture is not searched any further (see exactMinimumAperture): an optimization
+        that spares the splits of the small cells. Its ray has been cast first, above: a hole smaller than the aperture
+        that the ray goes through still answers visible. The initial cell is the measure of the others, never dropped. */
+        if (aDepth > 0 && VisibilitySolver<P, S>::mQuery->isCellBelowMinimumAperture(aPolytope, myPolyhedron))
+        {
+#ifdef OUTPUT_DEBUG_FILE
+            V_LOG(debugOutput, "RESULT HIDDEN: cell smaller than the minimum aperture", occlusionTreeNodeSymbol);
+#endif
+            return HIDDEN;
         }
 
 {
