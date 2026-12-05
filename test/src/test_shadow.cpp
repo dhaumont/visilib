@@ -806,8 +806,8 @@ namespace
         return ok;
     }
 
-    /* The arcs read from another thread while the query runs (ShadowDiscontinuityMonitor): every reading must be a set of
-    valid arcs, and once the query is over the monitor gives the arcs the query returned. */
+    /* The traces read from another thread while the query runs (ShadowDiscontinuityMonitor): every reading must be a set of
+    valid polylines, and once the query is over the monitor gives the arcs the query returned, and one trace per arc. */
     bool checkMonitor(DemoConfiguration::SCENE_TYPE aScene, VisibilityExactQueryConfiguration::SolverType aSolver, std::string& message)
     {
         std::vector<float> v0, v1;
@@ -836,25 +836,29 @@ namespace
         });
 
         size_t readings = 0, readingsWithArcs = 0, invalid = 0;
-        std::vector<ShadowDiscontinuityArc> reading;
+        std::vector<ShadowDiscontinuityTrace> reading;
         while (!done)
         {
-            monitor.getArcs(reading);
+            monitor.getTraces(reading);
             readings++;
             readingsWithArcs += reading.empty() ? 0 : 1;
-            for (const ShadowDiscontinuityArc& arc : reading)
+            for (const ShadowDiscontinuityTrace& trace : reading)
             {
-                if (!(arc.mT1 > arc.mT0) || !std::isfinite(arc.mEndpoints[0].x) || !std::isfinite(arc.mEndpoints[1].y))
+                bool valid = trace.mPoints.size() >= 2;
+                for (const MathVector3d& p : trace.mPoints)
                 {
-                    invalid++;
+                    valid = valid && std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
                 }
+                invalid += valid ? 0 : 1;
             }
         }
         worker.join();
 
         std::vector<ShadowDiscontinuityArc> final;
         monitor.getArcs(final);
-        bool same = final.size() == arcs.size();
+        std::vector<ShadowDiscontinuityTrace> finalTraces;
+        monitor.getTraces(finalTraces);
+        bool same = final.size() == arcs.size() && finalTraces.size() == arcs.size();
         for (size_t i = 0; same && i < arcs.size(); i++)
         {
             same = (final[i].mEndpoints[0] - arcs[i].mEndpoints[0]).getNorm() == 0.0 && (final[i].mEndpoints[1] - arcs[i].mEndpoints[1]).getNorm() == 0.0;
@@ -863,7 +867,7 @@ namespace
 
         std::ostringstream out;
         out << DemoConfiguration::sceneName(aScene) << (aSolver == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER ? " sequential" : " aperture finder")
-            << ", arcs read during the query: " << readings << " readings, " << readingsWithArcs << " with arcs, " << invalid << " invalid arcs; "
+            << ", traces read during the query: " << readings << " readings, " << readingsWithArcs << " with traces, " << invalid << " invalid traces; "
             << arcs.size() << " arcs at the end" << (same ? "" : ", the monitor differs from the result") << (ok ? " OK" : " FAILED");
         std::cout << "  " << out.str() << std::endl;
         if (!ok)

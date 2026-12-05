@@ -220,7 +220,7 @@ namespace visilibDemo
             result = UNKNOWN;
             // the traces and counts of the previous query go: those shown are of this one (see captureQueryCounts)
             debugger->clear();
-            mShadowArcs.clear();
+            mShadowTraces.clear();
             mDisplayedReceiver = mJob.shadowDiscontinuities ? mJob.receiver : v1;
             mInterrupted = false;
 
@@ -262,12 +262,15 @@ namespace visilibDemo
             mWorker.join();
             mLastQuerySeconds = getQueryElapsed();
             result = mJob.result;
-            mShadowArcs = mJob.arcs;
+            // the final arcs, drawn by their traces (computed once here)
+            mShadowTraces.clear();
+            for (const visilib::ShadowDiscontinuityArc& arc : mJob.arcs)
+                mShadowTraces.push_back(visilib::ShadowDiscontinuityTrace(arc));
             mDisplayedReceiver = mJob.receiver;
             mInterrupted = debugger->getTimeout().isStopRequested();
             captureQueryCounts();
             if (mJob.shadowDiscontinuities)
-                std::cout << "Shadow discontinuities: " << mShadowArcs.size() << " arcs" << std::endl;
+                std::cout << "Shadow discontinuities: " << mJob.arcs.size() << " arcs" << std::endl;
             if (mInterrupted)
                 std::cout << "Query interrupted" << std::endl;
         }
@@ -340,7 +343,7 @@ namespace visilibDemo
         {
             debugger->clear();
             result = UNKNOWN;
-            mShadowArcs.clear();
+            mShadowTraces.clear();
             mDisplayedReceiver = v1;
             mInterrupted = false;
         }
@@ -352,8 +355,8 @@ namespace visilibDemo
             setStatus("");
         }
 
-        /* While a shadow query runs, show the arcs of the visible cells it has found so far, a few times a second: each
-        reading traces every arc gathered. Off (Display: "update during the computation"), the arcs appear only when the
+        /* While a shadow query runs, show the discontinuities of the visible cells it has found so far, a few times a
+        second: each cell traced its own once (see ShadowDiscontinuityMonitor), a reading only copies them. Off (Display: "update during the computation"), the arcs appear only when the
         query ends or is interrupted (see publishQuery). */
         void pollShadowArcs()
         {
@@ -363,7 +366,8 @@ namespace visilibDemo
             if (now - mLastArcPoll < std::chrono::milliseconds(250))
                 return;
             mLastArcPoll = now;
-            mShadowMonitor.getArcs(mShadowArcs);
+            // the traces the cells computed once: copied, not traced again
+            mShadowMonitor.getTraces(mShadowTraces);
             // the arcs are drawn on the receiver they are traced on: the enlarged one, when asked for
             mDisplayedReceiver = mJob.receiver;
         }
@@ -813,10 +817,11 @@ namespace visilibDemo
             {
                 // the number of arcs of each kind, those of a directional or a point light counted as VE
                 size_t eee = 0, ve = 0, internal = 0;
-                for (const visilib::ShadowDiscontinuityArc& arc : mShadowArcs)
+                // while the query runs, the pieces of the cells found so far; once it is over, the joined arcs
+                for (const visilib::ShadowDiscontinuityTrace& trace : mShadowTraces)
                 {
-                    (arc.mEvent == visilib::ShadowDiscontinuityArc::EEE ? eee : ve)++;
-                    internal += arc.mContainment == visilib::ShadowDiscontinuityArc::INTERNAL ? 1 : 0;
+                    (trace.mEvent == visilib::ShadowDiscontinuityArc::EEE ? eee : ve)++;
+                    internal += trace.mContainment == visilib::ShadowDiscontinuityArc::INTERNAL ? 1 : 0;
                 }
                 ImGui::Text("Shadow arcs");
                 ImGui::Indent();
@@ -1121,7 +1126,7 @@ namespace visilibDemo
             }
             // the worker adds to the debug data as it goes: it is read under its lock
             std::lock_guard<std::mutex> myLock(debugger->getMutex());
-            DemoDebugVisualisationGl::display(debugger, *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowArcs);
+            DemoDebugVisualisationGl::display(debugger, *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces);
         }
 
         void displaySettings()
@@ -1315,7 +1320,7 @@ namespace visilibDemo
         HelperTriangleMeshContainer* meshContainer = nullptr;
         HelperVisualDebugger* debugger = nullptr;
         VisibilityResult result = UNKNOWN;
-        std::vector<visilib::ShadowDiscontinuityArc> mShadowArcs; // the shadow discontinuities of the last query, drawn by kind
+        std::vector<visilib::ShadowDiscontinuityTrace> mShadowTraces; // the traces of the shadow discontinuities drawn, by kind: those found so far, or the final arcs
         std::vector<float> mDisplayedReceiver; // the receiver of the last query: v1, or the enlarged receiver
 
         std::thread mWorker;                  // the thread of the query in progress, joinable until published

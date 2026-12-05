@@ -27,69 +27,85 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 namespace visilib
 {
-    /** @brief What gathers the shadow discontinuities during a query: it traces, on request, the arcs of the events gathered
-    so far. traceArcs may be called from any thread while the query adds to it (see ShadowDiscontinuityExtractor).*/
-    class ShadowDiscontinuitySource
-    {
-    public:
-        virtual ~ShadowDiscontinuitySource() = default;
-
-        /** @brief Replace someArcs by the arcs of the events gathered so far.*/
-        virtual void traceArcs(std::vector<ShadowDiscontinuityArc>& someArcs) const = 0;
-    };
-
     /** @brief A view of the shadow discontinuities of a query, readable from any thread at any time.
 
     The caller creates it, sets it in VisibilityExactQueryConfiguration::shadowMonitor, and keeps it alive during the query.
-    While the query runs, getArcs traces the arcs of the visible cells found so far: the aperture finder adds its cells one
-    by one as it certifies them, the sequential solver all at once at its end, when the cells it keeps are known to be free.
-    Once the query is over, getArcs gives its final arcs, the same as computeShadowDiscontinuities returns, until the
-    next query that uses the monitor starts.*/
+    While the query runs, getTraces gives the traces of the discontinuities of the visible cells found so far: each cell
+    traces the ranges it adds once, keeps them (see PluckerPolytope::getShadowTraces) and hands them here, so that reading
+    the view computes nothing. The aperture finder adds its cells one by one as it certifies them, the sequential solver
+    all at once at its end, when the cells it keeps are known to be free. Once the query is over, getArcs gives its final
+    arcs, the same as computeShadowDiscontinuities returns, and getTraces their traces, until the next query that uses the
+    monitor starts.*/
     class ShadowDiscontinuityMonitor
     {
     public:
-        /** @brief Replace someArcs by the arcs known now: those gathered so far while a query runs, the final ones after it.*/
+        /** @brief Replace someTraces by the traces known now: those of the cells found so far while a query runs, those of
+        the final arcs after it. Copies them: nothing is traced.*/
+        void getTraces(std::vector<ShadowDiscontinuityTrace>& someTraces) const
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            someTraces = mTraces;
+        }
+
+        /** @brief Replace someArcs by the final arcs of the last query (empty while a query runs).*/
         void getArcs(std::vector<ShadowDiscontinuityArc>& someArcs) const
         {
             std::lock_guard<std::mutex> lock(mMutex);
-            if (mSource != nullptr)
-            {
-                mSource->traceArcs(someArcs);
-            }
-            else
-            {
-                someArcs = mArcs;
-            }
+            someArcs = mArcs;
         }
 
-        /** @brief Whether a query is gathering its arcs now.*/
+        /** @brief Whether a query is gathering its discontinuities now.*/
         bool isGathering() const
         {
             std::lock_guard<std::mutex> lock(mMutex);
-            return mSource != nullptr;
+            return mGathering;
         }
 
-        /** @brief For the query: aSource gathers the arcs from now on (nullptr: the query traces none). The arcs of the
-        previous query are dropped.*/
-        void attach(const ShadowDiscontinuitySource* aSource)
+        /** @brief For the query: forget the previous query, and nothing is gathered (the query traces no discontinuity).*/
+        void clear()
         {
             std::lock_guard<std::mutex> lock(mMutex);
-            mSource = aSource;
+            mGathering = false;
+            mTraces.clear();
             mArcs.clear();
         }
 
-        /** @brief For the query: the gathering is over, someArcs are its final arcs. Waits for a getArcs in progress, after
-        which the source may be destroyed.*/
-        void detach(const std::vector<ShadowDiscontinuityArc>& someArcs)
+        /** @brief For the query: forget the previous query, and gather the traces of this one from now on.*/
+        void start()
         {
             std::lock_guard<std::mutex> lock(mMutex);
-            mSource = nullptr;
+            mGathering = true;
+            mTraces.clear();
+            mArcs.clear();
+        }
+
+        /** @brief For the query: append the traces of a visible cell, computed once for it.*/
+        void addTraces(const std::vector<ShadowDiscontinuityTrace>& someTraces)
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mTraces.insert(mTraces.end(), someTraces.begin(), someTraces.end());
+        }
+
+        /** @brief For the query: the gathering is over, someArcs are its final arcs. The traces of the cells give way to
+        those of the final arcs, joined over the cells and classified over all of them.*/
+        void finish(const std::vector<ShadowDiscontinuityArc>& someArcs)
+        {
+            std::vector<ShadowDiscontinuityTrace> traces;
+            traces.reserve(someArcs.size());
+            for (const ShadowDiscontinuityArc& arc : someArcs)
+            {
+                traces.push_back(ShadowDiscontinuityTrace(arc));
+            }
+            std::lock_guard<std::mutex> lock(mMutex);
+            mGathering = false;
             mArcs = someArcs;
+            mTraces.swap(traces);
         }
 
     private:
-        mutable std::mutex mMutex;                          /**< @brief Guards the source and the arcs*/
-        const ShadowDiscontinuitySource* mSource = nullptr; /**< @brief The gathering of the query in progress, if any*/
-        std::vector<ShadowDiscontinuityArc> mArcs;          /**< @brief The arcs of the last query, once it is over*/
+        mutable std::mutex mMutex;                          /**< @brief Guards everything below*/
+        bool mGathering = false;                            /**< @brief Whether a query is gathering its traces*/
+        std::vector<ShadowDiscontinuityTrace> mTraces;      /**< @brief The traces of the cells so far, or of the final arcs*/
+        std::vector<ShadowDiscontinuityArc> mArcs;          /**< @brief The final arcs of the last query, once it is over*/
     };
 }

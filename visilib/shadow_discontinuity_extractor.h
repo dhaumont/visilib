@@ -21,7 +21,6 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <map>
-#include <mutex>
 #include <set>
 #include <utility>
 #include <vector>
@@ -36,7 +35,6 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "plucker_polyhedron.h"
 #include "plucker_polytope.h"
 #include "shadow_containment.h"
-#include "shadow_discontinuity_monitor.h"
 #include "shadow_event_family.h"
 #include "visibility_event.h"
 #include "visibility_event_registry.h"
@@ -65,10 +63,10 @@ namespace visilib
     ranges are gathered by the edges of the event (the feature ids of the registry) and joined, so that each maximal
     range gives one arc.
 
-    The arcs can be traced at any time, from any thread, while the query adds its cells (see traceArcs): the events are
-    guarded by a mutex, held while a cell is added, and while getArcs copies them.*/
+    Each cell also gives the traces of the ranges it adds, as they are drawn (see addVisibleCell): computed once per
+    cell, they show the discontinuities found so far while the query runs, without tracing the events again.*/
     template<class P, class S>
-    class ShadowDiscontinuityExtractor : public ShadowDiscontinuitySource
+    class ShadowDiscontinuityExtractor
     {
     public:
         /** @brief Prepare the extraction for aLight and aReceiver, the hyperplanes being described by aRegistry; anAxis runs
@@ -98,11 +96,13 @@ namespace visilib
             mFrame = MathFrame3d(receiverCenter, normal, axis);
         }
 
-        /** @brief Gather the free events of a visible cell. The cell must be alive: its vertices and facets are read in place.*/
-        void addVisibleCell(PluckerPolyhedron<P>* aPolyhedron, PluckerPolytope<P>* aPolytope, const S& aTolerance)
+        /** @brief Gather the free events of a visible cell, and append to someTraces the traces of the free ranges the cell
+        adds, one per range, for their visualisation (see ShadowDiscontinuityTrace). The cell must be alive: its vertices
+        and facets are read in place.*/
+        void addVisibleCell(PluckerPolyhedron<P>* aPolyhedron, PluckerPolytope<P>* aPolytope, const S& aTolerance, std::vector<ShadowDiscontinuityTrace>& someTraces)
         {
-            std::lock_guard<std::mutex> lock(mMutex);
             mVisibleCellCount++;
+            mCellRanges.clear();
 
             /* The cell is bounded by every edge it lies behind, not only by the hyperplanes tight on its vertices: those
             are a part of the facets of the hull of the vertices, and lines that satisfy them alone can leave the cell
@@ -194,18 +194,23 @@ namespace visilib
                     addEvent(features, planes, facets);
                 }
             }
+
+            // the traces of the ranges this cell added, computed once, for the view of the discontinuities found so far
+            for (const auto& range : mCellRanges)
+            {
+                ShadowDiscontinuityArc arc;
+                if (traceArc(*range.first, range.second.first, range.second.second, arc))
+                {
+                    someTraces.push_back(ShadowDiscontinuityTrace(arc));
+                }
+            }
+            mCellRanges.clear();
         }
 
-        /** @brief Trace the gathered events on the receiver plane: append one arc per maximal free range. Safe to call from
-        another thread while cells are added: the events are copied under the lock, and traced out of it.*/
+        /** @brief Trace the gathered events on the receiver plane: append one arc per maximal free range.*/
         void getArcs(std::vector<ShadowDiscontinuityArc>& arcs) const
         {
-            std::map<EventKey, EventRecord> events;
-            {
-                std::lock_guard<std::mutex> lock(mMutex);
-                events = mEvents;
-            }
-            for (const auto& entry : events)
+            for (const auto& entry : mEvents)
             {
                 const EventRecord& record = entry.second;
                 std::vector<std::pair<double, double>> ranges = record.mRanges;
@@ -235,18 +240,11 @@ namespace visilib
             }
         }
 
-        /** @brief Replace someArcs by the arcs of the events gathered so far (see ShadowDiscontinuitySource).*/
-        void traceArcs(std::vector<ShadowDiscontinuityArc>& someArcs) const override
-        {
-            someArcs.clear();
-            getArcs(someArcs);
-        }
-
         const MathFrame3d& getFrame() const { return mFrame; }
-        size_t getVisibleCellCount() const { std::lock_guard<std::mutex> lock(mMutex); return mVisibleCellCount; }
-        size_t getCandidateCount() const { std::lock_guard<std::mutex> lock(mMutex); return mCandidateCount; }
-        size_t getDegenerateCount() const { std::lock_guard<std::mutex> lock(mMutex); return mDegenerateCount; }
-        size_t getEventCount() const { std::lock_guard<std::mutex> lock(mMutex); return mEvents.size(); }
+        size_t getVisibleCellCount() const { return mVisibleCellCount; }
+        size_t getCandidateCount() const { return mCandidateCount; }
+        size_t getDegenerateCount() const { return mDegenerateCount; }
+        size_t getEventCount() const { return mEvents.size(); }
 
     private:
         /** @brief A hyperplane of an event, and the side of it the cell lies on (see PluckerPolytope::CellFacet).*/
@@ -470,6 +468,10 @@ namespace visilib
         {
             std::vector<std::pair<double, double>> ranges;
             aRecord.mFamily.getFreeIntervals(someFacets, cTolerance, ranges);
+            for (const auto& range : ranges)
+            {
+                mCellRanges.push_back(std::make_pair(&aRecord, range));
+            }
             if (ranges.empty() || !aClassify)
             {
                 aRecord.mRanges.insert(aRecord.mRanges.end(), ranges.begin(), ranges.end());
@@ -603,7 +605,12 @@ namespace visilib
                 record.mEdges = { feature.mEndpoints[0], feature.mEndpoints[1] };
                 iter = mEvents.insert(std::make_pair(key, record)).first;
             }
+            const size_t before = iter->second.mRanges.size();
             iter->second.mFamily.getFreeIntervals(someFacets, cTolerance, iter->second.mRanges);
+            for (size_t i = before; i < iter->second.mRanges.size(); i++)
+            {
+                mCellRanges.push_back(std::make_pair(&iter->second, iter->second.mRanges[i]));
+            }
         }
 
         /** @brief Whether a directional (or point light) arc traces the same segment as one already given, in either
@@ -687,6 +694,6 @@ namespace visilib
         size_t mCandidateCount;
         size_t mDegenerateCount;
         MathPlucker6d mCellCenter;   /**< @brief A line inside the current cell (see addVisibleCell)*/
-        mutable std::mutex mMutex;   /**< @brief Guards the events and the counts: held while a cell is added, and while getArcs copies the events*/
+        std::vector<std::pair<const EventRecord*, std::pair<double, double>>> mCellRanges; /**< @brief The free ranges the current cell added, with their event (see addVisibleCell)*/
     };
 }

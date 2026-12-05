@@ -30,6 +30,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "math_combinatorial.h"
 #include "geometry_position_type.h"
 #include "plucker_polyhedron.h"
+#include "visibility_event.h"
 
 namespace visilib
 {
@@ -164,6 +165,26 @@ namespace visilib
             mExtremalStabbingLines.push_back(aStabbingLine);
         }
 
+        /** @brief Whether the traces of the shadow discontinuities of the polytope, a visible cell, have been computed
+        (see setShadowTraces): they are computed once per polytope, like its extremal stabbing lines.*/
+        bool hasShadowTraces() const
+        {
+            return mHasShadowTraces;
+        }
+
+        /** @brief Store the traces of the shadow discontinuities the polytope holds, for their visualisation.*/
+        void setShadowTraces(std::vector<ShadowDiscontinuityTrace>&& someTraces)
+        {
+            mShadowTraces = std::move(someTraces);
+            mHasShadowTraces = true;
+        }
+
+        /** @brief The traces of the shadow discontinuities the polytope holds (see setShadowTraces).*/
+        const std::vector<ShadowDiscontinuityTrace>& getShadowTraces() const
+        {
+            return mShadowTraces;
+        }
+
 
         /** @brief Output in the console the properties of the polytope.*/
         void outputProperties(std::ostream& out, PluckerPolyhedron<P>* polyhedron = nullptr);
@@ -282,6 +303,8 @@ namespace visilib
         std::set<std::pair<size_t, size_t> > mEdges;                      /** < @brief The edges of the polytope, each edge is defined by the indices of the two vertices supporting it*/
         std::set<std::pair<size_t, size_t> > mEdgesProcessed;
         std::vector<P> mExtremalStabbingLines;                           /** < @brief The ESL of the polytope, at the intersection of an edge and the Plucker Quadric*/
+        std::vector<ShadowDiscontinuityTrace> mShadowTraces;             /** < @brief The traces of the shadow discontinuities of the cell (see setShadowTraces)*/
+        bool mHasShadowTraces = false;
         std::set<std::pair<size_t, size_t> > mEdgesIntersectingQuadric;   /** < @brief The edges containing an intersection with the Plucker Quadric.*/
         std::unordered_set<Silhouette*> mSilhouettes;          /** < @brief The set of silhouettes associated to the polytope*/
         std::unordered_set<size_t> mVertices;                            /** < @brief The indices of the vertices of the polytope*/

@@ -46,16 +46,18 @@ namespace visilibDemo
         bool shadowInternal = false;          /* the arcs inside the penumbra, EEE and VE */
         bool liveShadowArcs = true;           /* draw the arcs found so far while the query runs; off, they appear when it ends or is interrupted */
 
-        /* Whether an arc is drawn with these options. */
-        bool isShown(const visilib::ShadowDiscontinuityArc& anArc) const
+        /* Whether a discontinuity of this event and containment is drawn with these options. */
+        bool isShown(visilib::ShadowDiscontinuityArc::Event anEvent, visilib::ShadowDiscontinuityArc::Containment aContainment) const
         {
-            const bool eee = anArc.mEvent == visilib::ShadowDiscontinuityArc::EEE;
+            const bool eee = anEvent == visilib::ShadowDiscontinuityArc::EEE;
             if (eee ? !shadowEEE : !shadowVE)
             {
                 return false;
             }
-            return shadowInternal || anArc.mContainment != visilib::ShadowDiscontinuityArc::INTERNAL;
+            return shadowInternal || aContainment != visilib::ShadowDiscontinuityArc::INTERNAL;
         }
+        bool isShown(const visilib::ShadowDiscontinuityArc& anArc) const { return isShown(anArc.mEvent, anArc.mContainment); }
+        bool isShown(const visilib::ShadowDiscontinuityTrace& aTrace) const { return isShown(aTrace.mEvent, aTrace.mContainment); }
         bool apertures = false;               /* the minimum aperture size, around each source, while it is on */
         bool cullSourceBackFaces = false;     /* draw the query polygons from their front side only */
     };

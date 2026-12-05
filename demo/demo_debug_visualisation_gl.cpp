@@ -231,7 +231,7 @@ size_t DemoDebugVisualisationGl::drawMesh(const GeometryTriangleMeshDescription 
     return aMesh.faceCount;
 }
 
-void DemoDebugVisualisationGl::drawShadowDiscontinuities(const std::vector<ShadowDiscontinuityArc>& someArcs, const std::vector<float>& v0, const std::vector<float>& v1, const DemoDisplayOptions& options)
+void DemoDebugVisualisationGl::drawShadowDiscontinuities(const std::vector<ShadowDiscontinuityTrace>& someTraces, const std::vector<float>& v0, const std::vector<float>& v1, const DemoDisplayOptions& options)
 {
 #ifdef USE_GLUT
     if (v0.empty() || v1.size() < 3)
@@ -265,22 +265,22 @@ void DemoDebugVisualisationGl::drawShadowDiscontinuities(const std::vector<Shado
             glColor3f(1.0f, 0.0f, 1.0f);
         }
         glBegin(GL_LINES);
-        for (const ShadowDiscontinuityArc& arc : someArcs)
+        for (const ShadowDiscontinuityTrace& trace : someTraces)
         {
-            if ((arc.mContainment == ShadowDiscontinuityArc::UMBRA_BOUNDARY) != umbra || !options.isShown(arc))
+            if ((trace.mContainment == ShadowDiscontinuityArc::UMBRA_BOUNDARY) != umbra || !options.isShown(trace) || trace.mPoints.empty())
             {
                 continue;
             }
-            MathVector3d offset = arc.mFrame.getNormal() * lift;
-            if (arc.mFrame.getSignedDistance(light) < 0.0)
+            // the polyline was computed once (see ShadowDiscontinuityTrace): it is only lifted towards the light here
+            MathVector3d offset = trace.mNormal * lift;
+            if ((light - trace.mPoints[0]).dot(trace.mNormal) < 0.0)
             {
                 offset *= -1.0;
             }
-            const std::vector<MathVector2d> polyline = arc.toPolyline(arc.mType == ShadowDiscontinuityArc::CONIC ? 32 : 2);
-            for (size_t i = 1; i < polyline.size(); i++)
+            for (size_t i = 1; i < trace.mPoints.size(); i++)
             {
-                const MathVector3d a = arc.toPoint3D(polyline[i - 1]) + offset;
-                const MathVector3d b = arc.toPoint3D(polyline[i]) + offset;
+                const MathVector3d a = trace.mPoints[i - 1] + offset;
+                const MathVector3d b = trace.mPoints[i] + offset;
                 glVertex3d(a.x, a.y, a.z);
                 glVertex3d(b.x, b.y, b.z);
             }
@@ -383,7 +383,7 @@ void DemoDebugVisualisationGl::drawGridAndAxes(const visilib::HelperTriangleMesh
 #endif
 }
 
-size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const visilib::HelperTriangleMeshContainer & scene, const std::vector<float> & v0, const std::vector<float> & v1, VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<ShadowDiscontinuityArc>& someArcs)
+size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const visilib::HelperTriangleMeshContainer & scene, const std::vector<float> & v0, const std::vector<float> & v1, VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<ShadowDiscontinuityTrace>& someTraces)
 {
 #ifdef USE_GLUT
 
@@ -490,7 +490,7 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
     }
 
     // the arcs of the shadow mode, by their kind (see DemoDisplayOptions::isShown): none in the region mode
-    DemoDebugVisualisationGl::drawShadowDiscontinuities(someArcs, v0, v1, options);
+    DemoDebugVisualisationGl::drawShadowDiscontinuities(someTraces, v0, v1, options);
 
     if (options.samplingLines)
     {

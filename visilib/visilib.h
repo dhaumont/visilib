@@ -175,7 +175,7 @@ namespace visilib
         bool largeOccluders;                              /**< @brief EXACT_SEQUENTIAL_SOLVER: take first the occluder patches that hide the most silhouette edges, and leave the edges they hide out (see VisibilityLargeOccluderOrdering); combined with the ordering above*/
         size_t largeOccluderMinimumHidden;                /**< @brief The fewest silhouette edges a patch must hide to be taken as a large occluder*/
         size_t largeOccluderMaximumCount;                 /**< @brief The most large occluders taken*/
-        ShadowDiscontinuityMonitor* shadowMonitor;        /**< @brief computeShadowDiscontinuities: a view of the arcs, which another thread may read while the query runs (see ShadowDiscontinuityMonitor); the caller keeps it alive during the query*/
+        ShadowDiscontinuityMonitor* shadowMonitor;        /**< @brief computeShadowDiscontinuities: a view of the discontinuities, whose traces another thread may read while the query runs (see ShadowDiscontinuityMonitor); the caller keeps it alive during the query*/
     };
 
 
@@ -218,7 +218,7 @@ namespace visilib
     traced as a conic arc), in the coordinates of the receiver frame (see ShadowDiscontinuityArc). The configuration is
     used as given, except that the solver runs without early stop, which the extraction needs: the aperture finder or the
     sequential solver, as configuration.solverType says (Monte Carlo traces no arc: the aperture finder runs in its
-    place). With configuration.shadowMonitor, another thread can read the arcs found so far while the query runs. With
+    place). With configuration.shadowMonitor, another thread can read the traces of the discontinuities found so far while the query runs. With
     configuration.enlargedReceiver, the shadows are traced on an enlarged receiver: the receiver polygon only
     gives the plane, and is replaced by a polygon of that plane holding every shadow the occluders cast on it (an
     unbounded shadow is followed ten sizes of the scene away).

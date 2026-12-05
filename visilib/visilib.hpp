@@ -222,7 +222,7 @@ inline VisibilityResult visilib::computeShadowDiscontinuities(GeometryOccluderSe
     if (configuration.shadowMonitor != nullptr)
     {
         // the arcs of a previous query go, even if this one fails before it starts
-        configuration.shadowMonitor->attach(nullptr);
+        configuration.shadowMonitor->clear();
     }
     std::vector<float> receiver;
     if (computeShadowReceiver(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, receiver, configuration))

@@ -146,13 +146,22 @@ namespace visilib
             mEventRegistry.registerHyperplane(anIndex, feature);
         }
 
-        /**@brief Gather the shadow discontinuities of a cell certified visible. The cell must be alive.*/
+        /**@brief Gather the shadow discontinuities of a cell certified visible. The cell must be alive. The traces of its
+        discontinuities are computed once, kept in the cell (like its extremal stabbing lines), and handed to the monitor
+        of the configuration, if any, which shows them without tracing them again.*/
         void addVisibleCell(PluckerPolyhedron<P>* aPolyhedron, PluckerPolytope<P>* aPolytope)
         {
-            if (mShadowExtractor != nullptr)
+            if (mShadowExtractor == nullptr || aPolytope->hasShadowTraces())
             {
-                mShadowExtractor->addVisibleCell(aPolyhedron, aPolytope, mTolerance);
+                return;
             }
+            std::vector<ShadowDiscontinuityTrace> traces;
+            mShadowExtractor->addVisibleCell(aPolyhedron, aPolytope, mTolerance, traces);
+            if (mConfiguration.shadowMonitor != nullptr)
+            {
+                mConfiguration.shadowMonitor->addTraces(traces);
+            }
+            aPolytope->setShadowTraces(std::move(traces));
         }
 
         /**@brief Return the source polygons at the given index */
@@ -370,8 +379,8 @@ namespace visilib
         delete mSilhouetteContainer;
         if (mShadowExtractor != nullptr && mConfiguration.shadowMonitor != nullptr)
         {
-            // a query left half way: the monitor must not read the extractor once it is gone
-            mConfiguration.shadowMonitor->detach(std::vector<ShadowDiscontinuityArc>());
+            // a query left half way: the monitor stops gathering
+            mConfiguration.shadowMonitor->finish(std::vector<ShadowDiscontinuityArc>());
         }
         delete mShadowExtractor;
      }
@@ -581,8 +590,15 @@ namespace visilib
         }
         if (mConfiguration.shadowMonitor != nullptr)
         {
-            // from now on another thread may trace the arcs gathered so far
-            mConfiguration.shadowMonitor->attach(mShadowExtractor);
+            // from now on another thread may read the traces of the cells found so far
+            if (mShadowExtractor != nullptr)
+            {
+                mConfiguration.shadowMonitor->start();
+            }
+            else
+            {
+                mConfiguration.shadowMonitor->clear();
+            }
         }
 
         if (mQueryPolygon[0]->getVertexCount() == 1 && mQueryPolygon[1]->getVertexCount() == 1)
@@ -655,8 +671,8 @@ namespace visilib
             mShadowExtractor->getArcs(mShadowDiscontinuities);
             if (mConfiguration.shadowMonitor != nullptr)
             {
-                // the final arcs; the monitor lets go of the extractor before it is deleted
-                mConfiguration.shadowMonitor->detach(mShadowDiscontinuities);
+                // the final arcs, joined over the cells
+                mConfiguration.shadowMonitor->finish(mShadowDiscontinuities);
             }
             for (const ShadowDiscontinuityArc& arc : mShadowDiscontinuities)
             {

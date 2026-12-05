@@ -183,4 +183,28 @@ namespace visilib
             return result;
         }
     };
+
+    /** @brief The geometric description of a shadow discontinuity, as it is drawn: its trace on the receiver plane as a 3D
+    polyline, with what tells its kind and colour apart. It is computed once from an arc (sampled as toPolyline does: 32
+    points for a conic, its two ends for a segment), and carries none of the family the arc was traced from.*/
+    struct ShadowDiscontinuityTrace
+    {
+        ShadowDiscontinuityArc::Event mEvent = ShadowDiscontinuityArc::VE_OCCLUDER_VERTEX;
+        ShadowDiscontinuityArc::Containment mContainment = ShadowDiscontinuityArc::UNCLASSIFIED;
+        MathVector3d mNormal;                     /**< @brief The normal of the receiver plane, to lift the trace off it towards the light*/
+        std::vector<MathVector3d> mPoints;        /**< @brief The polyline of the trace, on the receiver plane*/
+
+        ShadowDiscontinuityTrace() = default;
+
+        explicit ShadowDiscontinuityTrace(const ShadowDiscontinuityArc& anArc)
+            : mEvent(anArc.mEvent),
+            mContainment(anArc.mContainment),
+            mNormal(anArc.mFrame.getNormal())
+        {
+            for (const MathVector2d& p : anArc.toPolyline(anArc.mType == ShadowDiscontinuityArc::CONIC ? 32 : 2))
+            {
+                mPoints.push_back(anArc.toPoint3D(p));
+            }
+        }
+    };
 }
