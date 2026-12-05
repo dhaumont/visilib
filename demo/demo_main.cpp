@@ -825,7 +825,7 @@ namespace visilibDemo
                 // while the query runs, the pieces of the cells found so far; once it is over, the joined arcs
                 for (const visilib::ShadowDiscontinuityTrace& trace : mShadowTraces)
                 {
-                    (trace.mEvent == visilib::ShadowDiscontinuityArc::EEE ? eee : ve)++;
+                    (trace.mEvent == visilib::ShadowDiscontinuityArc::EEE || trace.mEvent == visilib::ShadowDiscontinuityArc::EE_COPLANAR ? eee : ve)++;
                     internal += trace.mContainment == visilib::ShadowDiscontinuityArc::INTERNAL ? 1 : 0;
                 }
                 ImGui::Text("Shadow arcs");

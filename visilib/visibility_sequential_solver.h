@@ -267,7 +267,7 @@ namespace visilib
                 // the edge the hyperplane carries, for the shadow discontinuities of the cells kept at the end
                 if (VisibilitySolver<P, S>::mQuery->isComputingShadowDiscontinuities())
                 {
-                    VisibilitySolver<P, S>::mQuery->registerOccluderEdge(myPolyhedronFace, a, b, VisibilitySolver<P, S>::isFlatEdge(face, myVisibilitySilhouetteEdge.mEdgeIndex));
+                    VisibilitySolver<P, S>::registerOccluderEdge(myPolyhedronFace, a, b, face, myVisibilitySilhouetteEdge.mEdgeIndex);
                 }
             }
         }

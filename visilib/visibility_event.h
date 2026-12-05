@@ -49,6 +49,21 @@ namespace visilib
         bool mRealEndpoint[2];          /**< @brief Whether each endpoint is a vertex of the geometry, false for the padding of a degenerated polygon*/
         bool mSynthetic;                /**< @brief Whether the edge itself is padding: its points other than the real endpoints are not geometry*/
         bool mFlat = false;             /**< @brief Whether the edge joins two coplanar faces: it is a silhouette for no viewpoint, and makes no event*/
+        MathVector3d mFaceNormals[2];   /**< @brief The normals (not unit) of the faces of an occluder edge*/
+        int mFaceCount = 0;             /**< @brief The number of them: 0 for the edges of the query polygons*/
+
+        /** @brief Whether the plane of normal aNormal (unit) through the edge is the plane of one of its faces*/
+        bool isFacePlane(const MathVector3d& aNormal) const
+        {
+            for (int i = 0; i < mFaceCount; i++)
+            {
+                if (MathVector3d::cross(aNormal, mFaceNormals[i]).getNorm() <= 1e-6 * mFaceNormals[i].getNorm())
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
 
         /** @brief The index (0 or 1) of the real endpoint shared with another feature, -1 if none: the vertex of a VE event.*/
         int getSharedRealEndpoint(const VisibilityFeature& other) const
@@ -104,7 +119,10 @@ namespace visilib
             VE_OCCLUDER_VERTEX, /**< @brief A vertex of an occluder and an edge of the light or of an occluder*/
             EEE,                /**< @brief Three edges, at least two of them occluder edges*/
             DIRECTIONAL,        /**< @brief The rays of a directional light meeting an occluder edge*/
-            POINT_LIGHT         /**< @brief The rays of a point light meeting an occluder edge*/
+            POINT_LIGHT,        /**< @brief The rays of a point light meeting an occluder edge*/
+            EE_COPLANAR         /**< @brief Two coplanar edges with no common vertex (parallel, or crossing outside them) and a third
+                                edge crossing their plane at a point q: the lines of the plane through q meeting both, a pencil
+                                whose trace is a segment (the degenerate case of EEE, the walls of a crack, say)*/
         };
 
         /** @brief What the event separates (the containment function of Teller, see ShadowContainment).*/

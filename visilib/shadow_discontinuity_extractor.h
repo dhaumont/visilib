@@ -56,8 +56,10 @@ namespace visilib
     - two edges sharing a real vertex v: the lines through v meeting the remaining edge (a VE event). The other lines
       meeting both edges lie in their plane, the plane of the light or of a face of an occluder, and are left out.
     - three edges pairwise skew: their transversals (an EEE event).
-    - two coplanar edges with no common vertex: the lines meeting both lie in their plane or go through the point where
-      they cross, outside one of them. Left out.
+    - two coplanar edges with no common vertex (parallel, or crossing outside one of them) and a third edge crossing
+      their plane at q: the lines of the plane through q meeting both (an EE_COPLANAR event, the walls of a crack, say;
+      see addCoplanarEvent). Left out when their plane is that of a face of an occluder (the lines lie in the face), and
+      when two or three of the pairs are coplanar.
 
     The same event is found by every cell along it, possibly through different hyperplanes of the same edge: the free
     ranges are gathered by the edges of the event (the feature ids of the registry) and joined, so that each maximal
@@ -419,16 +421,29 @@ namespace visilib
             {
                 lines[i] = MathPlucker6d(f[i]->mEndpoints[0], f[i]->mEndpoints[1]);
             }
+            int coplanarPairs = 0;
+            int coplanar[2] = { -1, -1 };
             for (int i = 0; i < 3; i++)
             {
                 for (int j = i + 1; j < 3; j++)
                 {
                     if (isCoplanar(lines[i], lines[j]))
                     {
-                        mDegenerateCount++;
-                        return;
+                        coplanarPairs++;
+                        coplanar[0] = i;
+                        coplanar[1] = j;
                     }
                 }
+            }
+            if (coplanarPairs == 1)
+            {
+                addCoplanarEvent(someFeatures, f, coplanar[0], coplanar[1], somePlanes, someFacets);
+                return;
+            }
+            if (coplanarPairs > 1)
+            {
+                mDegenerateCount++;
+                return;
             }
 
             EventKey key = { double(ShadowDiscontinuityArc::EEE), double(someFeatures[0]), double(someFeatures[1]), double(someFeatures[2]) };
@@ -448,6 +463,135 @@ namespace visilib
                 iter = mEvents.insert(std::make_pair(key, record)).first;
             }
             addFreeRanges(iter->second, somePlanes, someFacets, true);
+        }
+
+        /** @brief The event of two coplanar edges i and j with no common vertex, and a third edge k crossing their plane P.
+
+        The lines meeting the three lines lie in P through the point q where k crosses it, or go through the point where
+        the lines of i and j cross (at infinity when they are parallel). The second set misses the light or the receiver
+        in the cases met (the walls of a crack): only the first one is kept, the pencil of the lines of P through q
+        meeting both segments. Seen from q, each segment covers an arc of directions (modulo pi): the pencil is spanned
+        by their intersection, one or two arcs, each one carried on segment i. Its ranges are left unclassified. A plane
+        of a face of an occluder along i or j (the two edges of a wall) is left out: its lines lie in the face.*/
+        void addCoplanarEvent(const std::vector<size_t>& someFeatures, const VisibilityFeature* const f[3], int i, int j, const EventPlane somePlanes[3], const std::vector<ShadowCellFacet>& someFacets)
+        {
+            const int k = 3 - i - j;
+            const MathVector3d& ai = f[i]->mEndpoints[0];
+            const MathVector3d di = f[i]->mEndpoints[1] - ai;
+            const MathVector3d& aj = f[j]->mEndpoints[0];
+            const MathVector3d dj = f[j]->mEndpoints[1] - aj;
+            const MathVector3d& ak = f[k]->mEndpoints[0];
+            const MathVector3d dk = f[k]->mEndpoints[1] - ak;
+
+            // the normal of P: from the two directions, or from one of them and the offset when they are parallel
+            MathVector3d n = MathVector3d::cross(di, dj);
+            const MathVector3d n2 = MathVector3d::cross(di, aj - ai);
+            if (n2.getSquaredNorm() > n.getSquaredNorm())
+            {
+                n = n2;
+            }
+            const double nn = n.getNorm();
+            const double scale = std::max(di.getNorm(), std::max(dj.getNorm(), dk.getNorm()));
+            if (!(nn > 0.0) || !(scale > 0.0))
+            {
+                mDegenerateCount++;
+                return;
+            }
+            n = n * (1.0 / nn);
+            if (f[i]->isFacePlane(n) || f[j]->isFacePlane(n))
+            {
+                return; // the plane of a face of an occluder: the lines lie in the face, as for VE events
+            }
+
+            // q: k crossing P strictly inside its segment
+            const double nd = n.dot(dk);
+            if (!(std::fabs(nd) > 1e-9 * dk.getNorm()))
+            {
+                mDegenerateCount++; // k parallel to P, or in it
+                return;
+            }
+            const double t = n.dot(ai - ak) / nd;
+            if (!(t > 1e-9) || !(t < 1.0 - 1e-9))
+            {
+                return; // k crosses the plane outside its segment: no line meets the three segments there
+            }
+            const MathVector3d q = ak + dk * t;
+
+            // the directions from q in P: angles in the frame (u, v) of P, modulo pi
+            const MathVector3d u = di * (1.0 / di.getNorm());
+            const MathVector3d v = MathVector3d::cross(n, u);
+            auto angle = [&](const MathVector3d& x) { const MathVector3d w = x - q; return std::atan2(w.dot(v), w.dot(u)); };
+            auto arc = [&](const MathVector3d& a, const MathVector3d& b, double& start, double& length) -> bool
+            {
+                const MathVector3d wa = a - q;
+                const MathVector3d wb = b - q;
+                const double cross = MathVector3d::cross(wa, wb).dot(n);
+                const double reach = wa.getNorm() * wb.getNorm();
+                if (!(std::fabs(cross) > 1e-12 * reach) && wa.dot(wb) > 0.0)
+                {
+                    return false; // q on the line of the segment, outside it
+                }
+                length = std::atan2(cross, wa.dot(wb));
+                start = angle(a);
+                if (length < 0.0)
+                {
+                    start += length;
+                    length = -length;
+                }
+                return length < M_PI - 1e-12; // q on the segment itself: the edges touch, left out
+            };
+            double si, li, sj, lj;
+            if (!arc(f[i]->mEndpoints[0], f[i]->mEndpoints[1], si, li) || !arc(f[j]->mEndpoints[0], f[j]->mEndpoints[1], sj, lj))
+            {
+                mDegenerateCount++;
+                return;
+            }
+
+            // the arc of j relative to the start of the arc of i, modulo pi: it meets [0, li] once or twice
+            double delta = std::fmod(sj - si, M_PI);
+            if (delta < 0.0)
+            {
+                delta += M_PI;
+            }
+            std::vector<std::pair<double, double>> pieces;
+            for (double offset : { delta, delta - M_PI })
+            {
+                const double lo = std::max(0.0, offset);
+                const double hi = std::min(li, offset + lj);
+                if (hi - lo > 1e-9)
+                {
+                    pieces.push_back(std::make_pair(lo, hi));
+                }
+            }
+
+            // the point of segment i in the direction si + theta from q
+            auto onSegmentI = [&](double theta) -> MathVector3d
+            {
+                const MathVector3d w = u * std::cos(si + theta) + v * std::sin(si + theta);
+                const double den = MathVector3d::cross(w, di).dot(n);
+                double s = std::fabs(den) > 0.0 ? MathVector3d::cross(w, q - ai).dot(n) / den : 0.0;
+                s = std::min(1.0, std::max(0.0, s));
+                return ai + di * s;
+            };
+
+            for (size_t piece = 0; piece < pieces.size(); piece++)
+            {
+                EventKey key = { double(ShadowDiscontinuityArc::EE_COPLANAR), double(someFeatures[0]), double(someFeatures[1]), double(someFeatures[2]), double(piece) };
+                auto iter = mEvents.find(key);
+                if (iter == mEvents.end())
+                {
+                    EventRecord record;
+                    record.mEvent = ShadowDiscontinuityArc::EE_COPLANAR;
+                    if (!record.mFamily.buildVertexPencil(q, onSegmentI(pieces[piece].first), onSegmentI(pieces[piece].second), mOrientation))
+                    {
+                        mDegenerateCount++;
+                        continue;
+                    }
+                    record.mEdges = { f[i]->mEndpoints[0], f[i]->mEndpoints[1], f[j]->mEndpoints[0], f[j]->mEndpoints[1], f[k]->mEndpoints[0], f[k]->mEndpoints[1] };
+                    iter = mEvents.insert(std::make_pair(key, record)).first;
+                }
+                addFreeRanges(iter->second, somePlanes, someFacets, false);
+            }
         }
 
         /** @brief Add the free ranges of the event in the cell, and classify the event from a line L of them.
@@ -642,10 +786,11 @@ namespace visilib
 
         static bool isCoplanar(const MathPlucker6d& a, const MathPlucker6d& b)
         {
-            // the Klein form vanishes for lines meeting or parallel, relative to the length of the directions and the size of the moments
+            /* the Klein form vanishes for lines meeting or parallel, relative to the length of the directions and the size of
+            the moments. The edges come from float coordinates: two parallel edges of a rotated model give about 1e-10 */
             const double scale = a.getDirection().getNorm() * b.getLocation().getNorm() + a.getLocation().getNorm() * b.getDirection().getNorm()
                 + a.getDirection().getNorm() * b.getDirection().getNorm();
-            return std::fabs(a.dot(b)) <= 1e-12 * scale;
+            return std::fabs(a.dot(b)) <= 1e-6 * scale;
         }
 
         bool traceArc(const EventRecord& aRecord, double t0, double t1, ShadowDiscontinuityArc& arc) const

@@ -49,7 +49,8 @@ namespace visilibDemo
         /* Whether a discontinuity of this event and containment is drawn with these options. */
         bool isShown(visilib::ShadowDiscontinuityArc::Event anEvent, visilib::ShadowDiscontinuityArc::Containment aContainment) const
         {
-            const bool eee = anEvent == visilib::ShadowDiscontinuityArc::EEE;
+            // the coplanar pencil is a degenerate EEE event, shown with them
+            const bool eee = anEvent == visilib::ShadowDiscontinuityArc::EEE || anEvent == visilib::ShadowDiscontinuityArc::EE_COPLANAR;
             if (eee ? !shadowEEE : !shadowVE)
             {
                 return false;

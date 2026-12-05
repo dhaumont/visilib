@@ -66,6 +66,7 @@ namespace
         case ShadowDiscontinuityArc::EEE: return "EEE";
         case ShadowDiscontinuityArc::DIRECTIONAL: return "DIRECTIONAL";
         case ShadowDiscontinuityArc::POINT_LIGHT: return "POINT_LIGHT";
+        case ShadowDiscontinuityArc::EE_COPLANAR: return "EE_COPLANAR";
         }
         return "?";
     }
@@ -897,13 +898,17 @@ namespace
     };
 
     bool replayShadowCase(const std::string& aPath, VisibilityExactQueryConfiguration::SolverType aSolver, bool aRejectUselessEdges,
-                          bool aLargeOccluders, double aBudget, ShadowReplay& aReplay)
+                          bool aLargeOccluders, double aBudget, ShadowReplay& aReplay, float aLightSize = -1.0f)
     {
         DemoConfiguration c;
         c.readConfig(aPath);
         if (!c.isShadowDiscontinuity())
         {
             return false;
+        }
+        if (aLightSize > 0.0f)
+        {
+            c.scaling0 = aLightSize; // the size of the light, in place of the one of the file
         }
         HelperTriangleMeshContainer* meshContainer = DemoHelper::createLightingScene(c);
         if (meshContainer == nullptr)
@@ -1009,6 +1014,86 @@ namespace
     }
 }
 
+namespace
+{
+    /* Two cubes side by side with a thin crack between them (width 0.00454, depth 0.454), lit from above: the lines
+    through the crack lean on the top edge of one cube and the bottom edge of the other, two parallel edges, and on an
+    edge of the light. Once the light is wider than the crack lets through, the band of light under the crack is bounded
+    by those lines, at y = +-0.00423 on the receiver: two parallel lines along the crack, for every size of the light.
+    Each line is the pencil of its coplanar pair (EE_COPLANAR), and needs the top edges of both cubes as silhouette edges.
+    Light sizes 0.023 and 0.036: on either side of the width that limits the band. */
+    bool checkCrackedCubes(std::string& message)
+    {
+        const std::string path = DemoHelper::testCaseFolder()
+            + "/shadow__degenerate_cracked_cubes__oc0_0_0_1_135__l4_0_154__st0_0_1__rc4_0_459_0__oh0_196__sequential.json";
+        const double edge = 0.00423;   // the lines of the band on the receiver
+        const double tolerance = 1e-4;
+        const double halfLength = 0.2; // the part of the crack checked, away from the ends of the cubes
+        bool ok = true;
+        for (float size : { 0.023f, 0.036f })
+        {
+            for (VisibilityExactQueryConfiguration::SolverType solver : { VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER, VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER })
+            {
+                const char* name = solver == VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER ? "aperture finder" : "sequential";
+                ShadowReplay replay;
+                if (!replayShadowCase(path, solver, true, false, 60.0, replay, size))
+                {
+                    message += "cracked cubes: case file missing\n";
+                    return false;
+                }
+
+                // the arcs along the crack (x), near it: their y and their range of x
+                struct Piece { double y, x0, x1; };
+                std::vector<Piece> pieces;
+                for (const ShadowDiscontinuityArc& arc : replay.arcs)
+                {
+                    const MathVector3d a = arc.toPoint3D(arc.mEndpoints[0]);
+                    const MathVector3d b = arc.toPoint3D(arc.mEndpoints[1]);
+                    if (std::fabs(a.y) < 0.03 && std::fabs(b.y) < 0.03 && std::fabs(b.x - a.x) > 4.0 * std::fabs(b.y - a.y))
+                    {
+                        pieces.push_back(Piece{ 0.5 * (a.y + b.y), std::min(a.x, b.x), std::max(a.x, b.x) });
+                    }
+                }
+
+                // both lines covered along the crack
+                int missing = 0;
+                for (double sign : { -1.0, 1.0 })
+                {
+                    for (double x = -halfLength; x <= halfLength + 1e-9; x += 0.01)
+                    {
+                        bool covered = false;
+                        for (const Piece& piece : pieces)
+                        {
+                            covered = covered || (std::fabs(piece.y - sign * edge) < tolerance && piece.x0 <= x + 1e-6 && x - 1e-6 <= piece.x1);
+                        }
+                        missing += covered ? 0 : 1;
+                    }
+                }
+                // and nothing outside the band, along the crack
+                int outside = 0;
+                for (const Piece& piece : pieces)
+                {
+                    if (std::fabs(piece.y) > edge + tolerance && piece.x0 < halfLength && piece.x1 > -halfLength)
+                    {
+                        outside++;
+                    }
+                }
+
+                const bool good = !replay.timedOut && missing == 0 && outside == 0;
+                std::cout << "  cracked cubes, light " << size << ", " << name << ": " << replay.arcs.size() << " arcs, " << missing
+                          << " points of the band edges missing, " << outside << " arcs outside the band" << (replay.timedOut ? " (TIMEOUT)" : "")
+                          << (good ? " OK" : " FAILED") << std::endl;
+                if (!good)
+                {
+                    message += std::string("cracked cubes: light ") + std::to_string(size) + ", " + name + ": the band under the crack is wrong\n";
+                    ok = false;
+                }
+            }
+        }
+        return ok;
+    }
+}
+
 bool ShadowDiscontinuityTest(std::string& message)
 {
     const ShadowCase cases[] =
@@ -1063,6 +1148,7 @@ bool ShadowDiscontinuityTest(std::string& message)
 
     ok = checkDirectionalReceiverSize(message) && ok;
     ok = checkUselessEdgeRejection(message) && ok;
+    ok = checkCrackedCubes(message) && ok;
 
     for (DemoConfiguration::SCENE_TYPE scene : { DemoConfiguration::SLOT_OFF_AXIS_01, DemoConfiguration::NOISY_CUBE })
     {

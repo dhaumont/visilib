@@ -67,20 +67,39 @@ namespace visilib
         where the neighbour is found from the face.*/
         static bool isFlatEdge(const SilhouetteMeshFace* aFace, size_t anEdgeIndex)
         {
-            const int neighbour = aFace->getNeighbours(anEdgeIndex);
-            if (neighbour < 0)
+            MathVector3d normals[2];
+            if (getEdgeFaceNormals(aFace, anEdgeIndex, normals) < 2)
             {
                 return false;
             }
-            const SilhouetteMeshFace* other = aFace - aFace->getFaceIndex() + neighbour;
+            return MathVector3d::cross(normals[0], normals[1]).getNorm() <= 1e-6 * normals[0].getNorm() * normals[1].getNorm();
+        }
+
+        /** @brief The normals (not unit) of the faces along the edge anEdgeIndex of aFace: aFace, then its neighbour across
+        the edge if it has one. Returns their number.*/
+        static int getEdgeFaceNormals(const SilhouetteMeshFace* aFace, size_t anEdgeIndex, MathVector3d someNormals[2])
+        {
             auto normal = [](const SilhouetteMeshFace* f)
             {
                 const MathVector3d v0 = convert<MathVector3d>(f->getVertex(0));
                 return MathVector3d::cross(convert<MathVector3d>(f->getVertex(1)) - v0, convert<MathVector3d>(f->getVertex(2)) - v0);
             };
-            const MathVector3d n0 = normal(aFace);
-            const MathVector3d n1 = normal(other);
-            return MathVector3d::cross(n0, n1).getNorm() <= 1e-6 * n0.getNorm() * n1.getNorm();
+            someNormals[0] = normal(aFace);
+            const int neighbour = aFace->getNeighbours(anEdgeIndex);
+            if (neighbour < 0)
+            {
+                return 1;
+            }
+            someNormals[1] = normal(aFace - aFace->getFaceIndex() + neighbour);
+            return 2;
+        }
+
+        /** @brief Record, for the shadow discontinuities, that the hyperplane anIndex carries the edge [a, b] of aFace*/
+        void registerOccluderEdge(size_t anIndex, const MathVector3d& a, const MathVector3d& b, const SilhouetteMeshFace* aFace, size_t anEdgeIndex)
+        {
+            MathVector3d normals[2];
+            const int count = getEdgeFaceNormals(aFace, anEdgeIndex, normals);
+            mQuery->registerOccluderEdge(anIndex, a, b, isFlatEdge(aFace, anEdgeIndex), normals, count);
         }
 
         VisibilityExactQuery_<P, S>* mQuery;

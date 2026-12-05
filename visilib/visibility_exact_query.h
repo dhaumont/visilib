@@ -129,8 +129,9 @@ namespace visilib
             return mShadowExtractor != nullptr;
         }
 
-        /**@brief Record that the hyperplane anIndex of the polyhedron carries the occluder edge [a, b], aFlat when it joins two coplanar faces*/
-        void registerOccluderEdge(size_t anIndex, const MathVector3d& a, const MathVector3d& b, bool aFlat)
+        /**@brief Record that the hyperplane anIndex of the polyhedron carries the occluder edge [a, b], aFlat when it joins
+        two coplanar faces; someNormals are the normals of its aFaceCount faces (one or two)*/
+        void registerOccluderEdge(size_t anIndex, const MathVector3d& a, const MathVector3d& b, bool aFlat, const MathVector3d* someNormals, int aFaceCount)
         {
             if (mShadowExtractor == nullptr)
             {
@@ -144,6 +145,11 @@ namespace visilib
             feature.mRealEndpoint[1] = true;
             feature.mSynthetic = false;
             feature.mFlat = aFlat;
+            feature.mFaceCount = aFaceCount;
+            for (int i = 0; i < aFaceCount && i < 2; i++)
+            {
+                feature.mFaceNormals[i] = someNormals[i];
+            }
             mEventRegistry.registerHyperplane(anIndex, feature);
         }
 
