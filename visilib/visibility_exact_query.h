@@ -20,6 +20,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 #include <random>
@@ -274,6 +275,12 @@ namespace visilib
         }
         bool isOccluded(PluckerPolytope<P> * polytope, PluckerPolyhedron<P>* polyhedron, const std::vector <Silhouette*> & silhouettes, const std::vector<P> & polytopeLines);
 
+        /**@brief Whether no line of the cell meets the segment of the silhouette edge, so that splitting the cell with it is
+        useless (Charneau, Aveneau and Fuchs 2007, Fig. 3; see MathGeometry::isEdgeRejectedByCell). Counted as
+        EDGE_CELL_REJECTED_COUNT. Always false with rejectUselessEdges off, and for the point and the directional
+        lights, whose cells live in a family of lines rather than in the general space.*/
+        bool isEdgeUselessForCell(const SilhouetteEdge& anEdge, PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* aPolyhedron);
+
         /**@brief Return the configuration the query is running with */
         const VisibilityExactQueryConfiguration& getConfiguration() const
         {
@@ -340,6 +347,17 @@ namespace visilib
 
         /**@brief Build mEdgeOrder from the occluder ordering of the configuration (nothing for the default one)*/
         void buildApertureFinderEdgeOrder();
+
+        /** @brief The lines from the vertices of the source, and from those of the receiver, through the two endpoints of
+        an edge, oriented as the lines of the query (see isEdgeUselessForCell). A side is empty when the edge touches or
+        crosses the plane of that polygon.*/
+        struct EdgeGenerators
+        {
+            std::vector<P> source;
+            std::vector<P> receiver;
+        };
+        std::map<std::pair<const SilhouetteMeshFace*, size_t>, EdgeGenerators> mEdgeGenerators; /**< @brief Per edge, computed once a query*/
+        void buildEdgeGenerators(const MathVector3d& a, const MathVector3d& b, EdgeGenerators& someGenerators) const;
         /** @brief The links between the silhouettes and the polytopes*/
     //    std::unordered_map<PluckerPolytope<P>*, std::unordered_set<VisibilitySilhouette*>> mPolytopeToSilhouetteDictionary;
     };
@@ -649,6 +667,7 @@ namespace visilib
 
             // the order the aperture finder tries the edges in, from the occluder ordering of the configuration
             mEdgeOrder.clear();
+            mEdgeGenerators.clear();
             if (mConfiguration.solverType == VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER)
             {
                 buildApertureFinderEdgeOrder();
@@ -760,6 +779,79 @@ namespace visilib
         VisibilityOrderingContext context{ getQueryPolygon(0), getQueryPolygon(1), MathGeometry::getGravityCenter(*getQueryPolygon(0)), MathGeometry::getGravityCenter(*getQueryPolygon(1)) };
         context.storage = nullptr;
         buildEdgeOrder(mSilhouetteContainer->getSilhouettes(), *ordering, context, mEdgeOrder);
+    }
+
+    template<class P, class S>
+    void VisibilityExactQuery_<P, S>::buildEdgeGenerators(const MathVector3d& a, const MathVector3d& b, EdgeGenerators& someGenerators) const
+    {
+        /* Each polygon lies on the positive side of the plane of the other (see createInitialPolygons), and the lines of
+        the query run from the source to the receiver. A line through the source and a point e of the edge is oriented
+        source to e when e is on the side of the receiver, e to source when it is behind the source; a line through the
+        receiver and e, e to receiver when e is on the side of the source, receiver to e when it is beyond the receiver.*/
+        auto side = [&](const GeometryConvexPolygon& aPolygon, bool isSource, std::vector<P>& someLines)
+        {
+            const MathPlane3d& plane = aPolygon.getPlane();
+            const double margin = MathArithmetic<double>::Tolerance();
+            const double da = plane.dot(a);
+            const double db = plane.dot(b);
+            int sign = 0;
+            if (da > margin && db > margin)
+            {
+                sign = 1;
+            }
+            else if (da < -margin && db < -margin)
+            {
+                sign = -1;
+            }
+            else
+            {
+                return; // the edge touches or crosses the plane: no hull of lines through both
+            }
+            for (size_t i = 0; i < aPolygon.getVertexCount(); i++)
+            {
+                const MathVector3d v = convert<MathVector3d>(aPolygon.getVertex(i));
+                for (const MathVector3d& e : { a, b })
+                {
+                    const bool fromVertex = isSource ? sign > 0 : sign < 0;
+                    const P line = fromVertex ? P(v, e) : P(e, v);
+                    someLines.push_back(mNormalization.normalizePoint(line));
+                }
+            }
+        };
+        side(*mQueryPolygon[0], true, someGenerators.source);
+        side(*mQueryPolygon[1], false, someGenerators.receiver);
+    }
+
+    template<class P, class S>
+    bool VisibilityExactQuery_<P, S>::isEdgeUselessForCell(const SilhouetteEdge& anEdge, PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* aPolyhedron)
+    {
+        if constexpr (MathPluckerCellTraits<P>::cAllLinesReal)
+        {
+            return false;
+        }
+        else
+        {
+            if (!mConfiguration.rejectUselessEdges || anEdge.mFace == nullptr)
+            {
+                return false;
+            }
+            const std::pair<const SilhouetteMeshFace*, size_t> key(anEdge.mFace, anEdge.mEdgeIndex);
+            auto it = mEdgeGenerators.find(key);
+            if (it == mEdgeGenerators.end())
+            {
+                const MathVector2i ends = anEdge.mFace->getEdge(anEdge.mEdgeIndex);
+                EdgeGenerators generators;
+                buildEdgeGenerators(convert<MathVector3d>(anEdge.mFace->getVertex(ends.x)), convert<MathVector3d>(anEdge.mFace->getVertex(ends.y)), generators);
+                it = mEdgeGenerators.emplace(key, std::move(generators)).first;
+            }
+            if (MathGeometry::isEdgeRejectedByCell<P, S>(it->second.source, aPolytope, aPolyhedron, mTolerance)
+                || MathGeometry::isEdgeRejectedByCell<P, S>(it->second.receiver, aPolytope, aPolyhedron, mTolerance))
+            {
+                getStatistic()->inc(EDGE_CELL_REJECTED_COUNT);
+                return true;
+            }
+            return false;
+        }
     }
 
     template<class P, class S>

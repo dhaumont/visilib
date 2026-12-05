@@ -113,6 +113,9 @@ namespace visilib
         VisibilityLargeOccluderOrdering).*/
         LARGE_OCCLUDER_COUNT,
         HIDDEN_EDGE_DROPPED_COUNT,
+        /** @brief The edges a cell was not split with, because none of its lines meets them: the lines from the source
+        (or the receiver) through the edge all lie beyond one facet of the cell (Charneau et al., Fig. 3).*/
+        EDGE_CELL_REJECTED_COUNT,
         COUNTER_LAST
     };
 
@@ -298,6 +301,7 @@ namespace visilib
             counts["Shadow indeterminate arcs"] = mCounts[SHADOW_INDETERMINATE_COUNT];
             counts["Large occluders"] = mCounts[LARGE_OCCLUDER_COUNT];
             counts["Hidden edges dropped"] = mCounts[HIDDEN_EDGE_DROPPED_COUNT];
+            counts["Rejected edges"] = mCounts[EDGE_CELL_REJECTED_COUNT];
         }
 
         /**@brief The real valued statistics, of which only the smallest seen is kept
@@ -333,6 +337,11 @@ namespace visilib
                       << " (in cell " << mCounts[REPRESENTATIVE_LINE_DIRECT_COUNT]
                       << ", walked " << mCounts[REPRESENTATIVE_LINE_WALKED_COUNT]
                       << ", refused " << mCounts[REPRESENTATIVE_LINE_REJECTED_COUNT] << ")]" << std::endl;
+
+            if (mCounts[EDGE_CELL_REJECTED_COUNT])
+            {
+                std::cout << "  [Rejected edges: " << mCounts[EDGE_CELL_REJECTED_COUNT] << "]" << std::endl;
+            }
 
             if (mCounts[SILHOUETTE_FACE_REJECTED_COUNT] || mCounts[SILHOUETTE_EDGE_DROPPED_COUNT] || mCounts[POLYTOPE_SHADOW_BLOCKED_COUNT])
             {

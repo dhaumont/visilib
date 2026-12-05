@@ -234,6 +234,14 @@ namespace visilib
             {
                 HelperScopedTimer timer(VisibilitySolver<P, S>::mQuery->getStatistic(), OCCLUDER_TREATMENT);
                 intersect = MathGeometry::isEdgeInsidePolytope(a, b, aPolytope, VisibilitySolver<P, S>::mQuery->getApproximateNormal(), myPolyhedron, mTolerance);
+                /* The hyperplane of the edge holds every line through its supporting line, and may cut the cell where
+                no line of the cell meets the segment itself (an edge hidden behind an occluder already subtracted): the
+                lines from the source and the receiver through the edge are then all beyond one facet of the cell, and
+                the edge is set aside as one that does not cross it. */
+                if (intersect && VisibilitySolver<P, S>::mQuery->isEdgeUselessForCell(myVisibilitySilhouetteEdge, aPolytope, myPolyhedron))
+                {
+                    intersect = false;
+                }
             }
             if (intersect)
             {

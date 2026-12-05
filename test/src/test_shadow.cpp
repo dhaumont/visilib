@@ -29,6 +29,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <cmath>
 #include <thread>
 #include <atomic>
+#include <chrono>
+#include <iomanip>
 
 #include "visilib.h"
 #include "visibility_event.h"
@@ -880,6 +882,133 @@ namespace
     }
 }
 
+namespace
+{
+    /* A case file of the shadow mode replayed as the demo runs it: the lighting scene, the light sphere centred on the
+    occluders, and the configuration of the interface (see makeQueryConfiguration in demo_main.cpp). */
+    struct ShadowReplay
+    {
+        VisibilityResult result = UNKNOWN;
+        std::vector<ShadowDiscontinuityArc> arcs;
+        int splits = 0;
+        int rejected = 0;
+        double seconds = 0.0;
+        bool timedOut = false;
+    };
+
+    bool replayShadowCase(const std::string& aPath, VisibilityExactQueryConfiguration::SolverType aSolver, bool aRejectUselessEdges,
+                          bool aLargeOccluders, double aBudget, ShadowReplay& aReplay)
+    {
+        DemoConfiguration c;
+        c.readConfig(aPath);
+        if (!c.isShadowDiscontinuity())
+        {
+            return false;
+        }
+        HelperTriangleMeshContainer* meshContainer = DemoHelper::createLightingScene(c);
+        if (meshContainer == nullptr)
+        {
+            return false;
+        }
+        GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
+        float zMin = 0.0f, zMax = 0.0f;
+        DemoHelper::getHeightRange(meshContainer, zMin, zMax);
+        std::vector<float> v0, v1;
+        DemoHelper::generateLightingQuery(c, v0, v1, 0.5f * (zMin + zMax));
+
+        VisibilityExactQueryConfiguration config;
+        config.silhouetteOptimization = c.silhouetteOptimisation;
+        config.normalization = c.normalization;
+        config.lightType = c.getLightType();
+        config.precision = c.precisionType;
+        config.solverType = aSolver;
+        config.occluderOrdering = c.occluderOrdering;
+        config.largeOccluders = aLargeOccluders;
+        config.detectApertureOnly = false;
+        config.tolerance = c.tolerance;
+        config.confidenceValue = c.confidenceValue;
+        config.enlargedReceiver = c.enlargedReceiver;
+        config.minimumNormalizedApertureSize = c.getNormalizedMinimumApertureSize();
+        config.rejectUselessEdges = aRejectUselessEdges;
+
+        HelperVisualDebugger debugger;
+        debugger.getTimeout().setMaximumDuration(aBudget);
+        debugger.setDisplayStatistics(false);
+        const auto start = std::chrono::steady_clock::now();
+        aReplay.result = computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, aReplay.arcs, config, &debugger);
+        aReplay.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        aReplay.splits = debugger.getCounters()["Splits"];
+        aReplay.rejected = debugger.getCounters()["Rejected edges"];
+        aReplay.timedOut = debugger.getTimeout().isOver();
+        delete occluderSet;
+        delete meshContainer;
+        return true;
+    }
+
+    /* MODEL_GLASSES on its table, lit from above, the table taken first by the ordering: the glasses are hidden behind
+    it, and none of their edges meets a line of the cells left around the table. Their hyperplanes cut those cells all
+    the same; the rejection test of Charneau et al. (Fig. 3) keeps them whole. With and without it, both solvers must
+    give the same answer and the same arcs, and the test must spare splits. */
+    bool checkUselessEdgeRejection(std::string& message)
+    {
+        const std::string path = DemoHelper::testCaseFolder()
+            + "/shadow__model_glasses__oc0_785398__1_5708_0_1__l4_0_01__st0_0_1__rc4_0_549_0__oh0_07__enl1__ord3.json";
+        const double budget = 120.0;
+        bool ok = true;
+        struct Run
+        {
+            const char* name;
+            VisibilityExactQueryConfiguration::SolverType solver;
+            bool large;
+        };
+        const Run runs[] =
+        {
+            { "aperture finder", VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER, false },
+            { "sequential", VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER, false },
+            { "sequential, large occluders", VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER, true },
+        };
+        for (const Run& run : runs)
+        {
+            ShadowReplay with, without;
+            if (!replayShadowCase(path, run.solver, true, run.large, budget, with) || !replayShadowCase(path, run.solver, false, run.large, budget, without))
+            {
+                message += "useless edge rejection: case file missing\n";
+                return false;
+            }
+            std::cout << "  glasses, " << run.name << ": with the rejection " << with.splits << " splits, " << with.rejected << " edges rejected, "
+                      << std::fixed << std::setprecision(2) << with.seconds << "s" << (with.timedOut ? " (TIMEOUT)" : "") << ", " << with.arcs.size()
+                      << " arcs; without " << without.splits << " splits, " << without.seconds << "s" << (without.timedOut ? " (TIMEOUT)" : "")
+                      << ", " << without.arcs.size() << " arcs" << std::defaultfloat;
+            if (with.timedOut)
+            {
+                std::cout << " FAILED" << std::endl;
+                message += std::string("useless edge rejection: ") + run.name + " over budget with the rejection\n";
+                ok = false;
+                continue;
+            }
+            if (without.timedOut)
+            {
+                std::cout << " OK (not compared: over budget without)" << std::endl;
+                continue;
+            }
+            const bool same = with.result == without.result && coversTraces(with.arcs, without.arcs, 1e-5) && coversTraces(without.arcs, with.arcs, 1e-5);
+            const bool fewer = with.splits <= without.splits;
+            std::cout << (same && fewer ? " OK" : " FAILED") << std::endl;
+            if (!same)
+            {
+                message += std::string("useless edge rejection: ") + run.name + " changes the answer or the arcs\n";
+                ok = false;
+            }
+            if (!fewer)
+            {
+                message += std::string("useless edge rejection: ") + run.name + " splits more with the rejection\n";
+                ok = false;
+            }
+        }
+        return ok;
+    }
+}
+
 bool ShadowDiscontinuityTest(std::string& message)
 {
     const ShadowCase cases[] =
@@ -933,6 +1062,7 @@ bool ShadowDiscontinuityTest(std::string& message)
     }
 
     ok = checkDirectionalReceiverSize(message) && ok;
+    ok = checkUselessEdgeRejection(message) && ok;
 
     for (DemoConfiguration::SCENE_TYPE scene : { DemoConfiguration::SLOT_OFF_AXIS_01, DemoConfiguration::NOISY_CUBE })
     {

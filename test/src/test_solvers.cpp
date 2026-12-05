@@ -1269,6 +1269,8 @@ namespace
             query.solverType = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
             query.detectApertureOnly = false;
             query.largeOccluders = on != 0;
+            // what the large occluders save on their own: the rejection of the useless edges (Charneau et al., Fig. 3) would spare most of the same splits
+            query.rejectUselessEdges = false;
             HelperVisualDebugger debugger;
             debugger.getTimeout().setMaximumDuration(60.0);
             debugger.setDisplayStatistics(false);

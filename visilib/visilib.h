@@ -111,6 +111,7 @@ namespace visilib
             orderingSeed = 0;
             customOccluderOrdering = nullptr;
             largeOccluders = false;
+            rejectUselessEdges = true;
             largeOccluderMinimumHidden = 2;
             largeOccluderMaximumCount = 64;
             shadowMonitor = nullptr;
@@ -140,6 +141,7 @@ namespace visilib
             orderingSeed = other.orderingSeed;
             customOccluderOrdering = other.customOccluderOrdering;
             largeOccluders = other.largeOccluders;
+            rejectUselessEdges = other.rejectUselessEdges;
             largeOccluderMinimumHidden = other.largeOccluderMinimumHidden;
             largeOccluderMaximumCount = other.largeOccluderMaximumCount;
             shadowMonitor = other.shadowMonitor;
@@ -173,6 +175,7 @@ namespace visilib
         unsigned int orderingSeed;                        /**< @brief The seed of RANDOM_ORDERING*/
         const VisibilityOccluderOrdering* customOccluderOrdering; /**< @brief Both exact solvers: an ordering of the caller, which overrides occluderOrdering when set (the caller keeps it alive during the query)*/
         bool largeOccluders;                              /**< @brief EXACT_SEQUENTIAL_SOLVER only (the aperture finder ignores it): take first the occluder patches that hide the most silhouette edges, and leave the edges they hide out (see VisibilityLargeOccluderOrdering); combined with the ordering above*/
+        bool rejectUselessEdges;                          /**< @brief Both exact solvers, area light: an edge does not split a cell none of whose lines meets it, which the lines from the source (or the receiver) through the edge prove by all lying beyond one facet of the cell (Charneau et al. 2007, Fig. 3). On by default; off only to measure what it saves*/
         size_t largeOccluderMinimumHidden;                /**< @brief The fewest silhouette edges a patch must hide to be taken as a large occluder*/
         size_t largeOccluderMaximumCount;                 /**< @brief The most large occluders taken*/
         ShadowDiscontinuityMonitor* shadowMonitor;        /**< @brief computeShadowDiscontinuities: a view of the discontinuities, whose traces another thread may read while the query runs (see ShadowDiscontinuityMonitor); the caller keeps it alive during the query*/

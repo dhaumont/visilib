@@ -553,7 +553,9 @@ namespace visilib
                 P myHyperplane = aPolyhedron->get(myPolyhedronFace);
                 auto myResult = MathPredicates::getRelativePosition(aPolytope, aPolyhedron, myHyperplane, mTolerance, myPolyhedronFace);
                 V_TRACE("facet " << myPolyhedronFace << ": " << myResult);
-                if (myResult == ON_BOTH_SIDES)
+                /* A hyperplane across the cell whose segment no line of the cell meets (Charneau et al., Fig. 3) does not
+                make it straddle the occluder: the lines of the cell all miss the edge, as they miss those it lies beside. */
+                if (myResult == ON_BOTH_SIDES && !VisibilitySolver<P, S>::mQuery->isEdgeUselessForCell(myEdge, aPolytope, aPolyhedron))
                 {
                     straddled = true;
                     break;
@@ -663,6 +665,13 @@ namespace visilib
 
                 PluckerPolytope<P> *myPolytopeToSplit = complex->getPolytope(workingArray[i]);
                 V_TRACE("Split  " << myPolytopeToSplit);
+
+                /* No line of the cell meets the segment (Charneau et al., Fig. 3): its hyperplane may cut the cell, the
+                cut separates nothing the occluder changes. The cell is left whole for the next edge. */
+                if (VisibilitySolver<P, S>::mQuery->isEdgeUselessForCell(myVisibilitySilhouetteEdge, myPolytopeToSplit, myPolyhedron))
+                {
+                    continue;
+                }
          
                 PluckerPolytope<P> *myPolytopeLeft = new PluckerPolytope<P>();
                 PluckerPolytope<P> *myPolytopeRight = new PluckerPolytope<P>();

@@ -267,6 +267,16 @@ namespace visilib
         template<class P, class S>
         bool static isEdgeInsidePolytope(const MathVector3d& a, const MathVector3d& b, PluckerPolytope<P>* aPolytope, const MathVector3d& approximateNormal, PluckerPolyhedron<P>* polyhedron, const S & tolerance);
 
+        /** @brief Whether no line of a cell can meet an occluder edge (Charneau, Aveneau and Fuchs 2007, Fig. 3)
+
+        someGenerators are the lines from the vertices of a query polygon through the two endpoints of the edge, oriented
+        as the lines of the query: every line through that polygon and the edge is a positive combination of them. When
+        one facet of the cell has all of them strictly on the side away from the cell, so has every such line, and none
+        of them is in the cell: the edge can split it, but it changes nothing of its lines. A generator within the
+        tolerance of the facet never rejects: the test only spares splits, and keeps any edge it is not sure of.*/
+        template<class P, class S>
+        static bool isEdgeRejectedByCell(const std::vector<P>& someGenerators, PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* polyhedron, const S& tolerance);
+
         template<class S>
         static bool isBoxInsideConvexHull(const MathVector3_<S>& AABBMin, const MathVector3_<S>& AABBMax, const std::vector<MathPlane3_<S> >& convexHullPlanes);
 
@@ -1318,6 +1328,42 @@ namespace visilib
         }
 
         return hasPointInside1 && hasPointInside2;
+    }
+
+    template<class P, class S>
+    bool MathGeometry::isEdgeRejectedByCell(const std::vector<P>& someGenerators, PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* polyhedron, const S& tolerance)
+    {
+        if (someGenerators.empty())
+        {
+            return false;
+        }
+        std::vector<typename PluckerPolytope<P>::CellFacet> facets;
+        bool flat = false;
+        aPolytope->getCellFacets(polyhedron, tolerance, facets, flat);
+        for (const typename PluckerPolytope<P>::CellFacet& facet : facets)
+        {
+            if (facet.sign == 0.0)
+            {
+                continue; // a plane the whole cell lies in has no side away from it
+            }
+            // the cell lies on the negative side when the sign is 1: the generators must all be on the positive one
+            const GeometryPositionType away = facet.sign > 0.0 ? ON_POSITIVE_SIDE : ON_NEGATIVE_SIDE;
+            const P& plane = polyhedron->get(facet.index);
+            bool allAway = true;
+            for (const P& generator : someGenerators)
+            {
+                if (MathPredicates::getVertexPlaneRelativePosition(plane, generator, tolerance) != away)
+                {
+                    allAway = false;
+                    break;
+                }
+            }
+            if (allAway)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     template<class P, class S>
