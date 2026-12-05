@@ -69,9 +69,10 @@ void DemoHelper::generatePolygon(std::vector<float>& v, size_t vertexCount, floa
     }
 }
 
+/* S sits opposite R, so its eta is negated: the same eta turns both polygons the same way about the origin. */
 void DemoHelper::generateRegionQuery(const DemoConfiguration& configuration, std::vector<float>& v0, std::vector<float>& v1)
 {
-    generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi0 - (float)M_PI, configuration.globalScaling, configuration.eta0);
+    generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi0 - (float)M_PI, configuration.globalScaling, -configuration.eta0);
     generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi1, configuration.globalScaling, configuration.eta1);
 }
 

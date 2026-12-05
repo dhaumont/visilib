@@ -515,6 +515,7 @@ namespace visilibDemo
             {
                 requestCompute();
             }
+            drawModeChoice();
             drawStatus();
             if (!mStatusMessage.empty())
                 ImGui::TextWrapped("%s", mStatusMessage.c_str());
@@ -531,8 +532,8 @@ namespace visilibDemo
             ImGui::GetWindowDrawList()->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), ImGui::GetColorU32(ImGui::IsItemActive() ? ImGuiCol_SeparatorActive : ImGuiCol_Separator), 2.0f);
         }
 
-        /* The mode, the minimum aperture, and Monte Carlo with its confidence. */
-        void drawMode()
+        /* The choice of the mode, in the top pane below Compute. */
+        void drawModeChoice()
         {
             DemoConfiguration& c = mDemoConfiguration;
             int mode = int(c.mode);
@@ -547,8 +548,12 @@ namespace visilibDemo
                 initScene(c.sceneIndex);
                 forceDisplay = true;
             }
+        }
 
-            ImGui::Indent();
+        /* The minimum aperture, and Monte Carlo with its confidence. */
+        void drawMode()
+        {
+            DemoConfiguration& c = mDemoConfiguration;
             // Monte Carlo cannot run without an aperture: the checkbox is ticked and locked meanwhile
             ImGui::BeginDisabled(c.monteCarlo);
             bool apertureEnabled = c.minimumApertureEnabled || c.monteCarlo;
@@ -589,7 +594,6 @@ namespace visilibDemo
                 ImGui::TextDisabled("%zu rays will be cast", c.getMonteCarloRayCount());
                 ImGui::Unindent();
             }
-            ImGui::Unindent();
         }
 
         /* The geometry and the occluder transform, the same in both modes. A change rebuilds the occluders. */
@@ -1265,7 +1269,7 @@ namespace visilibDemo
         double mLastQuerySeconds = 0.0;       // how long the last published query took
         bool mComputeRequested = false;       // Compute was asked for: the query starts at the next frame it can
         bool mStale = false;                  // the settings changed since the last query: its results are withdrawn
-        float mComputePaneHeight = 70.0f;     // the height of the top pane, set by its splitter
+        float mComputePaneHeight = 95.0f;     // the height of the top pane, set by its splitter
         float mEtaAnimation = 0.0f;           // the phase of the tilt of the polygons in the region animation
 
         DemoConfiguration mDemoConfiguration;
