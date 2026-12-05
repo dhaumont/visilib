@@ -38,6 +38,7 @@ namespace visilibDemo
         static size_t drawScene(const visilib::HelperTriangleMeshContainer& aScene);
         static size_t drawMesh(const visilib::GeometryTriangleMeshDescription& aMesh);
         static size_t drawLines(const visilib::GeometryTriangleMeshDescription& info);
+        static size_t drawRemovedEdges(const visilib::HelperVisualDebugger* debugger);
         static size_t drawTriangles(const visilib::GeometryTriangleMeshDescription& info);
 
         static size_t display(visilib::HelperVisualDebugger* debugger, const visilib::HelperTriangleMeshContainer& aScene, const std::vector<float>& v0, const std::vector<float>& v1, visilib::VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<visilib::ShadowDiscontinuityArc>& someArcs);

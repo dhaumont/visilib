@@ -121,6 +121,28 @@ size_t DemoDebugVisualisationGl::drawLines(const GeometryTriangleMeshDescription
     return aMesh.vertexCount / 2;
 }
 
+/* The occluder edges the solver split the cells with, coloured by the number of times it touched each, with the "cool"
+colormap of Matlab: from cyan (0, 1, 1), touched once, to magenta (1, 0, 1), touched the most. */
+size_t DemoDebugVisualisationGl::drawRemovedEdges(const HelperVisualDebugger* debugger)
+{
+    const GeometryTriangleMeshDescription& edges = debugger->getRemovedEdges();
+    const std::vector<size_t>& counts = debugger->getRemovedEdgeTouchCounts();
+    const size_t maximum = debugger->getRemovedEdgeMaximumTouchCount();
+    const size_t edgeCount = std::min(edges.vertexCount / 2, counts.size());
+#ifdef USE_GLUT
+    glBegin(GL_LINES);
+    for (size_t i = 0; i < edgeCount; i++)
+    {
+        const float t = maximum > 1 ? float(counts[i] - 1) / float(maximum - 1) : 0.0f;
+        glColor3f(t, 1.0f - t, 1.0f);
+        glVertex3fv(&edges.vertexArray[6 * i]);
+        glVertex3fv(&edges.vertexArray[6 * i + 3]);
+    }
+    glEnd();
+#endif
+    return edgeCount;
+}
+
 size_t DemoDebugVisualisationGl::drawScene(const HelperTriangleMeshContainer & aScene)
 {
     size_t count = 0;
@@ -385,13 +407,11 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
 
     glDisable(GL_CULL_FACE);
 
-    glColor3f(0.0f, 1.0f, 1.0f);
-
     glLineWidth(3);
 
     if (options.removedEdges)
     {
-        DemoDebugVisualisationGl::drawLines(debugger->getRemovedEdges());
+        DemoDebugVisualisationGl::drawRemovedEdges(debugger);
     }
 
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);

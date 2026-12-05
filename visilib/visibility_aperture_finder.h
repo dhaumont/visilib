@@ -237,11 +237,6 @@ namespace visilib
             }
             if (intersect)
             {
-                if (VisibilitySolver<P, S>::mDebugger != nullptr)
-                {
-                    VisibilitySolver<P, S>::mDebugger->addRemovedEdge(face->getVertex(edge.x), face->getVertex(edge.y));
-                }
-
                 size_t myPolyhedronFace = myVisibilitySilhouetteEdge.mHyperPlaneIndex;
 
                 if (myPolyhedronFace == 0)
@@ -277,6 +272,12 @@ namespace visilib
                     {
                         VisibilitySolver<P, S>::mQuery->registerOccluderEdge(myPolyhedronFace, a, b, VisibilitySolver<P, S>::isFlatEdge(face, myVisibilitySilhouetteEdge.mEdgeIndex));
                     }
+                }
+
+                if (VisibilitySolver<P, S>::mDebugger != nullptr)
+                {
+                    // the edge is known by its hyperplane: the index of the polyhedron facet it splits with
+                    VisibilitySolver<P, S>::mDebugger->addRemovedEdge(myPolyhedronFace, face->getVertex(edge.x), face->getVertex(edge.y));
                 }
 
                 P myHyperplane = myPolyhedron->get(myPolyhedronFace);

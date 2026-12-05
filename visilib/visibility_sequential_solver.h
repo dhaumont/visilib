@@ -638,7 +638,8 @@ namespace visilib
 
             if (VisibilitySolver<P, S>::mDebugger != nullptr)
             {
-                VisibilitySolver<P, S>::mDebugger->addRemovedEdge(face->getVertex(edge.x), face->getVertex(edge.y));
+                // the edge is known by its hyperplane: the index of the polyhedron facet it splits with
+                VisibilitySolver<P, S>::mDebugger->addRemovedEdge(myPolyhedronFace, face->getVertex(edge.x), face->getVertex(edge.y));
             }
 
             P myHyperplane = myPolyhedron->get(myPolyhedronFace);

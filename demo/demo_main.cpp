@@ -37,6 +37,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <backends/imgui_impl_opengl2.h>
 
 #include <string>
+#include <array>
+#include <map>
+#include <set>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -215,6 +218,8 @@ namespace visilibDemo
                 visilib::computeShadowReceiver(occluderSet, &mJob.v0[0], mJob.v0.size() / 3, &mJob.v1[0], mJob.v1.size() / 3, mJob.receiver, mJob.config);
 
             result = UNKNOWN;
+            // the traces and counts of the previous query go: those shown are of this one (see captureQueryCounts)
+            debugger->clear();
             mShadowArcs.clear();
             mDisplayedReceiver = mJob.shadowDiscontinuities ? mJob.receiver : v1;
             mInterrupted = false;
@@ -232,6 +237,24 @@ namespace visilibDemo
         }
 
         /* Join a finished worker and show its answer. */
+        /* The counts of the last query shown beside its time: the splits of the cells, the occluder triangles the
+        silhouettes were taken from, and the occluder edges the cells were split with, each once (the debugger gives
+        each edge its id, and counts the times it was touched). */
+        void captureQueryCounts()
+        {
+            std::map<std::string, int>& counts = debugger->getCounters();
+            mLastSplitCount = counts.count("Splits") ? counts["Splits"] : 0;
+            mLastOccluderCount = counts.count("Occluders") ? counts["Occluders"] : 0;
+            mLastEdgeCount = debugger->getRemovedEdgeTouchCounts().size();
+        }
+
+        /* The counts of captureQueryCounts, as shown beside the time of the query. */
+        std::string queryCountsText() const
+        {
+            return std::to_string(mLastSplitCount) + " splits, " + std::to_string(mLastOccluderCount) + " occluder triangles, "
+                + std::to_string(mLastEdgeCount) + " edges";
+        }
+
         void publishQuery()
         {
             if (!mWorker.joinable() || mRunning)
@@ -242,6 +265,7 @@ namespace visilibDemo
             mShadowArcs = mJob.arcs;
             mDisplayedReceiver = mJob.receiver;
             mInterrupted = debugger->getTimeout().isStopRequested();
+            captureQueryCounts();
             if (mJob.shadowDiscontinuities)
                 std::cout << "Shadow discontinuities: " << mShadowArcs.size() << " arcs" << std::endl;
             if (mInterrupted)
@@ -496,17 +520,11 @@ namespace visilibDemo
             }
             else if (mInterrupted)
             {
-                ImGui::Text("interrupted");
-                ImGui::SameLine();
-                if (ImGui::Button("Recompute"))
-                {
-                    // the same query again, from the start, with the settings as they are now
-                    requestCompute();
-                }
+                ImGui::Text("interrupted after %.2f s | %s", mLastQuerySeconds, queryCountsText().c_str());
             }
             else if (result != UNKNOWN)
             {
-                ImGui::Text("result: %s, in %.2f s", DemoConfiguration::toStr(result).c_str(), mLastQuerySeconds);
+                ImGui::Text("result: %s, in %.2f s | %s", DemoConfiguration::toStr(result).c_str(), mLastQuerySeconds, queryCountsText().c_str());
             }
             else if (mStale)
             {
@@ -1308,6 +1326,9 @@ namespace visilibDemo
         visilib::ShadowDiscontinuityMonitor mShadowMonitor; // the arcs of the shadow query in progress, read by pollShadowArcs
         std::chrono::steady_clock::time_point mLastArcPoll; // when pollShadowArcs last read the monitor
         double mLastQuerySeconds = 0.0;       // how long the last published query took
+        int mLastSplitCount = 0;              // the counts of the last published query (see captureQueryCounts)
+        int mLastOccluderCount = 0;
+        size_t mLastEdgeCount = 0;
         bool mComputeRequested = false;       // Compute was asked for: the query starts at the next frame it can
         bool mStale = false;                  // the settings changed since the last query: its results are withdrawn
         float mComputePaneHeight = 95.0f;     // the height of the top pane, set by its splitter

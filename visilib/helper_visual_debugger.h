@@ -20,6 +20,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <algorithm>
 #include <vector>
 #include <map>
 #include <mutex>
@@ -47,8 +48,11 @@ namespace visilib
         /** @brief Clear the container */
         void clear();
 
-        /** @brief Add an occluder edge that has been processed */
-        void addRemovedEdge(const MathVector3f& aBegin, const MathVector3f& anEnd);
+        /** @brief Record that the solver touched the occluder edge [aBegin, anEnd] (split the cells with it). anEdgeId is the
+        unique id of the edge given by the caller, the index of its hyperplane in the polyhedron of the query. The first
+        time an id is given, the edge is added to getRemovedEdges with a count of 1; each further time, its count (see
+        getRemovedEdgeTouchCounts) is incremented. */
+        void addRemovedEdge(size_t anEdgeId, const MathVector3f& aBegin, const MathVector3f& anEnd);
 
         /** @brief Add a stabbing line in 3D space */
         void addStabbingLine(const MathVector3f& aBegin, const MathVector3f& anEnd);
@@ -86,8 +90,18 @@ namespace visilib
 
         const GeometryTriangleMeshDescription& getUmbraBoundaries() const;
 
-        /** @brief Return a mesh containing the removed edges for visualization purposes*/
+        /** @brief Return a mesh containing the removed edges for visualization purposes: each edge once, in the order they
+        were first touched, the k-th edge being the vertices 2 k and 2 k + 1*/
         const GeometryTriangleMeshDescription& getRemovedEdges() const;
+
+        /** @brief Return the id of each removed edge (see addRemovedEdge), in the order of getRemovedEdges*/
+        const std::vector<size_t>& getRemovedEdgeIds() const;
+
+        /** @brief Return how many times the solver touched each removed edge, in the order of getRemovedEdges*/
+        const std::vector<size_t>& getRemovedEdgeTouchCounts() const;
+
+        /** @brief Return the largest of getRemovedEdgeTouchCounts (0 when no edge was touched)*/
+        size_t getRemovedEdgeMaximumTouchCount() const;
 
         /** @brief Return the counters for the different types of information stored in the debugger*/
         std::map<std::string, int>& getCounters();
@@ -128,7 +142,11 @@ namespace visilib
         std::ofstream& getDebugOutput() { return mDebugOutput; };
 #endif
     private:
-        std::vector<MathVector3f> mSplittingEdgeArray;   /** <@brief The array of edges that have been processed*/
+        std::vector<MathVector3f> mSplittingEdgeArray;   /** <@brief The array of edges that have been processed, each once*/
+        std::map<size_t, size_t> mSplittingEdgeSlots;    /** <@brief The place of each processed edge in the arrays, by its id*/
+        std::vector<size_t> mSplittingEdgeIds;           /** <@brief The id of each processed edge, in the order of the array*/
+        std::vector<size_t> mSplittingEdgeTouchCounts;   /** <@brief How many times each processed edge was touched, in the order of the array*/
+        size_t mSplittingEdgeMaximumTouchCount = 0;      /** <@brief The largest of mSplittingEdgeTouchCounts*/
         std::vector<MathVector3f> mRemovedTriangleArray; /** <@brief The array of triangles that have been processed*/
         std::vector<MathVector3f> mStabbingLineArray;    /** <@brief The array of stabbing lines that have been processed*/
         std::vector<MathVector3f> mSamplingLineArray;   /** <@brief The array of sampling lines that have been processed*/
@@ -175,9 +193,21 @@ namespace visilib
 #endif
     }
 
-    inline void HelperVisualDebugger::addRemovedEdge(const MathVector3f& aBegin, const MathVector3f& anEnd)
+    inline void HelperVisualDebugger::addRemovedEdge(size_t anEdgeId, const MathVector3f& aBegin, const MathVector3f& anEnd)
     {
         std::lock_guard<std::mutex> myLock(mMutex);
+        auto found = mSplittingEdgeSlots.find(anEdgeId);
+        if (found != mSplittingEdgeSlots.end())
+        {
+            const size_t count = ++mSplittingEdgeTouchCounts[found->second];
+            mSplittingEdgeMaximumTouchCount = std::max(mSplittingEdgeMaximumTouchCount, count);
+            return;
+        }
+
+        mSplittingEdgeSlots[anEdgeId] = mSplittingEdgeIds.size();
+        mSplittingEdgeIds.push_back(anEdgeId);
+        mSplittingEdgeTouchCounts.push_back(1);
+        mSplittingEdgeMaximumTouchCount = std::max<size_t>(mSplittingEdgeMaximumTouchCount, 1);
         mSplittingEdgeArray.push_back(aBegin);
         mSplittingEdgeArray.push_back(anEnd);
 
@@ -265,6 +295,10 @@ namespace visilib
         mDebugOutput.clear();
 #endif
         mSplittingEdgeArray.clear();
+        mSplittingEdgeSlots.clear();
+        mSplittingEdgeIds.clear();
+        mSplittingEdgeTouchCounts.clear();
+        mSplittingEdgeMaximumTouchCount = 0;
         mRemovedTriangleArray.clear();
         mStabbingLineArray.clear();
         mSamplingLineArray.clear();
@@ -331,6 +365,21 @@ namespace visilib
     inline const GeometryTriangleMeshDescription& HelperVisualDebugger::getRemovedEdges() const
     {
         return mSplittingEdgeInformation;
+    }
+
+    inline const std::vector<size_t>& HelperVisualDebugger::getRemovedEdgeIds() const
+    {
+        return mSplittingEdgeIds;
+    }
+
+    inline const std::vector<size_t>& HelperVisualDebugger::getRemovedEdgeTouchCounts() const
+    {
+        return mSplittingEdgeTouchCounts;
+    }
+
+    inline size_t HelperVisualDebugger::getRemovedEdgeMaximumTouchCount() const
+    {
+        return mSplittingEdgeMaximumTouchCount;
     }
 
     inline std::map<std::string, int>& HelperVisualDebugger::getCounters()
