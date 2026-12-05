@@ -23,6 +23,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "visilib.h"
 #include "visibility_exact_query.h"
 #include "shadow_receiver.h"
+#include "shadow_discontinuity_monitor.h"
 #include "geometry_convex_polygon.h"
 #include "geometry_occluder_set.h"
 
@@ -192,21 +193,37 @@ inline VisibilityResult runExactQuery(GeometryOccluderSet* scene, const float* v
 inline VisibilityResult visilib::areVisible(GeometryOccluderSet* scene, const float* vertices0, size_t numVertices0, const float* vertices1, size_t numVertices1,
     const VisibilityExactQueryConfiguration& configuration, HelperVisualDebugger* debugger)
 {
-    return runExactQuery(scene, vertices0, numVertices0, vertices1, numVertices1, configuration, debugger, nullptr);
+    // the from-region query is answered by the aperture finder (or sampled by Monte Carlo)
+    VisibilityExactQueryConfiguration myConfiguration(configuration);
+    if (myConfiguration.solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER)
+    {
+        myConfiguration.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
+    }
+    myConfiguration.computeShadowDiscontinuities = false;
+    myConfiguration.shadowMonitor = nullptr;
+    return runExactQuery(scene, vertices0, numVertices0, vertices1, numVertices1, myConfiguration, debugger, nullptr);
 }
 
 inline VisibilityResult visilib::computeShadowDiscontinuities(GeometryOccluderSet* scene, const float* lightVertices, size_t numLightVertices,
     const float* receiverVertices, size_t numReceiverVertices, std::vector<ShadowDiscontinuityArc>& arcs,
     const VisibilityExactQueryConfiguration& configuration, HelperVisualDebugger* debugger)
 {
-    /* Every visible cell holds a part of the discontinuities: the query must not stop at the first one, and only the
-    aperture finder builds them. */
+    /* Every visible cell holds a part of the discontinuities: the query must not stop at the first one, and only the exact
+    solvers build the cells, the aperture finder or the sequential solver. */
     VisibilityExactQueryConfiguration shadowConfiguration(configuration);
     shadowConfiguration.computeShadowDiscontinuities = true;
     shadowConfiguration.detectApertureOnly = false;
-    shadowConfiguration.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
+    if (shadowConfiguration.solverType != VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER)
+    {
+        shadowConfiguration.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
+    }
 
     arcs.clear();
+    if (configuration.shadowMonitor != nullptr)
+    {
+        // the arcs of a previous query go, even if this one fails before it starts
+        configuration.shadowMonitor->attach(nullptr);
+    }
     std::vector<float> receiver;
     if (computeShadowReceiver(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, receiver, configuration))
     {

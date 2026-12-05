@@ -204,9 +204,9 @@ namespace
     bool checkDirectionalCase(const char* name, const std::vector<HelperTriangleMesh*>& walls, VisibilityResult expected)
     {
         bool result = true;
+        // the from-region query always runs the aperture finder
         const VisibilityExactQueryConfiguration::SolverType solvers[] =
         {
-            VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER,
             VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER
         };
 
@@ -262,7 +262,8 @@ namespace
         {
             for (auto normalization : { NO_NORMALIZATION, CHART_NORMALIZATION, HYPERSPHERE_NORMALIZATION })
             {
-                for (auto solverType : { VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER, VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER })
+                // the from-region query always runs the aperture finder
+                for (auto solverType : { VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER })
                 {
                     GeometryOccluderSet* scene = createWallScene(walls);
                     const VisibilityResult answer = runPointQuery(scene, solverType, precision, normalization);

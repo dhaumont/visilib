@@ -27,9 +27,12 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <tuple>
 #include <algorithm>
 #include <cmath>
+#include <thread>
+#include <atomic>
 
 #include "visilib.h"
 #include "visibility_event.h"
+#include "shadow_discontinuity_monitor.h"
 #include "../demo/demo_helper.h"
 #include "test_definition.h"
 #include "test_image.h"
@@ -89,8 +92,9 @@ namespace
       percent of them), hence the number of tries.
     The trace must lie on the curve it is stored with: the line of a segment, the conic of an EEE event.
     With aPencil, a point light case runs in the family of its rays (POINT_LIGHT): every arc is then a POINT_LIGHT
-    event. The arcs are returned in someArcs. */
-    bool checkCase(const ShadowCase& c, std::string& message, bool aPencil = false, std::vector<ShadowDiscontinuityArc>* someArcs = nullptr)
+    event. The arcs are returned in someArcs. aSolver is the solver that builds the visible cells. */
+    bool checkCase(const ShadowCase& c, std::string& message, bool aPencil = false, std::vector<ShadowDiscontinuityArc>* someArcs = nullptr,
+                   VisibilityExactQueryConfiguration::SolverType aSolver = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER)
     {
         std::vector<float> v0, v1;
         DemoHelper::generatePolygon(v0, c.mLightVertices, c.mLightSize, -3.14519f, 1.0f);
@@ -103,6 +107,7 @@ namespace
         config.precision = VisibilityExactQueryConfiguration::DOUBLE;
         config.directionalLight = c.mDirectional;
         config.enlargedReceiver = c.mEnlarged;
+        config.solverType = aSolver;
         if (aPencil)
         {
             config.lightType = VisibilityExactQueryConfiguration::POINT_LIGHT;
@@ -117,7 +122,8 @@ namespace
 
         std::ostringstream out;
         out << DemoConfiguration::sceneName(c.mScene) << " light=" << c.mLightVertices << (c.mDirectional ? " directional" : "") << (aPencil ? " pencil" : "")
-            << " size=" << c.mLightSize << "/" << c.mReceiverSize << (c.mEnlarged ? " enlarged" : "") << ": ";
+            << " size=" << c.mLightSize << "/" << c.mReceiverSize << (c.mEnlarged ? " enlarged" : "")
+            << (aSolver == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER ? " sequential" : "") << ": ";
         writeTestImage(out.str(), occluderSet, v0, v1, result, debugger.getTimeout().isOver(), false, debugger);
 
         bool ok = true;
@@ -777,6 +783,99 @@ namespace
     }
 }
 
+namespace
+{
+    /* The aperture finder and the sequential solver cut the visible lines into different cells, but the free ranges of each
+    event are joined over the cells: both trace the same discontinuities, possibly in pieces that differ. */
+    bool checkSameSolverTraces(const ShadowCase& c, const std::vector<ShadowDiscontinuityArc>& anAperture, const std::vector<ShadowDiscontinuityArc>& aSequential, std::string& message)
+    {
+        const double tolerance = 1e-5 * c.mReceiverSize;
+        const bool sequentialOnAperture = coversTraces(aSequential, anAperture, tolerance);
+        const bool apertureOnSequential = coversTraces(anAperture, aSequential, tolerance);
+        const bool ok = sequentialOnAperture && apertureOnSequential;
+        std::ostringstream out;
+        out << DemoConfiguration::sceneName(c.mScene) << " light=" << c.mLightVertices << (c.mDirectional ? " directional" : "") << (c.mEnlarged ? " enlarged" : "")
+            << ", sequential solver against the aperture finder: arcs " << aSequential.size() << " and " << anAperture.size()
+            << (sequentialOnAperture ? "" : ", a sequential trace is not traced by the aperture finder")
+            << (apertureOnSequential ? "" : ", an aperture finder trace is not traced by the sequential solver") << (ok ? " OK" : " FAILED");
+        std::cout << "  " << out.str() << std::endl;
+        if (!ok)
+        {
+            message += out.str() + "\n";
+        }
+        return ok;
+    }
+
+    /* The arcs read from another thread while the query runs (ShadowDiscontinuityMonitor): every reading must be a set of
+    valid arcs, and once the query is over the monitor gives the arcs the query returned. */
+    bool checkMonitor(DemoConfiguration::SCENE_TYPE aScene, VisibilityExactQueryConfiguration::SolverType aSolver, std::string& message)
+    {
+        std::vector<float> v0, v1;
+        DemoHelper::generatePolygon(v0, 3, 0.5f, -3.14519f, 1.0f);
+        DemoHelper::generatePolygon(v1, 3, 0.5f, 0.0f, 1.0f);
+        auto meshContainer = DemoHelper::createScene(aScene, 1.0f);
+        GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
+
+        ShadowDiscontinuityMonitor monitor;
+        VisibilityExactQueryConfiguration config;
+        config.precision = VisibilityExactQueryConfiguration::DOUBLE;
+        config.solverType = aSolver;
+        config.shadowMonitor = &monitor;
+
+        HelperVisualDebugger debugger;
+        debugger.getTimeout().setMaximumDuration(60.0);
+        debugger.setDisplayStatistics(false);
+
+        std::vector<ShadowDiscontinuityArc> arcs;
+        VisibilityResult result = UNKNOWN;
+        std::atomic<bool> done(false);
+        std::thread worker([&]()
+        {
+            result = computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, arcs, config, &debugger);
+            done = true;
+        });
+
+        size_t readings = 0, readingsWithArcs = 0, invalid = 0;
+        std::vector<ShadowDiscontinuityArc> reading;
+        while (!done)
+        {
+            monitor.getArcs(reading);
+            readings++;
+            readingsWithArcs += reading.empty() ? 0 : 1;
+            for (const ShadowDiscontinuityArc& arc : reading)
+            {
+                if (!(arc.mT1 > arc.mT0) || !std::isfinite(arc.mEndpoints[0].x) || !std::isfinite(arc.mEndpoints[1].y))
+                {
+                    invalid++;
+                }
+            }
+        }
+        worker.join();
+
+        std::vector<ShadowDiscontinuityArc> final;
+        monitor.getArcs(final);
+        bool same = final.size() == arcs.size();
+        for (size_t i = 0; same && i < arcs.size(); i++)
+        {
+            same = (final[i].mEndpoints[0] - arcs[i].mEndpoints[0]).getNorm() == 0.0 && (final[i].mEndpoints[1] - arcs[i].mEndpoints[1]).getNorm() == 0.0;
+        }
+        const bool ok = result != FAILURE && result != UNKNOWN && !arcs.empty() && invalid == 0 && same && !monitor.isGathering();
+
+        std::ostringstream out;
+        out << DemoConfiguration::sceneName(aScene) << (aSolver == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER ? " sequential" : " aperture finder")
+            << ", arcs read during the query: " << readings << " readings, " << readingsWithArcs << " with arcs, " << invalid << " invalid arcs; "
+            << arcs.size() << " arcs at the end" << (same ? "" : ", the monitor differs from the result") << (ok ? " OK" : " FAILED");
+        std::cout << "  " << out.str() << std::endl;
+        if (!ok)
+        {
+            message += out.str() + "\n";
+        }
+        delete occluderSet;
+        delete meshContainer;
+        return ok;
+    }
+}
+
 bool ShadowDiscontinuityTest(std::string& message)
 {
     const ShadowCase cases[] =
@@ -805,6 +904,21 @@ bool ShadowDiscontinuityTest(std::string& message)
     {
         std::vector<ShadowDiscontinuityArc> general;
         ok = checkCase(c, message, false, &general) && ok;
+        // the same case with the cells of the sequential solver: the same discontinuities
+        std::vector<ShadowDiscontinuityArc> sequential;
+        ok = checkCase(c, message, false, &sequential, VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER) && ok;
+        /* Known instability: the arcs of NOISY_CUBE depend on the queries run before in the process (the same query gives 25
+        or 122 arcs with the aperture finder, 48 or 126 with the sequential solver), so the two solvers are not compared on
+        it; each of its arcs is still checked by checkCase. */
+        if (c.mScene == DemoConfiguration::NOISY_CUBE)
+        {
+            std::cout << "  " << DemoConfiguration::sceneName(c.mScene) << ", sequential solver against the aperture finder: arcs " << sequential.size()
+                      << " and " << general.size() << ", not compared (the arcs of this scene depend on the run)" << std::endl;
+        }
+        else
+        {
+            ok = checkSameSolverTraces(c, general, sequential, message) && ok;
+        }
         if (c.mOnlyLightVertex)
         {
             // the same point light in the family of its rays: the same discontinuities
@@ -815,6 +929,14 @@ bool ShadowDiscontinuityTest(std::string& message)
     }
 
     ok = checkDirectionalReceiverSize(message) && ok;
+
+    for (DemoConfiguration::SCENE_TYPE scene : { DemoConfiguration::SLOT_OFF_AXIS_01, DemoConfiguration::NOISY_CUBE })
+    {
+        for (VisibilityExactQueryConfiguration::SolverType solver : { VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER, VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER })
+        {
+            ok = checkMonitor(scene, solver, message) && ok;
+        }
+    }
 
     const DemoConfiguration::SCENE_TYPE planarScenes[] =
     {

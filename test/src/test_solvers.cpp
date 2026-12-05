@@ -325,10 +325,11 @@ namespace
         };
     }
 
+    /* The from-region query (areVisible) always runs the aperture finder: the sequential solver is reached only through
+    computeShadowDiscontinuities, and is tested there (see SolverOrderingTest and ShadowDiscontinuityTest). */
     const std::vector<VisibilityExactQueryConfiguration::SolverType> cSolvers =
     {
-        VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER,
-        VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER
+        VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER
     };
 
     const char* solverName(VisibilityExactQueryConfiguration::SolverType solver)
@@ -1126,23 +1127,18 @@ bool SolverFatRayTest(std::string& errorMessage)
     std::cout << "SolverFatRayTest" << std::endl;
 
     const VisibilityExactQueryConfiguration::SolverType cFinder = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
-    const VisibilityExactQueryConfiguration::SolverType cSequential = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
 
-    const FatRayOutcome sequentialFull = runSlotQuery(DemoConfiguration::SLOT_OFF_AXIS_01, cSequential, false);
     const FatRayOutcome finderFull = runSlotQuery(DemoConfiguration::SLOT_OFF_AXIS_01, cFinder, false);
     const FatRayOutcome finderEarly = runSlotQuery(DemoConfiguration::SLOT_OFF_AXIS_01, cFinder, true);
-    const FatRayOutcome sequentialEarly = runSlotQuery(DemoConfiguration::SLOT_OFF_AXIS_01, cSequential, true);
 
     displayFatRayLine("finder, full visibility", finderFull);
     displayFatRayLine("finder, early stop", finderEarly);
-    displayFatRayLine("sequential, full visibility", sequentialFull);
-    displayFatRayLine("sequential, early stop", sequentialEarly);
 
     std::vector<std::string> failures;
 
     /* Early stop stops at the aperture it proved: the body a wide cast searches with is the
-    whole cell, which is what it declined to examine. No mode of no solver traces one. */
-    if (finderEarly.mFatCasts != 0 || sequentialEarly.mFatCasts != 0)
+    whole cell, which is what it declined to examine. */
+    if (finderEarly.mFatCasts != 0)
     {
         failures.push_back("a fat ray was traced with early stop on");
     }
@@ -1159,13 +1155,8 @@ bool SolverFatRayTest(std::string& errorMessage)
         failures.push_back("the wide cast found no face the thin line missed");
     }
 
-    /* And the answer, which is what the widening was for: the finder sees the slot the way the
-    complete-by-construction solver does, and stopping early does not change what is true. */
-    if (finderFull.mAnswer != sequentialFull.mAnswer)
-    {
-        failures.push_back("the finder and the sequential solver disagree on the slot");
-    }
-    if (finderEarly.mAnswer != finderFull.mAnswer || sequentialEarly.mAnswer != sequentialFull.mAnswer)
+    /* And the answer: stopping early does not change what is true. */
+    if (finderEarly.mAnswer != finderFull.mAnswer)
     {
         failures.push_back("early stop changed the answer");
     }
@@ -1281,7 +1272,9 @@ namespace
             HelperVisualDebugger debugger;
             debugger.getTimeout().setMaximumDuration(60.0);
             debugger.setDisplayStatistics(false);
-            answers[on] = visilib::areVisible(occluderSet, &light[0], 4, &receiver[0], 4, query, &debugger);
+            // the sequential solver is reached through the shadow query (areVisible runs the aperture finder)
+            std::vector<ShadowDiscontinuityArc> arcs;
+            answers[on] = visilib::computeShadowDiscontinuities(occluderSet, &light[0], 4, &receiver[0], 4, arcs, query, &debugger);
             splits[on] = debugger.getCounters()["Splits"];
             if (on)
             {
@@ -1305,7 +1298,8 @@ namespace
 
 /* The occluder orderings of the sequential solver (see VisibilityOccluderOrdering): the answer does not depend on the
 order the occluders and their faces are subtracted in, the work does. Every case of the consistency and degenerate
-folders is solved by the sequential solver with each built-in ordering and with an ordering of the caller; the
+folders is solved by the sequential solver, through the shadow query (computeShadowDiscontinuities: areVisible runs the
+aperture finder), with each built-in ordering and with an ordering of the caller; the
 answers must agree with the default ordering (a query cut short by its time budget is reported, not compared), and the
 splits and times are summed per ordering, which is what tells the heuristics apart. */
 bool SolverOrderingTest(std::string& errorMessage)
@@ -1394,7 +1388,9 @@ bool SolverOrderingTest(std::string& errorMessage)
             debugger.getTimeout().setMaximumDuration(queryBudgetSeconds());
             debugger.setDisplayStatistics(false);
             const auto start = std::chrono::steady_clock::now();
-            const VisibilityResult answer = visilib::areVisible(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, query, &debugger);
+            // the sequential solver is reached through the shadow query (areVisible runs the aperture finder)
+            std::vector<ShadowDiscontinuityArc> arcs;
+            const VisibilityResult answer = visilib::computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, arcs, query, &debugger);
             runs[r].seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
             runs[r].splits += debugger.getCounters()["Splits"];
             runs[r].largeOccluders += debugger.getCounters()["Large occluders"];

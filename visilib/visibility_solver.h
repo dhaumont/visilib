@@ -20,6 +20,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include "math_vector_3.h"
+#include "silhouette_mesh_face.h"
+
 namespace visilib
 {
     class HelperVisualDebugger;
@@ -59,6 +62,27 @@ namespace visilib
         }
 
     protected:
+        /** @brief Whether the edge anEdgeIndex of aFace joins it to a coplanar neighbour: an edge inside a flat region is a
+        silhouette for no viewpoint. The faces of a mesh are stored in one array, indexed by their face index, which is
+        where the neighbour is found from the face.*/
+        static bool isFlatEdge(const SilhouetteMeshFace* aFace, size_t anEdgeIndex)
+        {
+            const int neighbour = aFace->getNeighbours(anEdgeIndex);
+            if (neighbour < 0)
+            {
+                return false;
+            }
+            const SilhouetteMeshFace* other = aFace - aFace->getFaceIndex() + neighbour;
+            auto normal = [](const SilhouetteMeshFace* f)
+            {
+                const MathVector3d v0 = convert<MathVector3d>(f->getVertex(0));
+                return MathVector3d::cross(convert<MathVector3d>(f->getVertex(1)) - v0, convert<MathVector3d>(f->getVertex(2)) - v0);
+            };
+            const MathVector3d n0 = normal(aFace);
+            const MathVector3d n1 = normal(other);
+            return MathVector3d::cross(n0, n1).getNorm() <= 1e-6 * n0.getNorm() * n1.getNorm();
+        }
+
         VisibilityExactQuery_<P, S>* mQuery;
         HelperVisualDebugger* mDebugger;
     };

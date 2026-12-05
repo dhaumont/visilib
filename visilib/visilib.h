@@ -34,6 +34,7 @@ namespace visilib
     /** @brief Configuration of a visibility query.*/
 
     class VisibilityOccluderOrdering;
+    class ShadowDiscontinuityMonitor;
 
     struct VisibilityExactQueryConfiguration
     {
@@ -112,6 +113,7 @@ namespace visilib
             largeOccluders = false;
             largeOccluderMinimumHidden = 2;
             largeOccluderMaximumCount = 64;
+            shadowMonitor = nullptr;
         }
 
         VisibilityExactQueryConfiguration(const VisibilityExactQueryConfiguration& other)
@@ -140,16 +142,17 @@ namespace visilib
             largeOccluders = other.largeOccluders;
             largeOccluderMinimumHidden = other.largeOccluderMinimumHidden;
             largeOccluderMaximumCount = other.largeOccluderMaximumCount;
+            shadowMonitor = other.shadowMonitor;
         }
 
         bool silhouetteOptimization;                  /**< @brief Use silhouette optimization*/
         NormalizationType normalization;              /**< @brief How the Plucker points are brought to a common scale: none, the unit hypersphere, or the chart of the source and the receiver (see MathPluckerNormalization)*/
         bool optimisedRepresentativeLine;
         PrecisionType precision;                      /**< @brief Arithmetic model precision t*/
-        bool detectApertureOnly;                      /**< @brief Stop the query as soon as a visible line has been found*/
+        bool detectApertureOnly;                      /**< @brief Stop the query as soon as a visible line has been found (always off for computeShadowDiscontinuities)*/
         bool useEmbree;
         double tolerance;                                 /**< @brief The tolerance of the predicates (-1: the default of the arithmetic); ignored by the exact arithmetics (GMP_RATIONAL, LAZY_RATIONAL), whose tolerance is 0*/
-        SolverType solverType; 
+        SolverType solverType;                            /**< @brief The solver of computeShadowDiscontinuities: the aperture finder or the sequential solver (Monte Carlo traces no arc: the aperture finder runs in its place). areVisible always runs the aperture finder, or Monte Carlo*/
         double minimumNormalizedApertureSize;
         double confidenceValue;
         int displaySplitOccurence;                        /**< @brief The split count periodicity for which the statistics are displayed*/
@@ -162,7 +165,7 @@ namespace visilib
             return lightType == AREA_LIGHT && directionalLight ? DIRECTIONAL_LIGHT : lightType;
         }
         int maximumRecursionDepth;                        /**< @brief Recursion depth beyond which the aperture finder reports an overflow and fails the query*/
-        bool computeShadowDiscontinuities;                /**< @brief Trace the shadow discontinuities of the light (polygon 0) on the receiver (polygon 1): needs the aperture finder with detectApertureOnly off (see computeShadowDiscontinuities)*/
+        bool computeShadowDiscontinuities;                /**< @brief Trace the shadow discontinuities of the light (polygon 0) on the receiver (polygon 1): needs an exact solver with detectApertureOnly off (see computeShadowDiscontinuities)*/
         bool enlargedReceiver;                            /**< @brief Trace the shadows on an enlarged receiver: a polygon of the receiver plane holding every shadow of the occluders, in place of the receiver polygon (see computeShadowDiscontinuities, computeShadowReceiver)*/
         bool integerPredicates;                           /**< @brief Snap the occluders and the query polygons to an integer grid (MathIntegerGrid), so that the predicates between the input lines are exact: the geometry moves by at most half a step of the grid, about 2^-24 of the size of the scene*/
         bool simulationOfSimplicity;                      /**< @brief With an exact arithmetic (GMP_RATIONAL, LAZY_RATIONAL), decide the predicates of the CSG exactly and break their ties by Simulation of Simplicity (see MathSoS); off, the exact arithmetic still compares with the tolerance. Ignored by the other precisions and by a directional light*/
@@ -172,6 +175,7 @@ namespace visilib
         bool largeOccluders;                              /**< @brief EXACT_SEQUENTIAL_SOLVER: take first the occluder patches that hide the most silhouette edges, and leave the edges they hide out (see VisibilityLargeOccluderOrdering); combined with the ordering above*/
         size_t largeOccluderMinimumHidden;                /**< @brief The fewest silhouette edges a patch must hide to be taken as a large occluder*/
         size_t largeOccluderMaximumCount;                 /**< @brief The most large occluders taken*/
+        ShadowDiscontinuityMonitor* shadowMonitor;        /**< @brief computeShadowDiscontinuities: a view of the arcs, which another thread may read while the query runs (see ShadowDiscontinuityMonitor); the caller keeps it alive during the query*/
     };
 
 
@@ -186,6 +190,9 @@ namespace visilib
     };
 
     /**< @brief Compute if two convex source primitives are mutually visible through the occluders contained in a scene
+
+    The exact query always runs the aperture finder: configuration.solverType asks only for Monte Carlo, the sequential
+    solver being kept for computeShadowDiscontinuities.
     @param scene: a scene containing the occluders
     @param vertices0: a pointer to the vertices of the first convex primitive source
     @param numVertices0: the number of vertices of the first convex primitive source
@@ -209,7 +216,9 @@ namespace visilib
     of its plane where the part of the light seen from a point changes in nature, the traces of the critical lines that
     touch the occluders. Each arc is a VE event (a vertex and an edge, traced as a segment) or an EEE event (three edges,
     traced as a conic arc), in the coordinates of the receiver frame (see ShadowDiscontinuityArc). The configuration is
-    used as given, except that the aperture finder runs without early stop, which the extraction needs. With
+    used as given, except that the solver runs without early stop, which the extraction needs: the aperture finder or the
+    sequential solver, as configuration.solverType says (Monte Carlo traces no arc: the aperture finder runs in its
+    place). With configuration.shadowMonitor, another thread can read the arcs found so far while the query runs. With
     configuration.enlargedReceiver, the shadows are traced on an enlarged receiver: the receiver polygon only
     gives the plane, and is replaced by a polygon of that plane holding every shadow the occluders cast on it (an
     unbounded shadow is followed ten sizes of the scene away).

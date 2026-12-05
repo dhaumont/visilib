@@ -186,9 +186,8 @@ namespace visilibDemo
             const std::vector<float>& v1 = job.v1;
             if (job.shadowDiscontinuities)
             {
+                // the receiver the shadows are traced on was computed by startQuery, before the worker started
                 job.result = visilib::computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, job.arcs, job.config, debugger);
-                // the receiver the shadows were traced on: the enlarged polygon of the receiver plane, with the enlarged receiver
-                visilib::computeShadowReceiver(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, job.receiver, job.config);
             }
             else
             {
@@ -211,10 +210,18 @@ namespace visilibDemo
             mJob.config = makeQueryConfiguration();
             // Monte Carlo samples the visibility of the light: the shadow arcs are only traced by the exact search
             mJob.shadowDiscontinuities = mDemoConfiguration.isShadowDiscontinuity() && !mDemoConfiguration.monteCarlo;
+            // the arcs found so far are read from the monitor while the query runs (see pollShadowArcs)
+            mJob.config.shadowMonitor = mJob.shadowDiscontinuities ? &mShadowMonitor : nullptr;
+            mLastArcPoll = std::chrono::steady_clock::time_point();
+            /* The receiver the shadows are traced on, computed before the query starts: with the enlarged receiver, the
+            polygon of the receiver plane holding every shadow, the same one the query computes. It is drawn with the arcs
+            read during the query (see pollShadowArcs), which can leave the receiver as given. */
+            if (mJob.shadowDiscontinuities)
+                visilib::computeShadowReceiver(occluderSet, &mJob.v0[0], mJob.v0.size() / 3, &mJob.v1[0], mJob.v1.size() / 3, mJob.receiver, mJob.config);
 
             result = UNKNOWN;
             mShadowArcs.clear();
-            mDisplayedReceiver = v1;
+            mDisplayedReceiver = mJob.shadowDiscontinuities ? mJob.receiver : v1;
             mInterrupted = false;
 
             debugger->getTimeout().clearStopRequest();
@@ -323,9 +330,25 @@ namespace visilibDemo
             setStatus("");
         }
 
+        /* While a shadow query runs, show the arcs of the visible cells it has found so far, a few times a second: each
+        reading traces every arc gathered. */
+        void pollShadowArcs()
+        {
+            if (!isQueryRunning() || !mJob.shadowDiscontinuities)
+                return;
+            const auto now = std::chrono::steady_clock::now();
+            if (now - mLastArcPoll < std::chrono::milliseconds(250))
+                return;
+            mLastArcPoll = now;
+            mShadowMonitor.getArcs(mShadowArcs);
+            // the arcs are drawn on the receiver they are traced on: the enlarged one, when asked for
+            mDisplayedReceiver = mJob.receiver;
+        }
+
         void animate()
         {
             publishQuery();
+            pollShadowArcs();
 
             /* The animation moves the light once the query of its last position is answered, and computes the new
             position: each step is computed in full, but the interface is not frozen meanwhile. */
@@ -1266,6 +1289,8 @@ namespace visilibDemo
         QueryJob mJob;                        // the inputs and outputs of the worker
         bool mInterrupted = false;            // whether the last query was stopped before it answered
         std::chrono::steady_clock::time_point mQueryStart; // when the query in progress started
+        visilib::ShadowDiscontinuityMonitor mShadowMonitor; // the arcs of the shadow query in progress, read by pollShadowArcs
+        std::chrono::steady_clock::time_point mLastArcPoll; // when pollShadowArcs last read the monitor
         double mLastQuerySeconds = 0.0;       // how long the last published query took
         bool mComputeRequested = false;       // Compute was asked for: the query starts at the next frame it can
         bool mStale = false;                  // the settings changed since the last query: its results are withdrawn

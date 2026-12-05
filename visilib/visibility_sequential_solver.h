@@ -264,6 +264,11 @@ namespace visilib
                         }
                     }
                 }
+                // the edge the hyperplane carries, for the shadow discontinuities of the cells kept at the end
+                if (VisibilitySolver<P, S>::mQuery->isComputingShadowDiscontinuities())
+                {
+                    VisibilitySolver<P, S>::mQuery->registerOccluderEdge(myPolyhedronFace, a, b, VisibilitySolver<P, S>::isFlatEdge(face, myVisibilitySilhouetteEdge.mEdgeIndex));
+                }
             }
         }
     }
@@ -1099,6 +1104,10 @@ namespace visilib
 
             VisibilitySolver<P, S>::extractStabbingLines(myPolyhedron, myPolytope, mTolerance);
             validated = true;
+
+            /* A cell kept to the end lies on one side of the planes of every occluder that blocks any part of it, and its
+            lines are free: a visible cell, whose facets carry the shadow discontinuities. */
+            VisibilitySolver<P, S>::mQuery->addVisibleCell(myPolyhedron, myPolytope);
         }
 
         if (!validated)

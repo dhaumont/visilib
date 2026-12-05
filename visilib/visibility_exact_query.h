@@ -368,6 +368,11 @@ namespace visilib
         delete mQueryPolygon[0];
         delete mQueryPolygon[1];
         delete mSilhouetteContainer;
+        if (mShadowExtractor != nullptr && mConfiguration.shadowMonitor != nullptr)
+        {
+            // a query left half way: the monitor must not read the extractor once it is gone
+            mConfiguration.shadowMonitor->detach(std::vector<ShadowDiscontinuityArc>());
+        }
         delete mShadowExtractor;
      }
 
@@ -559,19 +564,25 @@ namespace visilib
         if (mConfiguration.computeShadowDiscontinuities)
         {
             /* The shadows are traced on the plane of the receiver: a point or a segment has none. The discontinuities are
-            read from every visible cell, which only the aperture finder in its complete mode produces. */
+            read from every visible cell, which only the exact solvers produce, in their complete mode: the aperture finder
+            as it certifies each cell, the sequential solver with the cells it keeps at its end. */
             if (mQueryPolygon[1]->getVertexCount() < 3)
             {
                 std::cerr << "Shadow discontinuities: the receiver (query polygon 1) must be a polygon" << std::endl;
             }
-            else if (mConfiguration.solverType != VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER || mConfiguration.detectApertureOnly)
+            else if (mConfiguration.solverType == VisibilityExactQueryConfiguration::MONTE_CARLO || mConfiguration.detectApertureOnly)
             {
-                std::cerr << "Shadow discontinuities: the aperture finder with detectApertureOnly off is required" << std::endl;
+                std::cerr << "Shadow discontinuities: an exact solver with detectApertureOnly off is required" << std::endl;
             }
             else
             {
                 mShadowExtractor = new ShadowDiscontinuityExtractor<P, S>(&mEventRegistry, *mQueryPolygon[0], *mQueryPolygon[1], mSourceAxis);
             }
+        }
+        if (mConfiguration.shadowMonitor != nullptr)
+        {
+            // from now on another thread may trace the arcs gathered so far
+            mConfiguration.shadowMonitor->attach(mShadowExtractor);
         }
 
         if (mQueryPolygon[0]->getVertexCount() == 1 && mQueryPolygon[1]->getVertexCount() == 1)
@@ -642,6 +653,11 @@ namespace visilib
         if (mShadowExtractor != nullptr)
         {
             mShadowExtractor->getArcs(mShadowDiscontinuities);
+            if (mConfiguration.shadowMonitor != nullptr)
+            {
+                // the final arcs; the monitor lets go of the extractor before it is deleted
+                mConfiguration.shadowMonitor->detach(mShadowDiscontinuities);
+            }
             for (const ShadowDiscontinuityArc& arc : mShadowDiscontinuities)
             {
                 switch (arc.mContainment)

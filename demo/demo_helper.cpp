@@ -1021,9 +1021,8 @@ VisibilityExactQueryConfiguration::SolverType DemoConfiguration::getSolverType()
     {
         return VisibilityExactQueryConfiguration::MONTE_CARLO;
     }
-    /* The region mode runs the aperture finder. The shadow mode offers the sequential solver too, though the library
-    still traces the arcs with the aperture finder (computeShadowDiscontinuities): the choice is passed on, for when
-    the sequential solver traces them too. */
+    /* The region mode runs the aperture finder (areVisible always does). The shadow mode traces the arcs with the
+    solver chosen, the aperture finder or the sequential solver. */
     return mode == REGION_VISIBILITY ? VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER : solverType;
 }
 
