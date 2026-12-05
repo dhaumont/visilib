@@ -1094,6 +1094,99 @@ namespace
     }
 }
 
+namespace
+{
+    /* The same two cubes, lit by a light wider than the cubes (0.631): the scene is symmetric in x and in y, and so must be
+    the discontinuities. Among them, four EEE arcs: an edge of the light, the vertical edge of one cube at an end of the
+    crack and the bottom edge of the other one, the lines entering the crack from its end. Their cells are a few
+    thousandths wide; the representative line of a leaf among them may fall outside it, and the leaf, visible, was
+    dropped, with one, two or three of the four arcs (see VisibilityExactQuery_::findLeafWitness). */
+    bool checkCrackedCubesSymmetry(std::string& message)
+    {
+        const std::string path = DemoHelper::testCaseFolder()
+            + "/shadow__degenerate_cracked_cubes__oc0_0_0_1_127__l4_0_631__st0_0_1__rc4_0_459_0__oh0_196__sequential.json";
+        bool ok = true;
+        for (VisibilityExactQueryConfiguration::SolverType solver : { VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER, VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER })
+        {
+            const char* name = solver == VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER ? "aperture finder" : "sequential";
+            ShadowReplay replay;
+            if (!replayShadowCase(path, solver, true, false, 120.0, replay))
+            {
+                message += "cracked cubes symmetry: case file missing\n";
+                return false;
+            }
+
+            // the arcs as polylines on the receiver plane, EEE apart from the others
+            struct Polyline { bool eee; std::vector<MathVector3d> points; };
+            std::vector<Polyline> polylines;
+            size_t eeeCount = 0;
+            for (const ShadowDiscontinuityArc& arc : replay.arcs)
+            {
+                Polyline polyline;
+                polyline.eee = arc.mEvent == ShadowDiscontinuityArc::EEE;
+                for (const MathVector2d& p : arc.toPolyline(arc.mType == ShadowDiscontinuityArc::CONIC ? 16 : 2))
+                {
+                    polyline.points.push_back(arc.toPoint3D(p));
+                }
+                eeeCount += polyline.eee ? 1 : 0;
+                polylines.push_back(polyline);
+            }
+            auto isCovered = [&](const MathVector3d& p, bool eee)
+            {
+                for (const Polyline& polyline : polylines)
+                {
+                    if (polyline.eee != eee)
+                    {
+                        continue;
+                    }
+                    for (size_t i = 0; i + 1 < polyline.points.size(); i++)
+                    {
+                        const MathVector3d a = polyline.points[i];
+                        const MathVector3d d = polyline.points[i + 1] - a;
+                        const double length = d.getSquaredNorm();
+                        const double s = length > 0.0 ? std::max(0.0, std::min(1.0, (p - a).dot(d) / length)) : 0.0;
+                        const MathVector3d q = a + d * s;
+                        if (std::hypot(q.x - p.x, q.y - p.y) < 2e-3)
+                        {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+
+            // every point of every arc has its images by the two mirrors on an arc of the same kind
+            int missing = 0, total = 0;
+            for (const Polyline& polyline : polylines)
+            {
+                for (size_t i = 0; i + 1 < polyline.points.size(); i++)
+                {
+                    for (int k = 0; k <= 4; k++)
+                    {
+                        const MathVector3d p = polyline.points[i] + (polyline.points[i + 1] - polyline.points[i]) * (k / 4.0);
+                        for (const MathVector3d& image : { MathVector3d(-p.x, p.y, p.z), MathVector3d(p.x, -p.y, p.z) })
+                        {
+                            total++;
+                            missing += isCovered(image, polyline.eee) ? 0 : 1;
+                        }
+                    }
+                }
+            }
+
+            const bool good = !replay.timedOut && missing == 0 && eeeCount == 4;
+            std::cout << "  cracked cubes, light 0.631, " << name << ": " << replay.arcs.size() << " arcs, " << eeeCount << " EEE, "
+                      << missing << "/" << total << " points without their mirror image" << (replay.timedOut ? " (TIMEOUT)" : "")
+                      << (good ? " OK" : " FAILED") << std::endl;
+            if (!good)
+            {
+                message += std::string("cracked cubes symmetry: ") + name + ": the discontinuities are not symmetric\n";
+                ok = false;
+            }
+        }
+        return ok;
+    }
+}
+
 bool ShadowDiscontinuityTest(std::string& message)
 {
     const ShadowCase cases[] =
@@ -1149,6 +1242,7 @@ bool ShadowDiscontinuityTest(std::string& message)
     ok = checkDirectionalReceiverSize(message) && ok;
     ok = checkUselessEdgeRejection(message) && ok;
     ok = checkCrackedCubes(message) && ok;
+    ok = checkCrackedCubesSymmetry(message) && ok;
 
     for (DemoConfiguration::SCENE_TYPE scene : { DemoConfiguration::SLOT_OFF_AXIS_01, DemoConfiguration::NOISY_CUBE })
     {

@@ -239,8 +239,18 @@ namespace visilib
         /**@brief Check that the representative line of a leaf polytope is a valid witness of visibility: the line must intersect the two source polygons and must not be blocked by the scene.
 
         Returns 1 if the representative line is a valid, unoccluded witness, 0 if it is occluded, and -1 if the sample is invalid (its endpoints are not inside both source polygons).
+        When the representative line is no witness (outside the cell, or missing a polygon), another line of the cell is
+        tried before giving up (see findLeafWitness).
         */
         int validateLeafPolytope(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron);
+
+        /**@brief Another witness for a leaf whose representative line is none (see validateLeafPolytope): a real line strictly
+        inside the cell, built from its extremal stabbing lines, cast in the scene. A leaf no edge crosses holds lines all
+        visible or all hidden, so any of its lines answers for all of them. Thin cells need it: the representative line
+        of a cell a few thousandths wide may fall outside, and the visible cell was dropped (the walls of a crack, lit
+        from its end). Returns 1 visible, 0 hidden, -1 when no candidate lies strictly inside the cell and both polygons.
+        The general space only: the perspective families (point and directional lights) have no such lines to sum.*/
+        int findLeafWitness(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron);
 
         /**@brief Attach a debugger to the query for visual inspection */
         void attachVisualisationDebugger(HelperVisualDebugger* aDebugger);
@@ -1370,7 +1380,7 @@ namespace visilib
         and saying so here keeps the answer short of a wrong one. */
         if (mConfiguration.optimisedRepresentativeLine && !myRepresentative.insideCell && !myRepresentative.boundary)
         {
-            return -1;
+            return findLeafWitness(aPolytope, polyhedron);
         }
 
         const GeometryConvexPolygon& polygon0 = *getQueryPolygon(0);
@@ -1385,13 +1395,123 @@ namespace visilib
 
         if (!isInsidePolygons)
         {
-            return -1;
+            return findLeafWitness(aPolytope, polyhedron);
         }
 
         std::set<SilhouetteMeshFace*> intersectedFaces;
         bool hit = findSceneIntersection(centerLine.first, centerLine.second, intersectedFaces);
 
         return hit ? 0 : 1;
+    }
+
+    template<class P, class S>
+    int VisibilityExactQuery_<P, S>::findLeafWitness(PluckerPolytope<P> * aPolytope, PluckerPolyhedron<P> * polyhedron)
+    {
+        if constexpr (MathPluckerCellTraits<P>::cAllLinesReal)
+        {
+            return -1;
+        }
+        else
+        {
+            mStatistic.inc(LEAF_WITNESS_ASKED_COUNT);
+
+            std::vector<typename PluckerPolytope<P>::CellFacet> facets;
+            bool flat = false;
+            std::vector<MathPlucker6d> stabbing;
+            {
+                HelperScopedTimer timer(getStatistic(), STABBING_LINE_EXTRACTION);
+                aPolytope->getCellFacets(polyhedron, mTolerance, facets, flat);
+                if (flat)
+                {
+                    return -1; // no interior to take a line from
+                }
+                if (aPolytope->getExtremalStabbingLinesCount() == 0)
+                {
+                    aPolytope->computeExtremalStabbingLines(polyhedron, mTolerance);
+                }
+                for (size_t i = 0; i < aPolytope->getExtremalStabbingLinesCount(); i++)
+                {
+                    const MathPlucker6d line = convert<MathPlucker6d>(aPolytope->getExtremalStabbingLine(i));
+                    const double norm = std::sqrt(line.scalarDot(line));
+                    if (norm > 0.0)
+                    {
+                        stabbing.push_back(line * (1.0 / norm));
+                    }
+                }
+            }
+            if (stabbing.empty())
+            {
+                return -1;
+            }
+
+            /* The candidates, each brought back to the quadric: the sum of the extremal stabbing lines, then that sum
+            pulled towards each of them, then the sums of two of them. They lie on the boundary of the cell, and a sum of
+            lines not on the same facets is inside it before the projection; the projection may push it out of a thin
+            cell, which the facets then tell. */
+            MathPlucker6d center = MathPlucker6d::Zero();
+            for (const MathPlucker6d& line : stabbing)
+            {
+                center += line;
+            }
+            std::vector<MathPlucker6d> candidates = { center };
+            for (size_t i = 0; i < stabbing.size(); i++)
+            {
+                candidates.push_back(center + stabbing[i] * double(stabbing.size()));
+            }
+            for (size_t i = 0; i < stabbing.size(); i++)
+            {
+                for (size_t j = i + 1; j < stabbing.size(); j++)
+                {
+                    candidates.push_back(stabbing[i] + stabbing[j]);
+                }
+            }
+
+            const GeometryConvexPolygon& polygon0 = *getQueryPolygon(0);
+            const GeometryConvexPolygon& polygon1 = *getQueryPolygon(1);
+            const double margin = 1e-9;
+            for (const MathPlucker6d& candidate : candidates)
+            {
+                const MathPlucker6d projected = MathGeometry::getProjectionOnQuadric<MathPlucker6d, double>(candidate);
+                const double norm = std::sqrt(projected.scalarDot(projected));
+                if (!(norm > 0.0))
+                {
+                    continue;
+                }
+                // the cell holds its lines with one orientation, unknown here: both are tried
+                for (double orientation : { 1.0, -1.0 })
+                {
+                    const MathPlucker6d line = projected * (orientation / norm);
+                    bool inside = true;
+                    for (const auto& facet : facets)
+                    {
+                        const double value = line.getDirection().dot(facet.location) + line.getLocation().dot(facet.direction);
+                        if (!(facet.sign * value < -margin))
+                        {
+                            inside = false;
+                            break;
+                        }
+                    }
+                    if (!inside)
+                    {
+                        continue;
+                    }
+                    const std::pair<MathVector3d, MathVector3d> segment = MathGeometry::getBackTo3D(line, polygon0.getPlane(), polygon1.getPlane());
+                    if (!MathGeometry::isPointInsidePolygon(polygon0, segment.first, MathArithmetic<double>::Tolerance())
+                        || !MathGeometry::isPointInsidePolygon(polygon1, segment.second, MathArithmetic<double>::Tolerance()))
+                    {
+                        continue;
+                    }
+                    std::set<SilhouetteMeshFace*> intersectedFaces;
+                    if (findSceneIntersection(segment.first, segment.second, intersectedFaces))
+                    {
+                        return 0;
+                    }
+                    mStatistic.inc(LEAF_WITNESS_VISIBLE_COUNT);
+                    return 1;
+                }
+            }
+            return -1;
+        }
     }
 
 }

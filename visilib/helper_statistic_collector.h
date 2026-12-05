@@ -121,6 +121,10 @@ namespace visilib
         SMALL_CELL_DIAMETER_REJECTED_COUNT,
         SMALL_CELL_INRADIUS_REJECTED_COUNT,
         SMALL_CELL_PROGRAM_COUNT,
+        /** @brief The leaves without a crossing edge whose representative line was no witness (outside the cell, or
+        missing a polygon), and those another line of the cell then certified visible (see validateLeafPolytope).*/
+        LEAF_WITNESS_ASKED_COUNT,
+        LEAF_WITNESS_VISIBLE_COUNT,
         COUNTER_LAST
     };
 
@@ -310,6 +314,8 @@ namespace visilib
             counts["Small cells (diameter)"] = mCounts[SMALL_CELL_DIAMETER_REJECTED_COUNT];
             counts["Small cells (inradius)"] = mCounts[SMALL_CELL_INRADIUS_REJECTED_COUNT];
             counts["Small cell programs"] = mCounts[SMALL_CELL_PROGRAM_COUNT];
+            counts["Leaf witnesses asked"] = mCounts[LEAF_WITNESS_ASKED_COUNT];
+            counts["Leaf witnesses visible"] = mCounts[LEAF_WITNESS_VISIBLE_COUNT];
         }
 
         /**@brief The real valued statistics, of which only the smallest seen is kept
@@ -350,6 +356,10 @@ namespace visilib
             {
                 std::cout << "  [Small cells:    " << mCounts[SMALL_CELL_DIAMETER_REJECTED_COUNT] << " by diameter, " << mCounts[SMALL_CELL_INRADIUS_REJECTED_COUNT]
                           << " by inradius (" << mCounts[SMALL_CELL_PROGRAM_COUNT] << " programs)]" << std::endl;
+            }
+            if (mCounts[LEAF_WITNESS_ASKED_COUNT])
+            {
+                std::cout << "  [Leaf witnesses: " << mCounts[LEAF_WITNESS_ASKED_COUNT] << " asked, " << mCounts[LEAF_WITNESS_VISIBLE_COUNT] << " visible]" << std::endl;
             }
             if (mCounts[EDGE_CELL_REJECTED_COUNT])
             {
