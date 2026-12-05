@@ -42,6 +42,7 @@ namespace visilibDemo
         bool shadowEEE = true;                /* the EEE arcs, three edges */
         bool shadowVE = true;                 /* the VE arcs, a vertex and an edge */
         bool shadowInternal = false;          /* the arcs inside the penumbra, EEE and VE */
+        bool liveShadowArcs = true;           /* draw the arcs found so far while the query runs; off, they appear when it ends or is interrupted */
 
         /* Whether an arc is drawn with these options. */
         bool isShown(const visilib::ShadowDiscontinuityArc& anArc) const

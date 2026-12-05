@@ -1364,6 +1364,7 @@ namespace
         f("shadowEEE", options.shadowEEE);
         f("shadowVE", options.shadowVE);
         f("shadowInternal", options.shadowInternal);
+        f("liveShadowArcs", options.liveShadowArcs);
         f("apertures", options.apertures);
         f("cullSourceBackFaces", options.cullSourceBackFaces);
     }

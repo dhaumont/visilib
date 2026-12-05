@@ -331,10 +331,11 @@ namespace visilibDemo
         }
 
         /* While a shadow query runs, show the arcs of the visible cells it has found so far, a few times a second: each
-        reading traces every arc gathered. */
+        reading traces every arc gathered. Off (Display: "update during the computation"), the arcs appear only when the
+        query ends or is interrupted (see publishQuery). */
         void pollShadowArcs()
         {
-            if (!isQueryRunning() || !mJob.shadowDiscontinuities)
+            if (!isQueryRunning() || !mJob.shadowDiscontinuities || !mDemoConfiguration.display.liveShadowArcs)
                 return;
             const auto now = std::chrono::steady_clock::now();
             if (now - mLastArcPoll < std::chrono::milliseconds(250))
@@ -642,9 +643,19 @@ namespace visilibDemo
             {
                 bool changed = false;
                 changed |= ImGui::SliderFloat("Size##occluders", &c.occluderScaling, 0.1f, 3.0f);
-                changed |= ImGui::SliderFloat("Rotation X##occluders", &c.occluderRotationX, -(float)M_PI, (float)M_PI);
-                changed |= ImGui::SliderFloat("Rotation Y##occluders", &c.occluderRotationY, -(float)M_PI, (float)M_PI);
-                changed |= ImGui::SliderFloat("Rotation Z##occluders", &c.occluderRotationZ, -(float)M_PI, (float)M_PI);
+                // the rotations go by steps of 45 degrees (pi/4), from -180 to 180
+                auto rotationSlider = [](const char* label, float& angle)
+                {
+                    const float step = (float)M_PI_4;
+                    int steps = (int)std::lround(angle / step);
+                    if (!ImGui::SliderInt(label, &steps, -4, 4, "%d x 45 deg"))
+                        return false;
+                    angle = steps * step;
+                    return true;
+                };
+                changed |= rotationSlider("Rotation X##occluders", c.occluderRotationX);
+                changed |= rotationSlider("Rotation Y##occluders", c.occluderRotationY);
+                changed |= rotationSlider("Rotation Z##occluders", c.occluderRotationZ);
                 if (changed)
                 {
                     initScene(c.sceneIndex);
@@ -794,6 +805,8 @@ namespace visilibDemo
                 ImGui::Checkbox(eeeLabel.c_str(), &d.shadowEEE);
                 ImGui::Checkbox(veLabel.c_str(), &d.shadowVE);
                 ImGui::Checkbox(internalLabel.c_str(), &d.shadowInternal);
+                // the arcs of the query are always drawn once it ends or is interrupted
+                ImGui::Checkbox("update during the computation", &d.liveShadowArcs);
                 ImGui::Unindent();
 
                 ImGui::Indent();
