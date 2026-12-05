@@ -1442,6 +1442,97 @@ bool SolverOrderingTest(std::string& errorMessage)
         std::cout << std::endl;
         disagreements += run.disagreements;
     }
+
+    /* The same orderings drive the aperture finder (areVisible): the order it tries the edges in. Its answers must agree
+    with its default ordering on every case; the large occluders are of the sequential solver only. */
+    std::cout << "    aperture finder:" << std::endl;
+    std::vector<OrderingRun> finderRuns;
+    for (const OrderingRun& run : runs)
+    {
+        if (!run.large)
+        {
+            finderRuns.push_back(OrderingRun{ run.name, run.type, run.custom });
+        }
+    }
+    std::ostringstream finderFailures;
+    size_t finderCompared = 0;
+    for (const std::string& path : paths)
+    {
+        DemoConfiguration configuration;
+        configuration.readConfig(path);
+        if (configuration.vertexCount0 == 0 || configuration.vertexCount1 == 0 || configuration.sceneIndex >= DemoConfiguration::COUNT)
+        {
+            continue;
+        }
+        std::vector<float> v0, v1;
+        DemoHelper::generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi0 - cSourceHalfTurn, configuration.globalScaling);
+        DemoHelper::generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi1, configuration.globalScaling);
+        HelperTriangleMeshContainer* meshContainer = DemoHelper::createScene(configuration.sceneIndex, configuration.globalScaling);
+        GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
+
+        VisibilityResult reference = UNKNOWN;
+        for (size_t r = 0; r < finderRuns.size(); r++)
+        {
+            VisibilityExactQueryConfiguration query;
+            query.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
+            query.precision = VisibilityExactQueryConfiguration::DOUBLE;
+            query.silhouetteOptimization = configuration.silhouetteOptimisation;
+            query.normalization = configuration.normalization;
+            query.detectApertureOnly = false;
+            query.occluderOrdering = finderRuns[r].type;
+            query.orderingSeed = 1;
+            query.customOccluderOrdering = finderRuns[r].custom;
+
+            HelperVisualDebugger debugger;
+            debugger.getTimeout().setMaximumDuration(queryBudgetSeconds());
+            debugger.setDisplayStatistics(false);
+            const auto start = std::chrono::steady_clock::now();
+            const VisibilityResult answer = visilib::areVisible(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, query, &debugger);
+            finderRuns[r].seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            finderRuns[r].splits += debugger.getCounters()["Splits"];
+
+            const bool answered = (answer == VISIBLE || answer == HIDDEN) && !debugger.getTimeout().isOver();
+            if (!answered)
+            {
+                finderRuns[r].timeouts++;
+                continue;
+            }
+            if (r == 0)
+            {
+                reference = answer;
+            }
+            else if (reference != UNKNOWN)
+            {
+                finderCompared++;
+                if (answer != reference)
+                {
+                    const std::string name = path.substr(path.find_last_of('/') + 1);
+                    if (std::find(knownFailures.begin(), knownFailures.end(), name) != knownFailures.end())
+                    {
+                        knownDisagreements++;
+                        std::cout << "    known failure: " << name << ": aperture finder, " << finderRuns[r].name << " answers " << answer
+                                  << ", geometry id " << reference << std::endl;
+                        continue;
+                    }
+                    finderRuns[r].disagreements++;
+                    finderFailures << "  " << name << ": aperture finder, " << finderRuns[r].name << " answers " << answer
+                                   << ", geometry id " << reference << "\n";
+                }
+            }
+        }
+        delete occluderSet;
+        delete meshContainer;
+    }
+    std::cout << "    " << finderCompared << " answers compared with the default ordering" << std::endl;
+    for (const OrderingRun& run : finderRuns)
+    {
+        std::cout << "    " << std::left << std::setw(30) << run.name << std::right << " splits " << std::setw(9) << run.splits
+                  << "  time " << std::fixed << std::setprecision(2) << std::setw(7) << run.seconds << "s  timeouts " << run.timeouts
+                  << "  disagreements " << run.disagreements << std::endl;
+        disagreements += run.disagreements;
+    }
+    failures << finderFailures.str();
+
     if (!checkHiddenObjectsScene(errorMessage))
     {
         return false;

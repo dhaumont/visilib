@@ -943,13 +943,6 @@ namespace visilib
 
         const std::vector<Silhouette *> &mySilhouettes = VisibilitySolver<P, S>::mQuery->getSilhouettes();
 
-        std::map<size_t, std::vector<Silhouette*>> myOccluders;
-
-        for (auto iter = mySilhouettes.begin(); iter != mySilhouettes.end(); iter++)
-        {
-            myOccluders[(*iter)->getGeometryId()].push_back(*iter);
-        }
-
         /* The order the occluders are subtracted in (see VisibilityOccluderOrdering): each one described by the bounding
         sphere of the vertices of its silhouette faces, read by the ordering with the two query polygons. */
         mOrderingContext.light = VisibilitySolver<P, S>::mQuery->getQueryPolygon(0);
@@ -959,27 +952,10 @@ namespace visilib
         mOrderingStorage = VisibilityOrderingStorage();
         mOrderingContext.storage = &mOrderingStorage;
 
+        // one candidate per occluder, with the bounding sphere of its faces (see buildOccluderCandidates)
+        std::map<size_t, std::vector<Silhouette*>> myOccluders;
         std::vector<VisibilityOccluderCandidate> myCandidates;
-        for (auto occluder = myOccluders.begin(); occluder != myOccluders.end(); occluder++)
-        {
-            MathVector3d minimum(1e300, 1e300, 1e300), maximum(-1e300, -1e300, -1e300);
-            for (Silhouette *patch : occluder->second)
-            {
-                for (const SilhouetteMeshFace &face : patch->getMeshFaces())
-                {
-                    for (size_t i = 0; i < face.getVertexCount(); i++)
-                    {
-                        const MathVector3f &v = face.getVertex(i);
-                        minimum = MathVector3d(std::min(minimum.x, double(v.x)), std::min(minimum.y, double(v.y)), std::min(minimum.z, double(v.z)));
-                        maximum = MathVector3d(std::max(maximum.x, double(v.x)), std::max(maximum.y, double(v.y)), std::max(maximum.z, double(v.z)));
-                    }
-                }
-            }
-            const bool empty = minimum.x > maximum.x;
-            const MathVector3d center = empty ? MathVector3d::Zero() : (minimum + maximum) * 0.5;
-            const double radius = empty ? 0.0 : (maximum - minimum).getNorm() * 0.5;
-            myCandidates.push_back(VisibilityOccluderCandidate{ occluder->first, &occluder->second, center, radius });
-        }
+        buildOccluderCandidates(mySilhouettes, myOccluders, myCandidates);
         mOrdering->selectOccluders(myCandidates, mOrderingContext);
         mOrdering->orderOccluders(myCandidates, mOrderingContext);
         for (const VisibilityOccluderCandidate &candidate : myCandidates)

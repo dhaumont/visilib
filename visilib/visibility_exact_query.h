@@ -334,6 +334,12 @@ namespace visilib
 
         VisibilityEventRegistry mEventRegistry;                          /**< @brief The edges the hyperplanes of the polyhedron carry*/
         ShadowDiscontinuityExtractor<P, S>* mShadowExtractor;            /**< @brief The gathering of the shadow discontinuities, during a query that computes them*/
+        /** @brief The order the aperture finder tries the silhouette edges in (see buildEdgeOrder): empty with the default
+        ordering, which keeps the order of the silhouette container*/
+        std::vector<std::pair<Silhouette*, size_t>> mEdgeOrder;
+
+        /**@brief Build mEdgeOrder from the occluder ordering of the configuration (nothing for the default one)*/
+        void buildApertureFinderEdgeOrder();
         /** @brief The links between the silhouettes and the polytopes*/
     //    std::unordered_map<PluckerPolytope<P>*, std::unordered_set<VisibilitySilhouette*>> mPolytopeToSilhouetteDictionary;
     };
@@ -641,6 +647,13 @@ namespace visilib
             }
             VisibilitySolver<P, S>* solver;
 
+            // the order the aperture finder tries the edges in, from the occluder ordering of the configuration
+            mEdgeOrder.clear();
+            if (mConfiguration.solverType == VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER)
+            {
+                buildApertureFinderEdgeOrder();
+            }
+
             switch (mConfiguration.solverType)
             {
                 case VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER:
@@ -728,6 +741,28 @@ namespace visilib
     }
 
     template<class P, class S>
+    void VisibilityExactQuery_<P, S>::buildApertureFinderEdgeOrder()
+    {
+        /* The default ordering (by geometry id, with no ordering of the caller) is the order of the silhouette container:
+        the search runs as it always did. */
+        if (mConfiguration.customOccluderOrdering == nullptr && mConfiguration.occluderOrdering == VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING)
+        {
+            return;
+        }
+        std::unique_ptr<VisibilityOccluderOrdering> owned;
+        const VisibilityOccluderOrdering* ordering = mConfiguration.customOccluderOrdering;
+        if (ordering == nullptr)
+        {
+            owned = makeOccluderOrdering(mConfiguration.occluderOrdering, mConfiguration.orderingSeed);
+            ordering = owned.get();
+        }
+        // what the ordering reads of the query: the two polygons and their centers; it adds no occluder here
+        VisibilityOrderingContext context{ getQueryPolygon(0), getQueryPolygon(1), MathGeometry::getGravityCenter(*getQueryPolygon(0)), MathGeometry::getGravityCenter(*getQueryPolygon(1)) };
+        context.storage = nullptr;
+        buildEdgeOrder(mSilhouetteContainer->getSilhouettes(), *ordering, context, mEdgeOrder);
+    }
+
+    template<class P, class S>
     bool VisibilityExactQuery_<P, S>::findNextEdge(size_t& aSilhouetteEdgeIndex, Silhouette * &aSilhouette, PluckerPolytope<P> * aPolytope, const std::string & occlusionTreeNodeSymbol)
     {
         HelperScopedTimer timer(getStatistic(), OCCLUDER_TREATMENT);
@@ -735,6 +770,21 @@ namespace visilib
         std::ofstream& debugOutput = mDebugger->getDebugOutput();
         V_LOG(debugOutput, "VisibilityExactQuery<P, S>::findTheBestValidEdge BEGIN", occlusionTreeNodeSymbol);
 #endif
+
+        // the order of the occluder ordering, when it is not the default one: the first edge still active
+        if (!mEdgeOrder.empty())
+        {
+            for (const std::pair<Silhouette*, size_t>& edge : mEdgeOrder)
+            {
+                if (edge.first->getEdges()[edge.second].mIsActive)
+                {
+                    aSilhouette = edge.first;
+                    aSilhouetteEdgeIndex = edge.second;
+                    return true;
+                }
+            }
+            return false;
+        }
 
         const std::vector<Silhouette*>& mySilhouettes = mSilhouetteContainer->getSilhouettes();
 

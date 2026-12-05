@@ -872,19 +872,26 @@ namespace visilibDemo
                 if (c.solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER)
                 {
                     ImGui::Indent();
-                    // the order the sequential solver subtracts the occluders and their faces in
-                    const char* ordering_items[] = { "Geometry id", "Closest to the light", "Closest to the beam axis", "Largest apparent size", "Random" };
-                    int ordering = int(c.occluderOrdering);
-                    if (ImGui::Combo("Occluder ordering", &ordering, ordering_items, IM_ARRAYSIZE(ordering_items)))
-                    {
-                        c.occluderOrdering = VisibilityExactQueryConfiguration::OccluderOrderingType(ordering);
-                        forceDisplay = true;
-                    }
+                    // the large occluders are of the sequential solver only (the aperture finder ignores them)
                     forceDisplay |= ImGui::Checkbox("Apply large occluders sorting", &c.largeOccluders);
                     ImGui::Unindent();
                 }
                 ImGui::EndDisabled();
             }
+
+            /* The order the occluders are taken in, by both exact solvers: the sequential solver subtracts them and their
+            faces in that order, the aperture finder tries their edges in it. Monte Carlo does not read it. */
+            ImGui::BeginDisabled(c.monteCarlo);
+            {
+                const char* ordering_items[] = { "Geometry id", "Closest to the light", "Closest to the beam axis", "Largest apparent size", "Random" };
+                int ordering = int(c.occluderOrdering);
+                if (ImGui::Combo("Occluder ordering", &ordering, ordering_items, IM_ARRAYSIZE(ordering_items)))
+                {
+                    c.occluderOrdering = VisibilityExactQueryConfiguration::OccluderOrderingType(ordering);
+                    forceDisplay = true;
+                }
+            }
+            ImGui::EndDisabled();
 
             ImGui::Text("Arithmetic");
             ImGui::Indent();

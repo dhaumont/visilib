@@ -1128,10 +1128,11 @@ void DemoConfiguration::resetSection(Section section)
         display.extremalStabbingLines = d.display.extremalStabbingLines;
         break;
     case SECTION_ADVANCED:
+        // the occluder ordering is read by both exact solvers; the solver and the large occluders are of the shadow mode
+        occluderOrdering = d.occluderOrdering;
         if (mode == SHADOW_DISCONTINUITY)
         {
             solverType = d.solverType;
-            occluderOrdering = d.occluderOrdering;
             largeOccluders = d.largeOccluders;
         }
         precisionType = d.precisionType;
@@ -1576,10 +1577,12 @@ std::string DemoConfiguration::caseFileName() const
         segment(occluderHeight != d.occluderHeight, "oh", fileNameTag(occluderHeight));
         segment(enlargedReceiver != d.enlargedReceiver, "enl", "1");
         segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));
-        segment(solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER && !monteCarlo
-                && (occluderOrdering != d.occluderOrdering || largeOccluders != d.largeOccluders),
-            "ord", pair(std::to_string(int(occluderOrdering)), largeOccluders ? "1" : "0"));
     }
+
+    /* The occluder ordering, read by both exact solvers; the large occluders only by the sequential solver (shadow mode). */
+    const bool sequential = isShadowDiscontinuity() && solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
+    segment(!monteCarlo && (occluderOrdering != d.occluderOrdering || (sequential && largeOccluders != d.largeOccluders)),
+        "ord", sequential ? pair(std::to_string(int(occluderOrdering)), largeOccluders ? "1" : "0") : std::to_string(int(occluderOrdering)));
 
     segment(monteCarlo, "mc", fileNameTag(confidenceValue));
     segment(getMinimumApertureSize() != d.getMinimumApertureSize(), "ap", fileNameTag(getMinimumApertureSize()));

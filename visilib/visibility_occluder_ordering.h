@@ -22,6 +22,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <random>
 #include <set>
@@ -270,6 +271,83 @@ namespace visilib
         case VisibilityExactQueryConfiguration::APPARENT_SIZE_ORDERING: return std::unique_ptr<VisibilityOccluderOrdering>(new VisibilityApparentSizeOrdering());
         case VisibilityExactQueryConfiguration::RANDOM_ORDERING: return std::unique_ptr<VisibilityOccluderOrdering>(new VisibilityRandomOrdering(aSeed));
         default: return std::unique_ptr<VisibilityOccluderOrdering>(new VisibilityOccluderOrdering());
+        }
+    }
+
+    /** @brief The occluder candidates of a set of silhouettes: one per occluder (geometry id, in increasing order), made of
+    its silhouette patches, with the bounding sphere of the vertices of their faces. someGroups holds the patch lists the
+    candidates point to: it must outlive them.*/
+    inline void buildOccluderCandidates(const std::vector<Silhouette*>& someSilhouettes, std::map<size_t, std::vector<Silhouette*>>& someGroups,
+                                        std::vector<VisibilityOccluderCandidate>& someCandidates)
+    {
+        someGroups.clear();
+        someCandidates.clear();
+        for (Silhouette* silhouette : someSilhouettes)
+        {
+            someGroups[silhouette->getGeometryId()].push_back(silhouette);
+        }
+        for (auto occluder = someGroups.begin(); occluder != someGroups.end(); occluder++)
+        {
+            MathVector3d minimum(1e300, 1e300, 1e300), maximum(-1e300, -1e300, -1e300);
+            for (Silhouette* patch : occluder->second)
+            {
+                for (const SilhouetteMeshFace& face : patch->getMeshFaces())
+                {
+                    for (size_t i = 0; i < face.getVertexCount(); i++)
+                    {
+                        const MathVector3f& v = face.getVertex(i);
+                        minimum = MathVector3d(std::min(minimum.x, double(v.x)), std::min(minimum.y, double(v.y)), std::min(minimum.z, double(v.z)));
+                        maximum = MathVector3d(std::max(maximum.x, double(v.x)), std::max(maximum.y, double(v.y)), std::max(maximum.z, double(v.z)));
+                    }
+                }
+            }
+            const bool empty = minimum.x > maximum.x;
+            const MathVector3d center = empty ? MathVector3d::Zero() : (minimum + maximum) * 0.5;
+            const double radius = empty ? 0.0 : (maximum - minimum).getNorm() * 0.5;
+            someCandidates.push_back(VisibilityOccluderCandidate{ occluder->first, &occluder->second, center, radius });
+        }
+    }
+
+    /** @brief The order the aperture finder tries the silhouette edges in, as anOrdering says: the occluders as
+    orderOccluders orders them, and within each occluder its edges grouped by face, the faces as orderFaces orders them
+    (the faces first in the order they appear among the edges, the edges of a face keeping their order, as the sequential
+    solver does). selectOccluders is not called: the aperture finder adds no occluder and skips no edge.*/
+    inline void buildEdgeOrder(const std::vector<Silhouette*>& someSilhouettes, const VisibilityOccluderOrdering& anOrdering,
+                               const VisibilityOrderingContext& aContext, std::vector<std::pair<Silhouette*, size_t>>& someEdges)
+    {
+        someEdges.clear();
+        std::map<size_t, std::vector<Silhouette*>> groups;
+        std::vector<VisibilityOccluderCandidate> candidates;
+        buildOccluderCandidates(someSilhouettes, groups, candidates);
+        anOrdering.orderOccluders(candidates, aContext);
+
+        for (const VisibilityOccluderCandidate& candidate : candidates)
+        {
+            std::vector<std::pair<Silhouette*, size_t>> edges;
+            std::vector<const SilhouetteMeshFace*> faces;
+            std::map<const SilhouetteMeshFace*, size_t> faceRank;
+            for (Silhouette* patch : *candidate.patches)
+            {
+                for (size_t e = 0; e < patch->getEdges().size(); e++)
+                {
+                    const SilhouetteMeshFace* face = patch->getEdges()[e].mFace;
+                    if (faceRank.insert(std::make_pair(face, faces.size())).second)
+                    {
+                        faces.push_back(face);
+                    }
+                    edges.push_back(std::make_pair(patch, e));
+                }
+            }
+            anOrdering.orderFaces(faces, aContext);
+            for (size_t f = 0; f < faces.size(); f++)
+            {
+                faceRank[faces[f]] = f;
+            }
+            std::stable_sort(edges.begin(), edges.end(), [&](const std::pair<Silhouette*, size_t>& a, const std::pair<Silhouette*, size_t>& b)
+            {
+                return faceRank[a.first->getEdges()[a.second].mFace] < faceRank[b.first->getEdges()[b.second].mFace];
+            });
+            someEdges.insert(someEdges.end(), edges.begin(), edges.end());
         }
     }
 }
