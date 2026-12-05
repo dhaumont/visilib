@@ -228,17 +228,18 @@ namespace visilibDemo
         DemoConfiguration::SCENE_TYPE sceneIndex = DemoConfiguration::SINGLE_TRIANGLE_01;
 
         /* The lighting layout of the shadow mode: the scene stands on the vertical axis z, instead of the x axis of
-        the test cases. The source (the light) is above, on the sphere of radius sourceRadius centred on the origin,
-        at the polar angle sourcePhi from +z and the azimuth sourceTheta, tangent to the sphere. The occluders are
-        centred on the origin. The receiver is horizontal, centred on the axis at the height receiverHeight, from 0 (the
-        origin, the default) upwards. The lengths are in units of globalScaling, as in the x layout. phi and eta play no part in
+        the test cases. The receiver is the ground: horizontal at the height 0, centred on the axis. The occluders
+        stand above it, lifted so that their lowest point is at the height occluderHeight (0 by default: they touch the
+        ground; positive only). The source (the light) is above, on the sphere of radius sourceRadius centred on the
+        occluders (the middle of their bounding box, on the axis), at the polar angle sourcePhi from +z and the
+        azimuth sourceTheta, tangent to the sphere. The lengths are in units of globalScaling, as in the x layout. phi and eta play no part in
         it. See DemoHelper::generateLightingQuery and DemoHelper::createLightingScene. The occluder size and
         rotations apply in both modes (see DemoHelper::transformOccluders). */
         float sourceTheta = 0;
         float sourcePhi = 0.5f;
         float sourceRadius = 1;
         float receiverRotation = 0;
-        float receiverHeight = 0;
+        float occluderHeight = 0;   /* the height of the lowest point of the occluders above the receiver (shadow mode) */
         float occluderRotationX = 0;
         float occluderRotationY = 0;
         float occluderRotationZ = 0;
@@ -370,9 +371,13 @@ namespace visilibDemo
         about the origin. */
         static void transformOccluders(visilib::HelperTriangleMeshContainer* container, const DemoConfiguration& configuration);
 
-        /* The two query polygons of the lighting layout: the source v0 on its sphere, facing the origin, and the
-        horizontal receiver v1 below, each a regular polygon of its vertex count and size. */
-        static void generateLightingQuery(const DemoConfiguration& configuration, std::vector<float>& v0, std::vector<float>& v1);
+        /* The two query polygons of the lighting layout: the source v0 on its sphere, centred on the axis at the height
+        aLightCenterHeight (the middle of the occluders) and facing its center, and the horizontal receiver v1 on the
+        ground (z = 0), each a regular polygon of its vertex count and size. */
+        static void generateLightingQuery(const DemoConfiguration& configuration, std::vector<float>& v0, std::vector<float>& v1, float aLightCenterHeight = 0.0f);
+
+        /* The lowest and the highest z of the vertices of the meshes of a container (0 and 0 when it holds none). */
+        static void getHeightRange(const visilib::HelperTriangleMeshContainer* container, float& zMin, float& zMax);
         static visilib::GeometryOccluderSet* createOccluderSet(visilib::HelperTriangleMeshContainer* aContainer);
         static void configureDemoConfiguration(const std::string& name, DemoConfiguration& configuration);
         static void exportQueryToObj(const std::string& filename, const std::vector<float>& v0, const std::vector<float>& v1, const visilib::HelperTriangleMeshContainer& aContainer, float aScaling = 1.);

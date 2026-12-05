@@ -300,7 +300,10 @@ namespace visilibDemo
         {
             if (mDemoConfiguration.isLightingLayout())
             {
-                DemoHelper::generateLightingQuery(mDemoConfiguration, v0, v1);
+                // the sphere of the light is centred on the occluders
+                float zMin = 0.0f, zMax = 0.0f;
+                DemoHelper::getHeightRange(meshContainer, zMin, zMax);
+                DemoHelper::generateLightingQuery(mDemoConfiguration, v0, v1, 0.5f * (zMin + zMax));
             }
             else
             {
@@ -651,6 +654,9 @@ namespace visilibDemo
                 changed |= rotationSlider("Rotation X##occluders", c.occluderRotationX);
                 changed |= rotationSlider("Rotation Y##occluders", c.occluderRotationY);
                 changed |= rotationSlider("Rotation Z##occluders", c.occluderRotationZ);
+                // the shadow mode sets the occluders on the ground: they can be raised, not lowered under it
+                if (c.isShadowDiscontinuity())
+                    changed |= ImGui::SliderFloat("Height##occluders", &c.occluderHeight, 0.0f, 3.0f);
                 if (changed)
                 {
                     initScene(c.sceneIndex);
@@ -757,7 +763,6 @@ namespace visilibDemo
                 }
                 forceDisplay |= ImGui::SliderFloat("Size##receiver", &c.scaling1, 0.01f, 1.0f);
                 forceDisplay |= ImGui::SliderFloat("Rotation", &c.receiverRotation, 0.0f, twoPi);
-                forceDisplay |= ImGui::SliderFloat("Height", &c.receiverHeight, 0.0f, 3.0f);
                 forceDisplay |= ImGui::Checkbox("enlarged receiver", &c.enlargedReceiver);
             }
         }

@@ -873,10 +873,36 @@ HelperTriangleMeshContainer* DemoHelper::createLightingScene(const DemoConfigura
     scene. */
     HelperSyntheticMeshBuilder::rotate(container, 0.0f, phi, theta);
     transformOccluders(container, configuration);
+
+    // set on the ground: the lowest point of the occluders at the height occluderHeight above the receiver (z = 0)
+    float zMin = 0.0f, zMax = 0.0f;
+    getHeightRange(container, zMin, zMax);
+    HelperSyntheticMeshBuilder::translate(container, MathVector3f(0.0f, 0.0f, configuration.occluderHeight * configuration.globalScaling - zMin));
     return container;
 }
 
-void DemoHelper::generateLightingQuery(const DemoConfiguration& configuration, std::vector<float>& v0, std::vector<float>& v1)
+void DemoHelper::getHeightRange(const HelperTriangleMeshContainer* container, float& zMin, float& zMax)
+{
+    zMin = std::numeric_limits<float>::max();
+    zMax = -std::numeric_limits<float>::max();
+    if (container != nullptr)
+    {
+        for (const HelperTriangleMesh* mesh : container->getMeshArray())
+        {
+            for (const MathVector3f& p : mesh->getVertices())
+            {
+                zMin = std::min(zMin, p.z);
+                zMax = std::max(zMax, p.z);
+            }
+        }
+    }
+    if (zMin > zMax)
+    {
+        zMin = zMax = 0.0f;
+    }
+}
+
+void DemoHelper::generateLightingQuery(const DemoConfiguration& configuration, std::vector<float>& v0, std::vector<float>& v1, float aLightCenterHeight)
 {
     const float scaling = configuration.globalScaling;
     auto flatten = [](const std::vector<MathVector3f>& vertices, std::vector<float>& v)
@@ -900,19 +926,19 @@ void DemoHelper::generateLightingQuery(const DemoConfiguration& configuration, s
         HelperSyntheticMeshBuilder::rotate(vertices, 0.0f, configuration.sourcePhi, configuration.sourceTheta);
         const float phi = configuration.sourcePhi, theta = configuration.sourceTheta;
         const MathVector3f d(sin(phi) * cos(theta), sin(phi) * sin(theta), cos(phi));
-        HelperSyntheticMeshBuilder::translate(vertices, d * (configuration.sourceRadius * scaling));
+        // the sphere of the light is centred on the occluders
+        HelperSyntheticMeshBuilder::translate(vertices, d * (configuration.sourceRadius * scaling) + MathVector3f(0.0f, 0.0f, aLightCenterHeight));
         flatten(vertices, v0);
     }
 
-    /* The receiver: a horizontal polygon turned about z, on the axis at its height. The half turn about x gives it
-    the normal +z: it faces the origin, as both polygons of the x layout do. */
+    /* The receiver: a horizontal polygon turned about z, on the ground (z = 0). The half turn about x gives it the
+    normal +z: it faces the light. */
     {
         std::vector<MathVector3f> vertices;
         std::vector<int> indices;
         HelperSyntheticMeshBuilder::generateRegularPolygon(indices, vertices, configuration.vertexCount1);
         HelperSyntheticMeshBuilder::scale(vertices, configuration.scaling1 * scaling);
         HelperSyntheticMeshBuilder::rotate(vertices, (float)M_PI, 0.0f, configuration.receiverRotation);
-        HelperSyntheticMeshBuilder::translate(vertices, MathVector3f(0.0f, 0.0f, configuration.receiverHeight * scaling));
         flatten(vertices, v1);
     }
 }
@@ -1067,6 +1093,7 @@ void DemoConfiguration::resetSection(Section section)
         occluderRotationX = d.occluderRotationX;
         occluderRotationY = d.occluderRotationY;
         occluderRotationZ = d.occluderRotationZ;
+        occluderHeight = d.occluderHeight;
         break;
     case SECTION_QUERY_POLYGONS:
         vertexCount0 = d.vertexCount0;
@@ -1088,7 +1115,6 @@ void DemoConfiguration::resetSection(Section section)
         vertexCount1 = d.vertexCount1;
         scaling1 = d.scaling1;
         receiverRotation = d.receiverRotation;
-        receiverHeight = d.receiverHeight;
         enlargedReceiver = d.enlargedReceiver;
         break;
     case SECTION_DISPLAY:
@@ -1157,13 +1183,15 @@ namespace
         "precisionType", "solverType", "monteCarlo", "tolerance", "minimumApertureEnabled", "minimumApertureSize", "confidenceValue",
         "expected", "occluderOrdering", "largeOccluders",
         "lightKind", "areaLightVertexCount", "pencilCoordinates",
-        "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "receiverHeight",
+        "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "occluderHeight",
         "occluderRotationX", "occluderRotationY", "occluderRotationZ", "occluderScaling",
         "enlargedReceiver", "view",
         /* The keys of the case files of before the two modes, still in the test case folder until the tests are
         refactored: "scaling" and "normalization" are read, the others are known and ignored. */
         "scaling", "normalization", "phi", "eta", "detectApertureOnly", "directionalLight", "lightType", "lightingLayout",
-        "shadowDiscontinuities", "optimisedRepresentativeLine"
+        "shadowDiscontinuities", "optimisedRepresentativeLine",
+        // the receiver of the shadow mode is now on the ground, the occluders take the height (occluderHeight)
+        "receiverHeight"
 #if EMBREE
         , "embree"
 #endif
@@ -1408,7 +1436,7 @@ std::string DemoConfiguration::jsonString() const
     root["sourcePhi"] = asJsonNumber(sourcePhi);
     root["sourceRadius"] = asJsonNumber(sourceRadius);
     root["receiverRotation"] = asJsonNumber(receiverRotation);
-    root["receiverHeight"] = asJsonNumber(receiverHeight);
+    root["occluderHeight"] = asJsonNumber(occluderHeight);
     root["enlargedReceiver"] = enlargedReceiver;
 
     root["monteCarlo"] = monteCarlo;
@@ -1543,8 +1571,9 @@ std::string DemoConfiguration::caseFileName() const
             "l", pair(std::to_string(areaLightVertexCount), fileNameTag(scaling0)));
         segment(sourceTheta != d.sourceTheta || sourcePhi != d.sourcePhi || sourceRadius != d.sourceRadius,
             "st", pair(pair(fileNameTag(sourceTheta), fileNameTag(sourcePhi)), fileNameTag(sourceRadius)));
-        segment(vertexCount1 != d.vertexCount1 || scaling1 != d.scaling1 || receiverRotation != d.receiverRotation || receiverHeight != d.receiverHeight,
-            "rc", pair(pair(std::to_string(vertexCount1), fileNameTag(scaling1)), pair(fileNameTag(receiverRotation), fileNameTag(receiverHeight))));
+        segment(vertexCount1 != d.vertexCount1 || scaling1 != d.scaling1 || receiverRotation != d.receiverRotation,
+            "rc", pair(pair(std::to_string(vertexCount1), fileNameTag(scaling1)), fileNameTag(receiverRotation)));
+        segment(occluderHeight != d.occluderHeight, "oh", fileNameTag(occluderHeight));
         segment(enlargedReceiver != d.enlargedReceiver, "enl", "1");
         segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));
         segment(solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER && !monteCarlo
@@ -1724,7 +1753,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
     readNumber(root, "sourcePhi", sourcePhi);
     readNumber(root, "sourceRadius", sourceRadius);
     readNumber(root, "receiverRotation", receiverRotation);
-    readNumber(root, "receiverHeight", receiverHeight);
+    readNumber(root, "occluderHeight", occluderHeight);
     readNumber(root, "occluderRotationX", occluderRotationX);
     readNumber(root, "occluderRotationY", occluderRotationY);
     readNumber(root, "occluderRotationZ", occluderRotationZ);
