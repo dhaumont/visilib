@@ -1356,6 +1356,8 @@ namespace
     void forEachDisplayFlag(O& options, F f)
     {
         f("scene", options.scene);
+        f("grid", options.grid);
+        f("axes", options.axes);
         f("removedEdges", options.removedEdges);
         f("removedTriangles", options.removedTriangles);
         f("stabbingLines", options.stabbingLines);

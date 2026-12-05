@@ -787,6 +787,9 @@ namespace visilibDemo
                 return;
 
             ImGui::Checkbox("occluders", &d.scene);
+            ImGui::Checkbox("grid", &d.grid);
+            ImGui::SameLine();
+            ImGui::Checkbox("axes", &d.axes);
             ImGui::Checkbox("cull source back faces", &d.cullSourceBackFaces);
             if (c.isShadowDiscontinuity())
             {

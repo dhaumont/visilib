@@ -18,6 +18,9 @@ You should have received a copy of the GNU General Public License
 along with Visilib. If not, see <http://www.gnu.org/licenses/>
 */
 
+#include <algorithm>
+#include <cmath>
+
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -265,6 +268,76 @@ void DemoDebugVisualisationGl::drawShadowDiscontinuities(const std::vector<Shado
 #endif
 }
 
+/* The horizontal checkerboard of the plane z = 0 and the axes from the origin, sized to hold the query polygons: a square
+of 10 by 10 cells, each a round size (1, 2 or 5 times a power of ten). The checkerboard is translucent and leaves the
+depth buffer as it is, so that it hides nothing drawn after it. */
+void DemoDebugVisualisationGl::drawGridAndAxes(const std::vector<float>& v0, const std::vector<float>& v1, const DemoDisplayOptions& options)
+{
+#ifdef USE_GLUT
+    if (!options.grid && !options.axes)
+    {
+        return;
+    }
+    float extent = 1.0f;
+    for (const std::vector<float>* v : { &v0, &v1 })
+    {
+        for (size_t i = 0; i + 2 < v->size(); i += 3)
+        {
+            extent = std::max(extent, std::max(std::fabs((*v)[i]), std::fabs((*v)[i + 1])));
+        }
+    }
+    extent *= 1.25f;
+    const float magnitude = std::pow(10.0f, std::floor(std::log10(extent / 5.0f)));
+    float cell = magnitude;
+    for (float factor : { 1.0f, 2.0f, 5.0f, 10.0f })
+    {
+        cell = factor * magnitude;
+        if (5.0f * cell >= extent)
+        {
+            break;
+        }
+    }
+    const int half = 5;
+    const float side = half * cell;
+
+    glDisable(GL_LIGHTING);
+    glDisable(GL_CULL_FACE);
+    if (options.grid)
+    {
+        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        glDepthMask(GL_FALSE);
+        glBegin(GL_QUADS);
+        for (int i = -half; i < half; i++)
+        {
+            for (int j = -half; j < half; j++)
+            {
+                const float shade = ((i + j) & 1) ? 0.55f : 0.3f;
+                glColor4f(shade, shade, shade, 0.35f);
+                const float x = i * cell, y = j * cell;
+                glVertex3f(x, y, 0.0f);
+                glVertex3f(x + cell, y, 0.0f);
+                glVertex3f(x + cell, y + cell, 0.0f);
+                glVertex3f(x, y + cell, 0.0f);
+            }
+        }
+        glEnd();
+        glDepthMask(GL_TRUE);
+        // the drawing after this one is in wireframe, as before the grid
+        glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+    }
+    if (options.axes)
+    {
+        glLineWidth(3);
+        glBegin(GL_LINES);
+        glColor3f(1.0f, 0.2f, 0.2f); glVertex3f(0.0f, 0.0f, 0.0f); glVertex3f(side, 0.0f, 0.0f);
+        glColor3f(0.2f, 1.0f, 0.2f); glVertex3f(0.0f, 0.0f, 0.0f); glVertex3f(0.0f, side, 0.0f);
+        glColor3f(0.3f, 0.5f, 1.0f); glVertex3f(0.0f, 0.0f, 0.0f); glVertex3f(0.0f, 0.0f, side);
+        glEnd();
+        glLineWidth(1);
+    }
+#endif
+}
+
 size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const visilib::HelperTriangleMeshContainer & scene, const std::vector<float> & v0, const std::vector<float> & v1, VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<ShadowDiscontinuityArc>& someArcs)
 {
 #ifdef USE_GLUT
@@ -381,6 +454,9 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
         glColor3f(0.0f, 0.0f, 255.0f);
         DemoDebugVisualisationGl::drawLines(debugger->getSamplingLines());
     }
+
+    // last of the solids: the checkerboard is translucent, and must not hide what is behind it
+    DemoDebugVisualisationGl::drawGridAndAxes(v0, v1, options);
 
     if (!options.apertures)
     {

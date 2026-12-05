@@ -31,6 +31,8 @@ namespace visilibDemo
     struct DemoDisplayOptions
     {
         bool scene = true;                    /* the occluders, wireframe and filled ("occluders" in the interface) */
+        bool grid = true;                     /* a checkerboard in the horizontal plane z = 0, to read the depth */
+        bool axes = true;                     /* the x, y and z axes from the origin, in red, green and blue */
         bool removedEdges = true;             /* the occluder edges the solver split with */
         bool removedTriangles = true;         /* the occluder triangles the solver processed */
         bool stabbingLines = false;           /* the stabbing lines of the visible cells */
