@@ -67,6 +67,7 @@ namespace visilib
             BEAM_AXIS_ORDERING,       /**< @brief The closest to the axis of the beam (the light center to the receiver center) first*/
             APPARENT_SIZE_ORDERING,   /**< @brief The largest seen from the axis of the beam first*/
             RANDOM_ORDERING,          /**< @brief A shuffle, reproducible from orderingSeed*/
+            RAY_SAMPLING_ORDERING,    /**< @brief The occluders hit by the most sample rays still free first, the count kept up to date as the sequential solver goes (see VisibilityRaySamplingOrdering)*/
             OCCLUDER_ORDERING_COUNT
         };
 
@@ -109,6 +110,7 @@ namespace visilib
             simulationOfSimplicity = true;
             occluderOrdering = GEOMETRY_ID_ORDERING;
             orderingSeed = 0;
+            orderingRayCount = 200;
             customOccluderOrdering = nullptr;
             largeOccluders = false;
             rejectUselessEdges = true;
@@ -140,6 +142,7 @@ namespace visilib
             simulationOfSimplicity = other.simulationOfSimplicity;
             occluderOrdering = other.occluderOrdering;
             orderingSeed = other.orderingSeed;
+            orderingRayCount = other.orderingRayCount;
             customOccluderOrdering = other.customOccluderOrdering;
             largeOccluders = other.largeOccluders;
             rejectUselessEdges = other.rejectUselessEdges;
@@ -174,7 +177,8 @@ namespace visilib
         bool integerPredicates;                           /**< @brief Snap the occluders and the query polygons to an integer grid (MathIntegerGrid), so that the predicates between the input lines are exact: the geometry moves by at most half a step of the grid, about 2^-24 of the size of the scene*/
         bool simulationOfSimplicity;                      /**< @brief With an exact arithmetic (GMP_RATIONAL, LAZY_RATIONAL), decide the predicates of the CSG exactly and break their ties by Simulation of Simplicity (see MathSoS); off, the exact arithmetic still compares with the tolerance. Ignored by the other precisions and by a directional light*/
         OccluderOrderingType occluderOrdering;            /**< @brief Both exact solvers: the order the occluders and their faces are subtracted in by the sequential solver, and the order the aperture finder tries their edges in (see VisibilityOccluderOrdering)*/
-        unsigned int orderingSeed;                        /**< @brief The seed of RANDOM_ORDERING*/
+        unsigned int orderingSeed;                        /**< @brief The seed of RANDOM_ORDERING, and of the sample rays of RAY_SAMPLING_ORDERING*/
+        size_t orderingRayCount;                          /**< @brief RAY_SAMPLING_ORDERING: the sample rays cast before the query (the lines through the two polygons, drawn as Monte Carlo draws them)*/
         const VisibilityOccluderOrdering* customOccluderOrdering; /**< @brief Both exact solvers: an ordering of the caller, which overrides occluderOrdering when set (the caller keeps it alive during the query)*/
         bool largeOccluders;                              /**< @brief EXACT_SEQUENTIAL_SOLVER only (the aperture finder ignores it): take first the occluder patches that hide the most silhouette edges, and leave the edges they hide out (see VisibilityLargeOccluderOrdering); combined with the ordering above*/
         bool rejectUselessEdges;                          /**< @brief Both exact solvers, area light: an edge does not split a cell none of whose lines meets it, which the lines from the source (or the receiver) through the edge prove by all lying beyond one facet of the cell (Charneau et al. 2007, Fig. 3). On by default; off only to measure what it saves*/

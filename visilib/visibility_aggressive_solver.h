@@ -23,6 +23,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "visibility_solver.h"
 #include "visibility_exact_query.h"
 #include "math_matrix_4.h"
+#include "visibility_line_sampler.h"
 
 namespace visilib
 {
@@ -64,106 +65,6 @@ namespace visilib
     {
     }
 
-    class GeometryConvexPolygonRandomSampler
-    {
-        public:
-             GeometryConvexPolygonRandomSampler(const GeometryConvexPolygon& aPolygon,  size_t aCumulativeProbabilityTableSize = 2048)
-             {
-                initialize(aPolygon, aCumulativeProbabilityTableSize);
-             }
-             
-             MathVector3d getSpatialSample()
-             {
-                int triangle  = 0;
-                int vertexCount = mPolygon->getVertexCount();
-                if (vertexCount > 2)
-                {
-                    int randomTriangleChoice = (int)(MathArithmetic<float>::getRandom() * (mCumulativeProbabilityTableSize-1));
-                    triangle = mCumulativeProbabilityTable[randomTriangleChoice];
-                }
-                const std::vector<MathVector3d>& v = mPolygon->getVertices();
-                MathVector2d u(getRandom(),getRandom());
-                MathVector3d b = MathGeometry::uniformSampleTriangle(u);                
-                
-                MathVector3d myResult(b.x * v[0          ].x , b.x * v[0          ].y, b.x * v[0         ].z );
-                if (vertexCount > 0)
-                {   
-                    myResult += MathVector3d(b.y * v[triangle+1].x , b.y * v[triangle+1].y, b.y * v[triangle+1].z );
-                    if (vertexCount > 1)
-                    {
-                        myResult += MathVector3d(b.z * v[triangle+2].x , b.z * v[triangle+2].y, b.z * v[triangle+2].z );
-                    }
-                }
-                return myResult;
-             }
-
-
-            MathVector3d getDirectionSample()
-            {
-                MathVector2d u(getRandom(),getRandom());
-                MathVector3d d = MathGeometry::cosineSampleHemisphere(u);
-                d = mLocalToWorldMatrix.multiply(d);        
-                return d;
-            }
-            const double getPolygonArea() const
-            {
-                return mPolygonArea;
-            }
-
-            /* The number of lines to cast so that an aperture of this normalised size is hit with the probability
-            confidenceValue. Without an aperture size no count would do: there is no sample to cast. */
-            static size_t getSampleCount(double aNormalizedApertureSize, double confidenceValue)
-            {
-                V_TRACE("APERTURE SIZE:" << aNormalizedApertureSize);
-                if (!(aNormalizedApertureSize > 0.0) || !(confidenceValue > 0.0) || !(confidenceValue < 1.0))
-                    return 0;
-                if (aNormalizedApertureSize >= 1.0)
-                    return 1;
-                double p = 1.0 - aNormalizedApertureSize;
-                double s = (1.0 - confidenceValue);
-                return size_t(log(s) / log(p));               
-            }
-        private:
-
-             double getRandom()
-             {
-                return MathArithmetic<double>::getRandom();
-             }
-            void initialize(const GeometryConvexPolygon& aPolygon, size_t aCumulativeProbabilityTableSize)
-            {
-                mCumulativeProbabilityTableSize = (float)aCumulativeProbabilityTableSize;
-                mPolygon = &aPolygon;
-                mPolygonArea = 0.0;
-                if (aPolygon.getVertexCount() < 3)
-                {
-                    // a point or a segment has no area to sample: the solver draws its points itself
-                    return;
-                }
-                std::vector<double> myTriangleFanArea;
-                mPolygonArea = MathGeometry::getTriangleFanAreas(aPolygon, myTriangleFanArea);
-                MathGeometry::computeCumulativeProbabilityLookupTable(aCumulativeProbabilityTableSize, myTriangleFanArea, mCumulativeProbabilityTable);
-                V_ASSERT(mCumulativeProbabilityTable.size() == aCumulativeProbabilityTableSize);
-
-                MathPlane3d myPlane = aPolygon.getPlane();
-                MathVector3d myNormal = myPlane.getNormal();
-                myNormal.normalize();
-                MathVector3d u,v;
-                MathGeometry::getTangentBasis(myNormal, u, v);
-                mLocalToWorldMatrix.setOrthogonalBasisInverseTranspose(u, v, myNormal);
-                V_TRACE(mLocalToWorldMatrix);
-
-                
-                MathVector3d myZ(0,0,1);
-                myZ = mLocalToWorldMatrix.multiply(myZ);                
-            }
-            std::vector<int> mCumulativeProbabilityTable;
-            const GeometryConvexPolygon* mPolygon;
-            float mCumulativeProbabilityTableSize;
-            MathMatrixd mLocalToWorldMatrix;
-            double mPolygonArea;
-    };
-
-
     template <class P, class S>
     VisibilityResult VisibilityAggressiveSolver<P, S>::resolve()
     {
@@ -173,47 +74,10 @@ namespace visilib
   
         HelperVisualDebugger* myDebugger = VisibilitySolver<P, S>::mDebugger;
 
-        /* How the lines are drawn. Two polygons: a point and a direction from one of them, cosine distributed, kept
-        when it meets the other, which samples the lines between them uniformly. A point or a segment at one end
-        (a point light, or a degenerate polygon) has no area for a direction to meet: a point is drawn on each end
-        and joined. A directional light: a point of the receiver, and the line through it parallel to the axis of
-        the query, back to the plane of the light. */
+        /* How the lines are drawn: see VisibilityLineSampler. */
         const bool isDirectional = VisibilitySolver<P, S>::mQuery->getConfiguration().lightType == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
-        const bool isDegenerate = q0.getVertexCount() < 3 || q1.getVertexCount() < 3;
-        MathVector3d myAxis = MathGeometry::getGravityCenter(q1) - MathGeometry::getGravityCenter(q0);
-        myAxis.normalize();
+        VisibilityLineSampler lineSampler(q0, q1, isDirectional);
 
-        GeometryConvexPolygonRandomSampler sampler0(q0, 2048);
-        GeometryConvexPolygonRandomSampler sampler1(q1, 2048);
-
-        // a point of a polygon of any vertex count: the point itself, a point of the segment, or of the area
-        auto samplePoint = [](const GeometryConvexPolygon& aPolygon, GeometryConvexPolygonRandomSampler& aSampler)
-        {
-            const std::vector<MathVector3d>& v = aPolygon.getVertices();
-            if (v.size() == 1)
-                return v[0];
-            if (v.size() == 2)
-            {
-                const double t = MathArithmetic<double>::getRandom();
-                return v[0] * (1.0 - t) + v[1] * t;
-            }
-            return aSampler.getSpatialSample();
-        };
-
-        /* Where the line from aBegin along aDirection meets aPlane. MathGeometry::getPlaneIntersection asserts the
-        point lies on the plane to the tolerance, which the rounding of a long line does not keep: the solver only
-        needs the point, and a line parallel to the plane is no sample. */
-        auto intersectPlane = [](const MathPlane3d& aPlane, const MathVector3d& aBegin, const MathVector3d& aDirection, MathVector3d& anIntersection)
-        {
-            const double div = aPlane.mNormal.dot(aDirection);
-            if (!(MathArithmetic<double>::getAbs(div) > MathArithmetic<double>::Tolerance()))
-                return false;
-            anIntersection = aBegin + aDirection * (-aPlane.dot(aBegin) / div);
-            return true;
-        };
-
-        double totalArea = sampler0.getPolygonArea() + sampler1.getPolygonArea();
-        double polygonAreaRatio = sampler0.getPolygonArea() / (totalArea);
         size_t sampleCount = GeometryConvexPolygonRandomSampler::getSampleCount(mMinimumNormalizedApertureSize, mConfidenceValue);
         V_TRACE("SAMPLES COUNT:" << sampleCount);
         if (myDebugger != nullptr)
@@ -229,37 +93,7 @@ namespace visilib
 
             MathVector3d myBegin;
             MathVector3d myEnd;
-            bool isSampleValid = false;
-
-            if (isDirectional)
-            {
-                myEnd = samplePoint(q1, sampler1);
-                isSampleValid = intersectPlane(q0.getPlane(), myEnd, myAxis, myBegin);
-            }
-            else if (isDegenerate)
-            {
-                myBegin = samplePoint(q0, sampler0);
-                myEnd = samplePoint(q1, sampler1);
-                isSampleValid = true;
-            }
-            else
-            {
-                bool isTriangle0WhichIsSampled = MathArithmetic<float>::getRandom() < polygonAreaRatio;
-
-                GeometryConvexPolygonRandomSampler& sampler = isTriangle0WhichIsSampled ? sampler0 : sampler1;
-                const GeometryConvexPolygon& myOppositePolyhon = isTriangle0WhichIsSampled ? q1 : q0;
-
-                myBegin  = sampler.getSpatialSample();
-                MathVector3d myDirection = sampler.getDirectionSample();
-
-                if (intersectPlane(myOppositePolyhon.getPlane(), myBegin, myDirection, myEnd))
-                {
-                    if (MathGeometry::isPointInsidePolygon(myOppositePolyhon,myEnd, MathArithmetic<double>::Tolerance()))
-                    {
-                        isSampleValid = true;
-                    }
-                }
-            }
+            const bool isSampleValid = lineSampler.sample(myBegin, myEnd);
 
             if (isSampleValid)
             {

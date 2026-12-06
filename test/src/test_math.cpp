@@ -1711,6 +1711,102 @@ bool MathOccluderOrderingTest(std::string&)
 	std::vector<size_t> sorted = shuffled;
 	std::sort(sorted.begin(), sorted.end());
 	ORDERING_CHECK((sorted == std::vector<size_t>{ 0, 1, 2 }));
+
+	/* The ray sampling ordering (see VisibilityRaySamplingOrdering), with the rays given by hand: the geometry 0 is hit
+	by three rays, 1 by two of them (behind 0) and 2 by one ray of its own. 0 first; once it is processed, its rays are
+	subtracted, 1 drops to nought and 2 comes next. */
+	{
+		VisibilitySampleRays samples;
+		const SilhouetteMeshFace* none = nullptr;
+		const MathVector3d a(-1.0, 0.0, 0.0), b(1.0, 0.0, 0.0);
+		samples.add(a, b, { { 0, none }, { 1, none } });
+		samples.add(a, b, { { 0, none }, { 1, none } });
+		samples.add(a, b, { { 0, none } });
+		samples.add(a, b, { { 2, none } });
+		ORDERING_CHECK(!samples.add(a, b, {}));
+		ORDERING_CHECK(samples.getRays().size() == 4);
+		ORDERING_CHECK(samples.getCount(0) == 3 && samples.getCount(1) == 2 && samples.getCount(2) == 1);
+		size_t best = 99;
+		ORDERING_CHECK(samples.getBest({ 0, 1, 2 }, best) && best == 0);
+		samples.subtract(0);
+		ORDERING_CHECK(samples.getCount(1) == 0 && samples.getCount(2) == 1);
+		ORDERING_CHECK(samples.getBest({ 1, 2 }, best) && best == 2);
+		// a ray hitting a processed geometry is kept subtracted
+		samples.add(a, b, { { 0, none }, { 2, none } });
+		ORDERING_CHECK(samples.getCount(2) == 1);
+		samples.subtract(2);
+		// none hit: the smallest tie key, then the first
+		samples.setTieKey(1, 0.5);
+		ORDERING_CHECK(samples.getBest({ 1 }, best) && best == 1);
+	}
+
+	/* The same ordering casting its own rays: a scene of the three candidates as spheres, through a castRay of the test.
+	A is on the axis and C close to it: the rays meet them, B off the beam none. The static order goes by count; the
+	dynamic one subtracts what is processed. */
+	{
+		VisibilityOrderingStorage storage;
+		VisibilityOrderingContext sampled = context;
+		sampled.storage = &storage;
+		sampled.rayCount = 200;
+		std::mt19937 generator(3);
+		sampled.sampleLine = [&](MathVector3d& aBegin, MathVector3d& anEnd)
+		{
+			std::uniform_real_distribution<double> u(-0.1, 0.1);
+			aBegin = MathVector3d(-1.0, u(generator), u(generator));
+			anEnd = MathVector3d(1.0, u(generator), u(generator));
+			return true;
+		};
+		sampled.castRay = [&](const MathVector3d& aBegin, const MathVector3d& anEnd, VisibilitySampleHits& someHits)
+		{
+			someHits.clear();
+			for (const auto& c : candidates)
+			{
+				// the distance from the center to the segment
+				const MathVector3d d = anEnd - aBegin;
+				const double t = std::max(0.0, std::min(1.0, (c.center - aBegin).dot(d) / d.dot(d)));
+				if ((c.center - (aBegin + d * t)).getNorm() < c.radius)
+				{
+					someHits.push_back(std::make_pair(c.geometryId, static_cast<const SilhouetteMeshFace*>(nullptr)));
+				}
+			}
+		};
+		const std::unique_ptr<VisibilityOccluderOrdering> ordering = makeOccluderOrdering(VisibilityExactQueryConfiguration::RAY_SAMPLING_ORDERING, 0);
+		ORDERING_CHECK(ordering->isDynamic());
+		std::vector<VisibilityOccluderCandidate> ordered = candidates;
+		ordering->orderOccluders(ordered, sampled);
+		ORDERING_CHECK(storage.samples && storage.samples->getRays().size() == 200);
+		// B, off the beam, is met by no ray and comes last; A and C by their counts
+		const size_t countA = storage.samples->getCount(0), countC = storage.samples->getCount(2);
+		ORDERING_CHECK(countA > 0 && countC > 0 && storage.samples->getCount(1) == 0 && countA != countC);
+		const size_t first = countA > countC ? 0 : 2, second = 2 - first;
+		ORDERING_CHECK(ordered[0].geometryId == first && ordered[1].geometryId == second && ordered[2].geometryId == 1);
+		std::vector<VisibilityOccluderCandidate> remaining = candidates;
+		size_t next = ordering->nextOccluder(remaining, sampled);
+		ORDERING_CHECK(remaining[next].geometryId == first);
+		ordering->occluderProcessed(remaining[next], sampled);
+		remaining.erase(remaining.begin() + next);
+		// the rays through both are subtracted with the first: the second keeps only its own
+		ORDERING_CHECK(storage.samples->getCount(second) < (first == 0 ? countC : countA));
+		next = ordering->nextOccluder(remaining, sampled);
+		// still hit, or tied at nought with B and of a larger apparent size: the second either way
+		ORDERING_CHECK(remaining[next].geometryId == second);
+	}
+
+	/* Within a face, the edges by their length in projection on the receiver, along the axis (x): the edge along x
+	vanishes in projection. */
+	{
+		const std::vector<MathVector3f> vertices = { MathVector3f(0.0f, 0.0f, 0.0f), MathVector3f(1.0f, 0.0f, 0.0f), MathVector3f(1.0f, 0.3f, 0.0f) };
+		SilhouetteMeshFace face(3);
+		for (int k = 0; k < 3; k++)
+		{
+			face.setVertex(k, vertices.data() + k);
+		}
+		// edge 0: (0,0,0)-(1,0,0), length 0 in projection; edge 1: 0.3; edge 2: 0.3 as well (stable: 1 before 2)
+		std::vector<size_t> edgesOfFace = { 0, 1, 2 };
+		VisibilityRaySamplingOrdering().orderFaceEdges(face, edgesOfFace, context);
+		ORDERING_CHECK((edgesOfFace == std::vector<size_t>{ 1, 2, 0 }));
+		ORDERING_CHECK(std::fabs(VisibilityRaySamplingOrdering::getProjectedEdgeLength(face, 0, context)) < 1e-6);
+	}
 #undef ORDERING_CHECK
 	return true;
 }

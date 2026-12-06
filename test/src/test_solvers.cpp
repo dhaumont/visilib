@@ -1338,9 +1338,11 @@ bool SolverOrderingTest(std::string& errorMessage)
         { "closest to the beam axis", VisibilityExactQueryConfiguration::BEAM_AXIS_ORDERING, nullptr },
         { "largest apparent size", VisibilityExactQueryConfiguration::APPARENT_SIZE_ORDERING, nullptr },
         { "random", VisibilityExactQueryConfiguration::RANDOM_ORDERING, nullptr },
+        { "ray sampling", VisibilityExactQueryConfiguration::RAY_SAMPLING_ORDERING, nullptr },
         { "reversed (custom)", VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING, &reversed },
         { "large occluders, geometry id", VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING, nullptr, true },
-        { "large occluders, beam axis", VisibilityExactQueryConfiguration::BEAM_AXIS_ORDERING, nullptr, true } };
+        { "large occluders, beam axis", VisibilityExactQueryConfiguration::BEAM_AXIS_ORDERING, nullptr, true },
+        { "large occluders, ray sampling", VisibilityExactQueryConfiguration::RAY_SAMPLING_ORDERING, nullptr, true } };
 
     std::vector<std::string> paths;
     for (const std::string& folder : { DemoHelper::testCaseFolder(), DemoHelper::testCaseFolder() + "/degenerate" })

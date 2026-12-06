@@ -158,6 +158,7 @@ namespace visilibDemo
             config.precision = mDemoConfiguration.precisionType;
             config.solverType = mDemoConfiguration.getSolverType();
             config.occluderOrdering = mDemoConfiguration.occluderOrdering;
+            config.orderingRayCount = size_t(std::max(0, mDemoConfiguration.orderingRayCount));
             config.largeOccluders = mDemoConfiguration.largeOccluders;
             config.detectApertureOnly = mDemoConfiguration.isDetectApertureOnly();
             config.tolerance = mDemoConfiguration.tolerance;
@@ -888,12 +889,21 @@ namespace visilibDemo
             faces in that order, the aperture finder tries their edges in it. Monte Carlo does not read it. */
             ImGui::BeginDisabled(c.monteCarlo);
             {
-                const char* ordering_items[] = { "Geometry id", "Closest to the light", "Closest to the beam axis", "Largest apparent size", "Random" };
+                const char* ordering_items[] = { "Geometry id", "Closest to the light", "Closest to the beam axis", "Largest apparent size", "Random", "Ray sampling" };
                 int ordering = int(c.occluderOrdering);
                 if (ImGui::Combo("Occluder ordering", &ordering, ordering_items, IM_ARRAYSIZE(ordering_items)))
                 {
                     c.occluderOrdering = VisibilityExactQueryConfiguration::OccluderOrderingType(ordering);
                     forceDisplay = true;
+                }
+                if (c.occluderOrdering == VisibilityExactQueryConfiguration::RAY_SAMPLING_ORDERING)
+                {
+                    // the sample rays cast before the query, to count the occluders they hit
+                    if (ImGui::InputInt("Ordering rays", &c.orderingRayCount))
+                    {
+                        c.orderingRayCount = std::max(1, c.orderingRayCount);
+                        forceDisplay = true;
+                    }
                 }
             }
             ImGui::EndDisabled();

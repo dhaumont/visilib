@@ -156,6 +156,10 @@ namespace visilib
             std::vector<int> &intersectedPolytopes,
             const Silhouette *aSilhouette);
 
+        /** @brief The occluder has been subtracted: the ordering is told, and a dynamic one is given the representative
+        lines of the cells left (at most orderingRayCount of them) to sample the lines still free.*/
+        void afterOccluder(const VisibilityOccluderCandidate &anOccluder, PluckerPolytopeComplex<P> *complex, PluckerPolyhedron<P> *aPolyhedron);
+
         void treatIntersectedPolytopes(
             const std::vector<SilhouetteEdge> &edges,
             const std::map<const SilhouetteMeshFace *, FaceShadow> &shadows,
@@ -617,8 +621,15 @@ namespace visilib
         {
             orderedEdges[e] = e;
         }
+        // within a face, the edges as the ordering ranks them (see orderFaceEdges), else in the order they come in
+        const auto edgeRank = rankFaceEdges(faces, *mOrdering, mOrderingContext);
+        auto rankOf = [&](size_t e)
+        {
+            auto rank = edgeRank.find(std::make_pair(static_cast<const SilhouetteMeshFace *>(edges[e].mFace), edges[e].mEdgeIndex));
+            return std::make_pair(faceRank[edges[e].mFace], rank != edgeRank.end() ? rank->second : size_t(0));
+        };
         std::stable_sort(orderedEdges.begin(), orderedEdges.end(),
-                         [&](size_t a, size_t b) { return faceRank[edges[a].mFace] < faceRank[edges[b].mFace]; });
+                         [&](size_t a, size_t b) { return rankOf(a) < rankOf(b); });
 
         for (size_t orderedIndex = 0; orderedIndex < orderedEdges.size(); orderedIndex++)
         {
@@ -961,6 +972,41 @@ namespace visilib
     }
 
     template <class P, class S>
+    void VisibilitySequentialSolver<P, S>::afterOccluder(const VisibilityOccluderCandidate &anOccluder, PluckerPolytopeComplex<P> *complex, PluckerPolyhedron<P> *aPolyhedron)
+    {
+        mOrdering->occluderProcessed(anOccluder, mOrderingContext);
+        if (!mOrdering->isDynamic())
+        {
+            return;
+        }
+        const MathPlane3d &plane0 = VisibilitySolver<P, S>::mQuery->getQueryPolygon(0)->getPlane();
+        const MathPlane3d &plane1 = VisibilitySolver<P, S>::mQuery->getQueryPolygon(1)->getPlane();
+        const size_t cellCount = complex->getPolytopeCount();
+        const size_t maximum = mOrderingContext.rayCount;
+        // spread over the cells when there are more of them than rays to add
+        const size_t step = (maximum == 0 || cellCount <= maximum) ? 1 : (cellCount + maximum - 1) / maximum;
+        for (size_t i = 0; maximum > 0 && i < cellCount; i += step)
+        {
+            if (VisibilitySolver<P, S>::isTimedOut())
+            {
+                return;
+            }
+            PluckerPolytope<P> *myPolytope = complex->getPolytope(i);
+            if (myPolytope == nullptr || !myPolytope->containsRealLines())
+            {
+                continue;
+            }
+            // the cheap line: the center of gravity of the cell, brought onto the quadric (left out of the statistics)
+            const RepresentativeLine<P> representative = MathGeometry::representativeLine<P, S>(myPolytope, aPolyhedron, mTolerance, false);
+            const std::pair<MathVector3d, MathVector3d> seg = MathGeometry::getBackTo3D(representative.line, plane0, plane1);
+            if ((seg.second - seg.first).getNorm() > 0.0)
+            {
+                mOrdering->addSample(seg.first, seg.second, mOrderingContext);
+            }
+        }
+    }
+
+    template <class P, class S>
     VisibilityResult VisibilitySequentialSolver<P, S>::resolve()
     {
         PluckerPolytopeComplex<P> *complex = VisibilitySolver<P, S>::mQuery->getComplex();
@@ -970,12 +1016,8 @@ namespace visilib
 
         /* The order the occluders are subtracted in (see VisibilityOccluderOrdering): each one described by the bounding
         sphere of the vertices of its silhouette faces, read by the ordering with the two query polygons. */
-        mOrderingContext.light = VisibilitySolver<P, S>::mQuery->getQueryPolygon(0);
-        mOrderingContext.receiver = VisibilitySolver<P, S>::mQuery->getQueryPolygon(1);
-        mOrderingContext.lightCenter = MathGeometry::getGravityCenter(*mOrderingContext.light);
-        mOrderingContext.receiverCenter = MathGeometry::getGravityCenter(*mOrderingContext.receiver);
         mOrderingStorage = VisibilityOrderingStorage();
-        mOrderingContext.storage = &mOrderingStorage;
+        VisibilitySolver<P, S>::mQuery->initOrderingContext(mOrderingContext, &mOrderingStorage);
 
         // one candidate per occluder, with the bounding sphere of its faces (see buildOccluderCandidates)
         std::map<size_t, std::vector<Silhouette*>> myOccluders;
@@ -1003,7 +1045,15 @@ namespace visilib
             beam = new PluckerPolytope<P>(*complex->getPolytope(0));
         }
 
-        for (const VisibilityOccluderCandidate &candidate : myCandidates)
+        /* A dynamic ordering (see VisibilityRaySamplingOrdering) picks each occluder when the previous one is done,
+        told of what was subtracted; a static one is the order of myCandidates. */
+        const bool dynamicOrdering = mOrdering->isDynamic();
+        std::vector<VisibilityOccluderCandidate> myRemaining;
+        if (dynamicOrdering)
+        {
+            myRemaining = myCandidates;
+        }
+        for (size_t candidateIndex = 0; candidateIndex < myCandidates.size(); candidateIndex++)
         {
             if (VisibilitySolver<P, S>::isTimedOut())
             {
@@ -1011,6 +1061,15 @@ namespace visilib
                 delete beam;
                 return FAILURE;
             }
+
+            VisibilityOccluderCandidate myPicked;
+            if (dynamicOrdering)
+            {
+                const size_t next = std::min(mOrdering->nextOccluder(myRemaining, mOrderingContext), myRemaining.size() - 1);
+                myPicked = myRemaining[next];
+                myRemaining.erase(myRemaining.begin() + next);
+            }
+            const VisibilityOccluderCandidate &candidate = dynamicOrdering ? myPicked : myCandidates[candidateIndex];
 
             const std::vector<Silhouette*> &myPatches = *candidate.patches;
             Silhouette *mySilhouette = myPatches[0];
@@ -1048,6 +1107,7 @@ namespace visilib
                     }
                 }
                 complex->repack();
+                afterOccluder(candidate, complex, myPolyhedron);
                 continue;
             }
 
@@ -1066,6 +1126,7 @@ namespace visilib
             treatIntersectedPolytopes(edges, shadows, complex, myPolyhedron, intersectedPolytopes, mySilhouette);
 
             complex->repack();
+            afterOccluder(candidate, complex, myPolyhedron);
         }
 
         delete beam;

@@ -93,6 +93,43 @@ namespace visilib
             mWrapped->orderFaces(faces, aContext);
         }
 
+        void orderFaceEdges(const SilhouetteMeshFace& aFace, std::vector<size_t>& edgeIndices, const VisibilityOrderingContext& aContext) const override
+        {
+            mWrapped->orderFaceEdges(aFace, edgeIndices, aContext);
+        }
+
+        bool isDynamic() const override
+        {
+            return mWrapped->isDynamic();
+        }
+
+        // the added occluders first, in the order they were chosen; then the next one the wrapped ordering picks
+        size_t nextOccluder(const std::vector<VisibilityOccluderCandidate>& remaining, const VisibilityOrderingContext& aContext) const override
+        {
+            for (size_t i = 0; i < remaining.size(); i++)
+            {
+                if (remaining[i].added)
+                {
+                    return i;
+                }
+            }
+            return mWrapped->nextOccluder(remaining, aContext);
+        }
+
+        void occluderProcessed(const VisibilityOccluderCandidate& anOccluder, const VisibilityOrderingContext& aContext) const override
+        {
+            // an added patch is no geometry of the scene: the wrapped ordering knows only those
+            if (!anOccluder.added)
+            {
+                mWrapped->occluderProcessed(anOccluder, aContext);
+            }
+        }
+
+        void addSample(const MathVector3d& aBegin, const MathVector3d& anEnd, const VisibilityOrderingContext& aContext) const override
+        {
+            mWrapped->addSample(aBegin, anEnd, aContext);
+        }
+
         const char* getName() const override { return "large occluders"; }
 
         /** @brief The convex patches of the faces of one occluder.*/

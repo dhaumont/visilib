@@ -204,6 +204,14 @@ namespace visilib
         
         bool hasSceneIntersection(const MathVector3d& aBegin, const MathVector3d& anEnd);
 
+        /** @brief Cast the segment against the whole scene for the ordering: every face it hits, with its geometry (one
+        face per silhouette patch at least; the Embree container keeps at most HIT_LIST_LENGTH hits). Nothing is drawn.*/
+        void castSampleRay(const MathVector3d& aBegin, const MathVector3d& anEnd, VisibilitySampleHits& someHits);
+
+        /** @brief What an occluder ordering reads of the query: the two polygons and their centers, the storage of the
+        solver, and the sampling of RAY_SAMPLING_ORDERING (lines drawn from orderingSeed, cast with castSampleRay).*/
+        void initOrderingContext(VisibilityOrderingContext& aContext, VisibilityOrderingStorage* aStorage);
+
         void extractAllSilhouettes();
 
         /**@brief Given a polytope, finds a set of occluders that is intersected by the set of lines that the polytope represents.
@@ -814,9 +822,10 @@ namespace visilib
             owned = makeOccluderOrdering(mConfiguration.occluderOrdering, mConfiguration.orderingSeed);
             ordering = owned.get();
         }
-        // what the ordering reads of the query: the two polygons and their centers; it adds no occluder here
-        VisibilityOrderingContext context{ getQueryPolygon(0), getQueryPolygon(1), MathGeometry::getGravityCenter(*getQueryPolygon(0)), MathGeometry::getGravityCenter(*getQueryPolygon(1)) };
-        context.storage = nullptr;
+        // what the ordering reads of the query
+        VisibilityOrderingContext context;
+        VisibilityOrderingStorage storage;   // the sample rays of RAY_SAMPLING_ORDERING; no occluder is added here
+        initOrderingContext(context, &storage);
         buildEdgeOrder(mSilhouetteContainer->getSilhouettes(), *ordering, context, mEdgeOrder);
     }
 
@@ -1081,6 +1090,69 @@ namespace visilib
         }
 
         return false;
+    }
+
+    template<class P, class S>
+    void VisibilityExactQuery_<P, S>::castSampleRay(const MathVector3d& aBegin, const MathVector3d& anEnd, VisibilitySampleHits& someHits)
+    {
+        someHits.clear();
+        MathVector3d myDir = anEnd - aBegin;
+        const double myMax = myDir.normalize();
+
+        VisibilityRay myRay;
+        myRay.org[0] = (float)aBegin.x;
+        myRay.org[1] = (float)aBegin.y;
+        myRay.org[2] = (float)aBegin.z;
+        myRay.dir[0] = (float)myDir.x;
+        myRay.dir[1] = (float)myDir.y;
+        myRay.dir[2] = (float)myDir.z;
+        myRay.tfar = (float)myMax;
+        myRay.tnear = 0;
+
+        bool intersect = false;
+        {
+            HelperScopedTimer timer(getStatistic(), RAY_INTERSECTION);
+            getStatistic()->inc(RAY_COUNT);
+            intersect = mSilhouetteContainer->intersect(&myRay);
+        }
+        if (!intersect)
+        {
+            return;
+        }
+        for (size_t i = 0; i < myRay.mPrimitiveIds.size(); i++)
+        {
+            const size_t geometryId = myRay.mGeometryIds[i];
+            const SilhouetteMeshFace* face = &(*mScene->getOccluderConnectedFaces(geometryId))[myRay.mPrimitiveIds[i]];
+            const auto hit = std::make_pair(geometryId, face);
+            if (std::find(someHits.begin(), someHits.end(), hit) == someHits.end())
+            {
+                someHits.push_back(hit);
+            }
+        }
+    }
+
+    template<class P, class S>
+    void VisibilityExactQuery_<P, S>::initOrderingContext(VisibilityOrderingContext& aContext, VisibilityOrderingStorage* aStorage)
+    {
+        aContext.light = getQueryPolygon(0);
+        aContext.receiver = getQueryPolygon(1);
+        aContext.lightCenter = MathGeometry::getGravityCenter(*aContext.light);
+        aContext.receiverCenter = MathGeometry::getGravityCenter(*aContext.receiver);
+        aContext.storage = aStorage;
+        aContext.statistic = getStatistic();
+        aContext.rayCount = mConfiguration.orderingRayCount;
+
+        // the lines of the query, as Monte Carlo draws them, from a generator of their own: reproducible from the seed
+        std::shared_ptr<std::mt19937> generator = std::make_shared<std::mt19937>(mConfiguration.orderingSeed);
+        VisibilityRandomSource random;
+        random.random = [generator]() { return std::uniform_real_distribution<double>(0.0, 1.0)(*generator); };
+        std::shared_ptr<VisibilityLineSampler> sampler = std::make_shared<VisibilityLineSampler>(*aContext.light, *aContext.receiver,
+            mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT, random);
+        aContext.sampleLine = [sampler](MathVector3d& aBegin, MathVector3d& anEnd) { return sampler->sample(aBegin, anEnd); };
+        aContext.castRay = [this](const MathVector3d& aBegin, const MathVector3d& anEnd, VisibilitySampleHits& someHits)
+        {
+            castSampleRay(aBegin, anEnd, someHits);
+        };
     }
 
     template<class P, class S>

@@ -125,6 +125,11 @@ namespace visilib
         missing a polygon), and those another line of the cell then certified visible (see validateLeafPolytope).*/
         LEAF_WITNESS_ASKED_COUNT,
         LEAF_WITNESS_VISIBLE_COUNT,
+        /** @brief The sample rays of RAY_SAMPLING_ORDERING: cast before the query, kept (they hit an occluder), and added
+        during the query from the representative lines of the cells left (see VisibilityRaySamplingOrdering).*/
+        ORDERING_RAY_CAST_COUNT,
+        ORDERING_RAY_KEPT_COUNT,
+        ORDERING_RAY_ADDED_COUNT,
         COUNTER_LAST
     };
 
@@ -316,6 +321,9 @@ namespace visilib
             counts["Small cell programs"] = mCounts[SMALL_CELL_PROGRAM_COUNT];
             counts["Leaf witnesses asked"] = mCounts[LEAF_WITNESS_ASKED_COUNT];
             counts["Leaf witnesses visible"] = mCounts[LEAF_WITNESS_VISIBLE_COUNT];
+            counts["Ordering rays cast"] = mCounts[ORDERING_RAY_CAST_COUNT];
+            counts["Ordering rays kept"] = mCounts[ORDERING_RAY_KEPT_COUNT];
+            counts["Ordering rays added"] = mCounts[ORDERING_RAY_ADDED_COUNT];
         }
 
         /**@brief The real valued statistics, of which only the smallest seen is kept

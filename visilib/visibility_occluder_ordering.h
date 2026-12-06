@@ -22,14 +22,17 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <memory>
+#include <queue>
 #include <random>
 #include <set>
 #include <utility>
 #include <vector>
 
 #include "geometry_convex_polygon.h"
+#include "helper_statistic_collector.h"
 #include "math_vector_3.h"
 #include "silhouette.h"
 #include "silhouette_mesh_face.h"
@@ -52,6 +55,188 @@ namespace visilib
         bool added = false;
     };
 
+    /** @brief The geometries a sample ray hits: (geometry id, face) pairs.*/
+    typedef std::vector<std::pair<size_t, const SilhouetteMeshFace*>> VisibilitySampleHits;
+
+    /** @brief The sample rays of VisibilityRaySamplingOrdering, for the time of one query.
+
+    A ray is a line of the query (its two ends, on the two polygons) and the geometries it hits. The sequential solver
+    subtracts one geometry at a time, and the cells left after it are the lines that miss it and every geometry before
+    it: a ray is subtracted (no longer alive) as soon as one of the geometries it hits has been processed, which is
+    decided here, combinatorially, without asking the cells. The count of a geometry is the number of its rays still
+    alive; the geometries are popped from a max-heap on that count, whose stale entries (a count changed since, or a
+    geometry processed) are skipped.*/
+    class VisibilitySampleRays
+    {
+    public:
+        struct Ray
+        {
+            MathVector3d begin;
+            MathVector3d end;
+            std::vector<size_t> geometries;
+            bool alive;
+        };
+
+        /** @brief The key breaking the ties between geometries of the same count, the smallest first (for the geometries
+        no ray hits, the order of the heuristic it stands for).*/
+        void setTieKey(size_t aGeometry, double aKey)
+        {
+            mTieKeys[aGeometry] = aKey;
+        }
+
+        /** @brief Add a ray: one that hits nothing is dropped (false); one that hits a geometry already processed is kept
+        subtracted; any other is alive and counts for each geometry it hits.*/
+        bool add(const MathVector3d& aBegin, const MathVector3d& anEnd, const VisibilitySampleHits& someHits)
+        {
+            std::vector<size_t> geometries;
+            for (const auto& hit : someHits)
+            {
+                if (std::find(geometries.begin(), geometries.end(), hit.first) == geometries.end())
+                {
+                    geometries.push_back(hit.first);
+                }
+            }
+            if (geometries.empty())
+            {
+                return false;
+            }
+            bool alive = true;
+            for (size_t g : geometries)
+            {
+                if (mProcessed.count(g) != 0)
+                {
+                    alive = false;
+                }
+            }
+            const size_t id = mRays.size();
+            mRays.push_back(Ray{ aBegin, anEnd, geometries, alive });
+            for (size_t g : geometries)
+            {
+                mRaysOf[g].push_back(id);
+                if (alive)
+                {
+                    mCounts[g]++;
+                    push(g);
+                }
+            }
+            return true;
+        }
+
+        /** @brief The geometry has been processed: its rays still alive are subtracted, and no longer count for the other
+        geometries they hit.*/
+        void subtract(size_t aGeometry)
+        {
+            mProcessed.insert(aGeometry);
+            auto rays = mRaysOf.find(aGeometry);
+            if (rays == mRaysOf.end())
+            {
+                return;
+            }
+            for (size_t id : rays->second)
+            {
+                Ray& ray = mRays[id];
+                if (!ray.alive)
+                {
+                    continue;
+                }
+                ray.alive = false;
+                for (size_t g : ray.geometries)
+                {
+                    V_ASSERT(mCounts[g] > 0);
+                    mCounts[g]--;
+                    if (mProcessed.count(g) == 0)
+                    {
+                        push(g);
+                    }
+                }
+            }
+        }
+
+        /** @brief The number of rays still alive that hit the geometry.*/
+        size_t getCount(size_t aGeometry) const
+        {
+            auto count = mCounts.find(aGeometry);
+            return count == mCounts.end() ? 0 : count->second;
+        }
+
+        double getTieKey(size_t aGeometry) const
+        {
+            auto key = mTieKeys.find(aGeometry);
+            return key == mTieKeys.end() ? 0.0 : key->second;
+        }
+
+        bool isProcessed(size_t aGeometry) const
+        {
+            return mProcessed.count(aGeometry) != 0;
+        }
+
+        const std::vector<Ray>& getRays() const
+        {
+            return mRays;
+        }
+
+        /** @brief The geometry of someAllowed hit by the most rays alive, ties broken by the tie key, then the geometry id;
+        the one of smallest tie key when none of them is hit. False when someAllowed is empty.*/
+        bool getBest(const std::set<size_t>& someAllowed, size_t& aGeometry)
+        {
+            while (!mHeap.empty())
+            {
+                const Entry top = mHeap.top();
+                if (mProcessed.count(top.geometry) != 0 || getCount(top.geometry) != top.count || someAllowed.count(top.geometry) == 0)
+                {
+                    mHeap.pop();
+                    continue;
+                }
+                if (top.count == 0)
+                {
+                    break;
+                }
+                aGeometry = top.geometry;
+                return true;
+            }
+            bool found = false;
+            for (size_t g : someAllowed)
+            {
+                if (!found || getTieKey(g) < getTieKey(aGeometry))
+                {
+                    aGeometry = g;
+                    found = true;
+                }
+            }
+            return found;
+        }
+
+    private:
+        struct Entry
+        {
+            size_t count;
+            double tieKey;
+            size_t geometry;
+
+            // the lowest priority is the smallest count, then the largest tie key, then the largest geometry id
+            bool operator<(const Entry& other) const
+            {
+                if (count != other.count)
+                    return count < other.count;
+                if (tieKey != other.tieKey)
+                    return tieKey > other.tieKey;
+                return geometry > other.geometry;
+            }
+        };
+
+        void push(size_t aGeometry)
+        {
+            mHeap.push(Entry{ getCount(aGeometry), getTieKey(aGeometry), aGeometry });
+        }
+
+        std::vector<Ray> mRays;
+        std::map<size_t, std::vector<size_t>> mRaysOf;
+        std::map<size_t, size_t> mCounts;
+        std::map<size_t, double> mTieKeys;
+        std::set<size_t> mProcessed;
+        std::priority_queue<Entry> mHeap;
+    };
+
     /** @brief What the occluders an ordering adds are made of: their vertices, faces and silhouettes, kept by the solver for
     the time of the query (an ordering is const, and may serve several queries).*/
     struct VisibilityOrderingStorage
@@ -60,6 +245,7 @@ namespace visilib
         std::vector<std::unique_ptr<std::vector<SilhouetteMeshFace>>> faces;
         std::vector<std::unique_ptr<Silhouette>> silhouettes;
         std::vector<std::unique_ptr<std::vector<Silhouette*>>> patches;
+        std::unique_ptr<VisibilitySampleRays> samples;   /**< @brief The sample rays of VisibilityRaySamplingOrdering*/
     };
 
     /** @brief What an ordering may read of the query: the two polygons, and the centers the beam axis runs between.*/
@@ -70,6 +256,21 @@ namespace visilib
         MathVector3d lightCenter;
         MathVector3d receiverCenter;
         VisibilityOrderingStorage* storage = nullptr; /**< @brief Where an ordering puts the occluders it adds, owned by the solver*/
+        /** @brief Draw a line of the query, as Monte Carlo draws them: false when the draw is no line (to draw again).
+        Empty when the query offers no sampling.*/
+        std::function<bool(MathVector3d&, MathVector3d&)> sampleLine;
+        /** @brief Cast a line against the whole scene, every geometry it hits reported. Empty when the query offers none.*/
+        std::function<void(const MathVector3d&, const MathVector3d&, VisibilitySampleHits&)> castRay;
+        size_t rayCount = 0;                           /**< @brief The sample rays to cast before the query*/
+        HelperStatisticCollector* statistic = nullptr;
+
+        /** @brief The unit vector from the light center to the receiver center.*/
+        MathVector3d getAxis() const
+        {
+            MathVector3d axis = receiverCenter - lightCenter;
+            const double length = axis.getNorm();
+            return length > 0.0 ? axis * (1.0 / length) : MathVector3d(0.0, 0.0, 1.0);
+        }
 
         /** @brief The distance from a point to the segment from the light center to the receiver center.*/
         double getDistanceToAxis(const MathVector3d& aPoint) const
@@ -122,6 +323,35 @@ namespace visilib
 
         /** @brief Reorder the faces of one occluder, in place: its edges are subtracted face by face, in this order.*/
         virtual void orderFaces(std::vector<const SilhouetteMeshFace*>& /*faces*/, const VisibilityOrderingContext& /*aContext*/) const
+        {
+        }
+
+        /** @brief Reorder the edges of one face (their indices in the face), in place: the edges of a face are cut one
+        after the other, in this order.*/
+        virtual void orderFaceEdges(const SilhouetteMeshFace& /*aFace*/, std::vector<size_t>& /*edgeIndices*/, const VisibilityOrderingContext& /*aContext*/) const
+        {
+        }
+
+        /** @brief A dynamic ordering picks the next occluder with nextOccluder, told of each one processed and of the
+        lines met on the way; a static one is read once from orderOccluders.*/
+        virtual bool isDynamic() const
+        {
+            return false;
+        }
+
+        /** @brief The index in remaining of the occluder to process next (dynamic orderings).*/
+        virtual size_t nextOccluder(const std::vector<VisibilityOccluderCandidate>& /*remaining*/, const VisibilityOrderingContext& /*aContext*/) const
+        {
+            return 0;
+        }
+
+        /** @brief The occluder has been subtracted from every cell (dynamic orderings).*/
+        virtual void occluderProcessed(const VisibilityOccluderCandidate& /*anOccluder*/, const VisibilityOrderingContext& /*aContext*/) const
+        {
+        }
+
+        /** @brief A line of the query still free of the occluders processed so far, to learn from (dynamic orderings).*/
+        virtual void addSample(const MathVector3d& /*aBegin*/, const MathVector3d& /*anEnd*/, const VisibilityOrderingContext& /*aContext*/) const
         {
         }
 
@@ -233,6 +463,178 @@ namespace visilib
         }
     };
 
+    /** @brief The occluders hit by the most sample rays still free first (ordering.md).
+
+    Before the query, rayCount lines of the query are drawn as Monte Carlo draws them, cast against the whole scene, and
+    kept when they hit a geometry (VisibilitySampleRays). The sequential solver then asks for the next occluder each
+    time it is done with one: the one whose rays still alive are the most numerous, after the rays of the occluders
+    processed have been subtracted, and with the representative lines of the cells left added on the way (addSample).
+    The aperture finder, whose order is fixed before it starts, reads the order of the initial rays. Ties, and the
+    occluders no ray hits, go by apparent size.
+
+    Within an occluder, the faces with the longest edge in projection on the receiver first, and within a face its
+    edges by that length: the projection is parallel, along the axis of the query.*/
+    class VisibilityRaySamplingOrdering : public VisibilityOccluderOrdering
+    {
+    public:
+        const char* getName() const override { return "ray sampling"; }
+
+        bool isDynamic() const override
+        {
+            return true;
+        }
+
+        void orderOccluders(std::vector<VisibilityOccluderCandidate>& occluders, const VisibilityOrderingContext& aContext) const override
+        {
+            VisibilitySampleRays* samples = prepare(occluders, aContext);
+            std::stable_sort(occluders.begin(), occluders.end(), [&](const VisibilityOccluderCandidate& a, const VisibilityOccluderCandidate& b)
+            {
+                const size_t countA = samples != nullptr ? samples->getCount(a.geometryId) : 0;
+                const size_t countB = samples != nullptr ? samples->getCount(b.geometryId) : 0;
+                if (countA != countB)
+                {
+                    return countA > countB;
+                }
+                return getTieKey(a, aContext) < getTieKey(b, aContext);
+            });
+        }
+
+        size_t nextOccluder(const std::vector<VisibilityOccluderCandidate>& remaining, const VisibilityOrderingContext& aContext) const override
+        {
+            VisibilitySampleRays* samples = prepare(remaining, aContext);
+            if (samples == nullptr || remaining.empty())
+            {
+                return 0;
+            }
+            std::set<size_t> allowed;
+            std::map<size_t, size_t> indexOf;
+            for (size_t i = 0; i < remaining.size(); i++)
+            {
+                allowed.insert(remaining[i].geometryId);
+                indexOf.insert(std::make_pair(remaining[i].geometryId, i));
+            }
+            size_t geometry = 0;
+            return samples->getBest(allowed, geometry) ? indexOf[geometry] : 0;
+        }
+
+        void occluderProcessed(const VisibilityOccluderCandidate& anOccluder, const VisibilityOrderingContext& aContext) const override
+        {
+            if (aContext.storage != nullptr && aContext.storage->samples)
+            {
+                aContext.storage->samples->subtract(anOccluder.geometryId);
+            }
+        }
+
+        void addSample(const MathVector3d& aBegin, const MathVector3d& anEnd, const VisibilityOrderingContext& aContext) const override
+        {
+            if (aContext.storage == nullptr || !aContext.storage->samples || !aContext.castRay)
+            {
+                return;
+            }
+            VisibilitySampleHits hits;
+            aContext.castRay(aBegin, anEnd, hits);
+            if (aContext.storage->samples->add(aBegin, anEnd, hits) && aContext.statistic != nullptr)
+            {
+                aContext.statistic->inc(ORDERING_RAY_ADDED_COUNT);
+            }
+        }
+
+        void orderFaces(std::vector<const SilhouetteMeshFace*>& faces, const VisibilityOrderingContext& aContext) const override
+        {
+            std::map<const SilhouetteMeshFace*, double> keys;
+            for (const SilhouetteMeshFace* face : faces)
+            {
+                double longest = 0.0;
+                for (size_t i = 0; i < face->getVertexCount(); i++)
+                {
+                    longest = std::max(longest, getProjectedEdgeLength(*face, i, aContext));
+                }
+                keys[face] = longest;
+            }
+            std::stable_sort(faces.begin(), faces.end(), [&](const SilhouetteMeshFace* a, const SilhouetteMeshFace* b)
+                             { return keys[a] > keys[b]; });
+        }
+
+        void orderFaceEdges(const SilhouetteMeshFace& aFace, std::vector<size_t>& edgeIndices, const VisibilityOrderingContext& aContext) const override
+        {
+            std::stable_sort(edgeIndices.begin(), edgeIndices.end(), [&](size_t a, size_t b)
+                             { return getProjectedEdgeLength(aFace, a, aContext) > getProjectedEdgeLength(aFace, b, aContext); });
+        }
+
+        /** @brief The length of edge i of the face projected on the plane of the receiver along the axis of the query (on
+        the plane across the axis when the receiver is no polygon, or lies along the axis).*/
+        static double getProjectedEdgeLength(const SilhouetteMeshFace& aFace, size_t i, const VisibilityOrderingContext& aContext)
+        {
+            const MathVector2i edge = aFace.getEdge(i);
+            const MathVector3f& a = aFace.getVertex(edge.x);
+            const MathVector3f& b = aFace.getVertex(edge.y);
+            const MathVector3d e(double(b.x) - a.x, double(b.y) - a.y, double(b.z) - a.z);
+            const MathVector3d axis = aContext.getAxis();
+            if (aContext.receiver != nullptr && aContext.receiver->getVertexCount() >= 3)
+            {
+                const MathVector3d n = aContext.receiver->getPlane().mNormal;
+                const double na = n.dot(axis);
+                if (std::fabs(na) > 1e-6 * n.getNorm())
+                {
+                    return (e - axis * (n.dot(e) / na)).getNorm();
+                }
+            }
+            return (e - axis * axis.dot(e)).getNorm();
+        }
+
+    private:
+        static double getTieKey(const VisibilityOccluderCandidate& o, const VisibilityOrderingContext& c)
+        {
+            // the key of VisibilityApparentSizeOrdering
+            return -o.radius / std::max(c.getDistanceToAxis(o.center), 1e-9 * (1.0 + o.radius));
+        }
+
+        /* The sample rays of the query, cast the first time they are asked for; nullptr when the query offers no storage
+        or no way to cast. */
+        VisibilitySampleRays* prepare(const std::vector<VisibilityOccluderCandidate>& occluders, const VisibilityOrderingContext& aContext) const
+        {
+            if (aContext.storage == nullptr || !aContext.sampleLine || !aContext.castRay)
+            {
+                return nullptr;
+            }
+            if (!aContext.storage->samples)
+            {
+                aContext.storage->samples.reset(new VisibilitySampleRays());
+                VisibilitySampleRays& samples = *aContext.storage->samples;
+                for (const VisibilityOccluderCandidate& o : occluders)
+                {
+                    samples.setTieKey(o.geometryId, getTieKey(o, aContext));
+                }
+                /* A draw that is no line of the query is drawn again, as Monte Carlo does: with small polygons far apart
+                most cosine directions miss the other one, and the draws cost no cast. A bound all the same, for polygons
+                that see each other through no direction at all. */
+                const size_t maximumDraws = std::max<size_t>(1000000, 10000 * aContext.rayCount);
+                size_t cast = 0;
+                for (size_t draw = 0; cast < aContext.rayCount && draw < maximumDraws; draw++)
+                {
+                    MathVector3d begin, end;
+                    if (!aContext.sampleLine(begin, end))
+                    {
+                        continue;
+                    }
+                    cast++;
+                    VisibilitySampleHits hits;
+                    aContext.castRay(begin, end, hits);
+                    const bool kept = samples.add(begin, end, hits);
+                    if (aContext.statistic != nullptr)
+                    {
+                        aContext.statistic->inc(ORDERING_RAY_CAST_COUNT);
+                        if (kept)
+                        {
+                            aContext.statistic->inc(ORDERING_RAY_KEPT_COUNT);
+                        }
+                    }
+                }
+            }
+            return aContext.storage->samples.get();
+        }
+    };
+
     /** @brief A shuffle, reproducible from its seed: to compare the heuristics, and to test that the answer does not depend
     on the order.*/
     class VisibilityRandomOrdering : public VisibilityOccluderOrdering
@@ -270,6 +672,7 @@ namespace visilib
         case VisibilityExactQueryConfiguration::BEAM_AXIS_ORDERING: return std::unique_ptr<VisibilityOccluderOrdering>(new VisibilityBeamAxisOrdering());
         case VisibilityExactQueryConfiguration::APPARENT_SIZE_ORDERING: return std::unique_ptr<VisibilityOccluderOrdering>(new VisibilityApparentSizeOrdering());
         case VisibilityExactQueryConfiguration::RANDOM_ORDERING: return std::unique_ptr<VisibilityOccluderOrdering>(new VisibilityRandomOrdering(aSeed));
+        case VisibilityExactQueryConfiguration::RAY_SAMPLING_ORDERING: return std::unique_ptr<VisibilityOccluderOrdering>(new VisibilityRaySamplingOrdering());
         default: return std::unique_ptr<VisibilityOccluderOrdering>(new VisibilityOccluderOrdering());
         }
     }
@@ -308,6 +711,38 @@ namespace visilib
         }
     }
 
+    /** @brief The rank of each edge (the face, and the index of the edge in the face) within its face, as
+    anOrdering.orderFaceEdges orders them; a face whose edges the ordering leaves in place has no rank (nought for all).*/
+    inline std::map<std::pair<const SilhouetteMeshFace*, size_t>, size_t> rankFaceEdges(const std::vector<const SilhouetteMeshFace*>& someFaces,
+                                                                                    const VisibilityOccluderOrdering& anOrdering, const VisibilityOrderingContext& aContext)
+    {
+        std::map<std::pair<const SilhouetteMeshFace*, size_t>, size_t> ranks;
+        for (const SilhouetteMeshFace* face : someFaces)
+        {
+            std::vector<size_t> indices(face->getVertexCount());
+            for (size_t i = 0; i < indices.size(); i++)
+            {
+                indices[i] = i;
+            }
+            anOrdering.orderFaceEdges(*face, indices, aContext);
+            bool reordered = false;
+            for (size_t r = 0; r < indices.size(); r++)
+            {
+                reordered = reordered || indices[r] != r;
+            }
+            if (!reordered)
+            {
+                // left as they are: the edges of the face keep the order they come in (every rank nought)
+                continue;
+            }
+            for (size_t r = 0; r < indices.size(); r++)
+            {
+                ranks[std::make_pair(face, indices[r])] = r;
+            }
+        }
+        return ranks;
+    }
+
     /** @brief The order the aperture finder tries the silhouette edges in, as anOrdering says: the occluders as
     orderOccluders orders them, and within each occluder its edges grouped by face, the faces as orderFaces orders them
     (the faces first in the order they appear among the edges, the edges of a face keeping their order, as the sequential
@@ -343,9 +778,16 @@ namespace visilib
             {
                 faceRank[faces[f]] = f;
             }
+            const auto edgeRank = rankFaceEdges(faces, anOrdering, aContext);
+            auto rankOf = [&](const std::pair<Silhouette*, size_t>& anEdge)
+            {
+                const SilhouetteEdge& edge = anEdge.first->getEdges()[anEdge.second];
+                auto rank = edgeRank.find(std::make_pair(static_cast<const SilhouetteMeshFace*>(edge.mFace), edge.mEdgeIndex));
+                return std::make_pair(faceRank[edge.mFace], rank != edgeRank.end() ? rank->second : size_t(0));
+            };
             std::stable_sort(edges.begin(), edges.end(), [&](const std::pair<Silhouette*, size_t>& a, const std::pair<Silhouette*, size_t>& b)
             {
-                return faceRank[a.first->getEdges()[a.second].mFace] < faceRank[b.first->getEdges()[b.second].mFace];
+                return rankOf(a) < rankOf(b);
             });
             someEdges.insert(someEdges.end(), edges.begin(), edges.end());
         }

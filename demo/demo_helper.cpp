@@ -1131,6 +1131,7 @@ void DemoConfiguration::resetSection(Section section)
     case SECTION_ADVANCED:
         // the occluder ordering is read by both exact solvers; the solver and the large occluders are of the shadow mode
         occluderOrdering = d.occluderOrdering;
+        orderingRayCount = d.orderingRayCount;
         if (mode == SHADOW_DISCONTINUITY)
         {
             solverType = d.solverType;
@@ -1183,7 +1184,7 @@ namespace
         "mode", "vertexCount0", "vertexCount1", "silhouetteOptimisation",
         "normalizationType", "scaling0", "scaling1", "phi0", "eta0", "phi1", "eta1", "sceneIndex", "globalScaling",
         "precisionType", "solverType", "monteCarlo", "tolerance", "minimumApertureEnabled", "minimumApertureSize", "confidenceValue",
-        "expected", "occluderOrdering", "largeOccluders",
+        "expected", "occluderOrdering", "orderingRayCount", "largeOccluders",
         "lightKind", "areaLightVertexCount", "pencilCoordinates",
         "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "occluderHeight",
         "occluderRotationX", "occluderRotationY", "occluderRotationZ", "occluderScaling",
@@ -1448,6 +1449,7 @@ std::string DemoConfiguration::jsonString() const
 
     root["solverType"] = solverType;
     root["occluderOrdering"] = int(occluderOrdering);
+    root["orderingRayCount"] = orderingRayCount;
     root["largeOccluders"] = largeOccluders;
     root["precisionType"] = precisionType;
     root["normalizationType"] = int(normalization);
@@ -1588,6 +1590,8 @@ std::string DemoConfiguration::caseFileName() const
     const bool sequential = isShadowDiscontinuity() && solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
     segment(!monteCarlo && (occluderOrdering != d.occluderOrdering || (sequential && largeOccluders != d.largeOccluders)),
         "ord", sequential ? pair(std::to_string(int(occluderOrdering)), largeOccluders ? "1" : "0") : std::to_string(int(occluderOrdering)));
+    segment(!monteCarlo && occluderOrdering == VisibilityExactQueryConfiguration::RAY_SAMPLING_ORDERING && orderingRayCount != d.orderingRayCount,
+        "nr", std::to_string(orderingRayCount));
 
     segment(monteCarlo, "mc", fileNameTag(confidenceValue));
     segment(getMinimumApertureSize() != d.getMinimumApertureSize(), "ap", fileNameTag(getMinimumApertureSize()));
@@ -1751,6 +1755,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
         monteCarlo = true;
     }
     readEnum(root, "occluderOrdering", occluderOrdering, VisibilityExactQueryConfiguration::OCCLUDER_ORDERING_COUNT);
+    readNumber(root, "orderingRayCount", orderingRayCount);
     readBool(root, "largeOccluders", largeOccluders);
     readNumber(root, "tolerance", tolerance);
     readNumber(root, "minimumApertureSize", minimumApertureSize);
