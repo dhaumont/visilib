@@ -218,19 +218,44 @@ namespace visilib
             return projected;
         }
 
-        /** @brief Whether both endpoints of b lie on the line of a, within a relative tolerance of the length of a.*/
+        /** @brief Whether the four endpoints of a and b lie on one line, within a tolerance relative to the span of the four.
+
+        The line is the one through the two endpoints farthest apart, and the other two are measured against it. The input
+        is in float: the endpoints of the pieces of one straight edge stray from it by a rounding of their coordinates. Taken
+        from one short piece and carried along to a piece far away, that line would multiply the rounding by the distance
+        over the length of the piece, and the pieces would be gathered or not depending on which one came first.*/
         static bool isCollinear(const VisibilityFeature& a, const VisibilityFeature& b)
         {
-            const MathVector3d d = a.mEndpoints[1] - a.mEndpoints[0];
-            const double length = d.getNorm();
-            if (!(length > 0.0))
+            const MathVector3d points[4] = { a.mEndpoints[0], a.mEndpoints[1], b.mEndpoints[0], b.mEndpoints[1] };
+            int first = 0;
+            int second = 1;
+            double span = -1.0;
+            for (int i = 0; i < 4; i++)
+            {
+                for (int j = i + 1; j < 4; j++)
+                {
+                    const double distance = (points[j] - points[i]).getNorm();
+                    if (distance > span)
+                    {
+                        span = distance;
+                        first = i;
+                        second = j;
+                    }
+                }
+            }
+            if (!(span > 0.0))
             {
                 return false;
             }
-            for (int i = 0; i < 2; i++)
+            const MathVector3d d = points[second] - points[first];
+            for (int i = 0; i < 4; i++)
             {
-                const double distance = MathVector3d::cross(d, b.mEndpoints[i] - a.mEndpoints[0]).getNorm() / length;
-                if (distance > cCollinearTolerance * length)
+                if (i == first || i == second)
+                {
+                    continue;
+                }
+                const double distance = MathVector3d::cross(d, points[i] - points[first]).getNorm() / span;
+                if (distance > cCollinearTolerance * span)
                 {
                     return false;
                 }
@@ -238,7 +263,7 @@ namespace visilib
             return true;
         }
 
-        static constexpr double cCollinearTolerance = 1e-6; /**< @brief The distance, relative to the length, under which a point is on a line*/
+        static constexpr double cCollinearTolerance = 1e-6; /**< @brief The distance, relative to the span of the endpoints, under which a point is on a line*/
 
         MathVector3d mProjection = MathVector3d::Zero();           /**< @brief The direction of the rays of a directional light, the axis of a point light, or zero (see setProjection)*/
         MathVector3d mProjectionCenter = MathVector3d::Zero();     /**< @brief The point of a point light (see setCentralProjection)*/
