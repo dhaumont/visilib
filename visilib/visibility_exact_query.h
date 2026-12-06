@@ -1153,6 +1153,16 @@ namespace visilib
         {
             castSampleRay(aBegin, anEnd, someHits);
         };
+        // the lines of the initial sampling are drawn with the sampling lines of Monte Carlo
+        aContext.showSamplingLine = nullptr;
+        if (mDebugger != nullptr)
+        {
+            HelperVisualDebugger* debugger = mDebugger;
+            aContext.showSamplingLine = [debugger](const MathVector3d& aBegin, const MathVector3d& anEnd)
+            {
+                debugger->addSamplingLine(convert<MathVector3f>(aBegin), convert<MathVector3f>(anEnd));
+            };
+        }
     }
 
     template<class P, class S>

@@ -261,6 +261,8 @@ namespace visilib
         std::function<bool(MathVector3d&, MathVector3d&)> sampleLine;
         /** @brief Cast a line against the whole scene, every geometry it hits reported. Empty when the query offers none.*/
         std::function<void(const MathVector3d&, const MathVector3d&, VisibilitySampleHits&)> castRay;
+        /** @brief Show a line of the initial sampling (the sampling lines of the visual debugger). Empty without one.*/
+        std::function<void(const MathVector3d&, const MathVector3d&)> showSamplingLine;
         size_t rayCount = 0;                           /**< @brief The sample rays to cast before the query*/
         HelperStatisticCollector* statistic = nullptr;
 
@@ -618,6 +620,10 @@ namespace visilib
                         continue;
                     }
                     cast++;
+                    if (aContext.showSamplingLine)
+                    {
+                        aContext.showSamplingLine(begin, end);
+                    }
                     VisibilitySampleHits hits;
                     aContext.castRay(begin, end, hits);
                     const bool kept = samples.add(begin, end, hits);

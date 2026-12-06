@@ -350,8 +350,23 @@ namespace visilibDemo
             debugger->clear();
             result = UNKNOWN;
             mShadowTraces.clear();
-            mDisplayedReceiver = v1;
+            mDisplayedReceiver = computeDisplayedReceiver();
             mInterrupted = false;
+        }
+
+        /* The receiver as the next query will trace the shadows on it, shown before it runs: with the enlarged receiver,
+        the polygon of the receiver plane holding every shadow (the convex hull of the VV events on it, see
+        computeShadowReceiver), else the receiver as given. The polygons are those startQuery hands the query. */
+        std::vector<float> computeDisplayedReceiver()
+        {
+            if (!mDemoConfiguration.isShadowDiscontinuity() || mDemoConfiguration.monteCarlo || occluderSet == nullptr || v0.empty() || v1.empty())
+                return v1;
+            std::vector<float> source = v0, receiver = v1;
+            if (mDemoConfiguration.isSourceSwapped())
+                std::swap(source, receiver);
+            std::vector<float> displayed;
+            visilib::computeShadowReceiver(occluderSet, &source[0], source.size() / 3, &receiver[0], receiver.size() / 3, displayed, makeQueryConfiguration());
+            return displayed;
         }
 
         /* Compute the current settings: at the next frame, once the polygons are up to date. */
