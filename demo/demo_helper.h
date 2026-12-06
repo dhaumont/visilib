@@ -150,7 +150,7 @@ namespace visilibDemo
         bool silhouetteOptimisation = true;
         VisibilityExactQueryConfiguration::PrecisionType precisionType = VisibilityExactQueryConfiguration::DOUBLE;
         NormalizationType normalization = NO_NORMALIZATION;
-        VisibilityExactQueryConfiguration::OccluderOrderingType occluderOrdering = VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING; // the sequential solver
+        VisibilityExactQueryConfiguration::OccluderOrderingType occluderOrdering = VisibilityExactQueryConfiguration::RAY_SAMPLING_ORDERING; // the sequential solver
         bool largeOccluders = false; // the sequential solver: the occluders hiding the most silhouette edges first
         int orderingRayCount = 200; // RAY_SAMPLING_ORDERING: the sample rays cast before the query
 
