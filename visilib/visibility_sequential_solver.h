@@ -505,10 +505,16 @@ namespace visilib
         MathVector3f direction((float)dir.x, (float)dir.y, (float)dir.z);
         GeometryRay ray(start, direction);
 
+        /* The faces of the patch, not those of the whole geometry: the pass subtracts one patch, and a cell is split only
+        by its edges. A patch is bounded by every edge a line of the query can cross between it and the rest of its mesh
+        (its potential silhouette edges and its border edges; the others lie outside the shaft), so the lines of a cell
+        split by all of them all meet the patch, or all miss it, and one line answers for the cell. Another patch of
+        the same geometry is not cut into the cell yet: the cell may straddle it, and its faces would answer wrongly. */
         const std::vector<SilhouetteMeshFace> &allFaces = aSilhouette->getMeshFaces();
 
-        for (const SilhouetteMeshFace &face : allFaces)
+        for (size_t faceIndex : aSilhouette->getSilhouetteFaces())
         {
+            const SilhouetteMeshFace &face = allFaces[faceIndex];
             /* A face the beam cannot reach is out of the question asked here, and its own
             edges are still in the arrangement only as long as another face needs them. */
             if (!mUnreachableFaces.empty() && mUnreachableFaces.find(&face) != mUnreachableFaces.end())
@@ -1019,7 +1025,7 @@ namespace visilib
         mOrderingStorage = VisibilityOrderingStorage();
         VisibilitySolver<P, S>::mQuery->initOrderingContext(mOrderingContext, &mOrderingStorage);
 
-        // one candidate per occluder, with the bounding sphere of its faces (see buildOccluderCandidates)
+        // one candidate per silhouette patch, with the bounding sphere of its faces (see buildOccluderCandidates)
         std::map<size_t, std::vector<Silhouette*>> myOccluders;
         std::vector<VisibilityOccluderCandidate> myCandidates;
         buildOccluderCandidates(mySilhouettes, myOccluders, myCandidates);
@@ -1027,7 +1033,7 @@ namespace visilib
         mOrdering->orderOccluders(myCandidates, mOrderingContext);
         for (const VisibilityOccluderCandidate &candidate : myCandidates)
         {
-            if (candidate.added)
+            if (candidate.large)
             {
                 VisibilitySolver<P, S>::mQuery->getStatistic()->inc(LARGE_OCCLUDER_COUNT);
             }

@@ -40,32 +40,39 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 namespace visilib
 {
-    /** @brief An occluder as the sequential solver sees it before subtracting it: its silhouette patches, and the bounding
-    sphere of the vertices of their faces (in double precision, whatever the arithmetic of the query).*/
+    /** @brief The key of no occluder: a face of no silhouette patch (outside the shaft of the query).*/
+    static const size_t cNoOccluderKey = size_t(-1);
+
+    /** @brief An occluder as the solvers see it before subtracting it: one silhouette patch (the faces of a geometry the
+    flood fill of SilhouetteProcessor::extractSilhouette gathers between its potential silhouette edges; every face is a
+    patch of its own with the silhouette optimisation off), and the bounding sphere of the vertices of its faces (in
+    double precision, whatever the arithmetic of the query).*/
     struct VisibilityOccluderCandidate
     {
-        size_t geometryId;
-        const std::vector<Silhouette*>* patches;
+        size_t geometryId;                       /**< @brief The geometry the patch is a part of*/
+        const std::vector<Silhouette*>* patches; /**< @brief The patch, alone in its vector*/
         MathVector3d center;
         double radius;
         /** @brief Silhouette edges (a face and an edge index) the solver leaves out: an ordering marks the edges it has
         proved useless, for instance hidden behind an occluder it takes first (see VisibilityLargeOccluderOrdering).*/
         std::set<std::pair<const SilhouetteMeshFace*, size_t>> skippedEdges;
-        /** @brief An occluder an ordering added (see VisibilityOccluderOrdering::selectOccluders), not one of the scene.*/
-        bool added = false;
+        /** @brief An occluder an ordering takes first, before the others (see VisibilityLargeOccluderOrdering).*/
+        bool large = false;
+        /** @brief The identity of the occluder for the orderings: the index of its patch in the silhouettes of the query.*/
+        size_t key = cNoOccluderKey;
     };
 
-    /** @brief The geometries a sample ray hits: (geometry id, face) pairs.*/
+    /** @brief The occluders a sample ray hits: (occluder key, face) pairs, the key of the silhouette patch of the face.*/
     typedef std::vector<std::pair<size_t, const SilhouetteMeshFace*>> VisibilitySampleHits;
 
     /** @brief The sample rays of VisibilityRaySamplingOrdering, for the time of one query.
 
-    A ray is a line of the query (its two ends, on the two polygons) and the geometries it hits. The sequential solver
-    subtracts one geometry at a time, and the cells left after it are the lines that miss it and every geometry before
-    it: a ray is subtracted (no longer alive) as soon as one of the geometries it hits has been processed, which is
-    decided here, combinatorially, without asking the cells. The count of a geometry is the number of its rays still
-    alive; the geometries are popped from a max-heap on that count, whose stale entries (a count changed since, or a
-    geometry processed) are skipped.*/
+    A ray is a line of the query (its two ends, on the two polygons) and the occluders (silhouette patches, by key) it
+    hits. The sequential solver subtracts one occluder at a time, and the cells left after it are the lines that miss it
+    and every occluder before it: a ray is subtracted (no longer alive) as soon as one of the occluders it hits has been
+    processed, which is decided here, combinatorially, without asking the cells. The count of an occluder is the number
+    of its rays still alive; the occluders are popped from a max-heap on that count, whose stale entries (a count changed
+    since, or an occluder processed) are skipped.*/
     class VisibilitySampleRays
     {
     public:
@@ -73,35 +80,35 @@ namespace visilib
         {
             MathVector3d begin;
             MathVector3d end;
-            std::vector<size_t> geometries;
+            std::vector<size_t> occluders;
             bool alive;
         };
 
-        /** @brief The key breaking the ties between geometries of the same count, the smallest first (for the geometries
+        /** @brief The key breaking the ties between occluders of the same count, the smallest first (for the occluders
         no ray hits, the order of the heuristic it stands for).*/
         void setTieKey(size_t aGeometry, double aKey)
         {
             mTieKeys[aGeometry] = aKey;
         }
 
-        /** @brief Add a ray: one that hits nothing is dropped (false); one that hits a geometry already processed is kept
-        subtracted; any other is alive and counts for each geometry it hits.*/
+        /** @brief Add a ray: one that hits nothing is dropped (false); one that hits an occluder already processed is kept
+        subtracted; any other is alive and counts for each occluder it hits.*/
         bool add(const MathVector3d& aBegin, const MathVector3d& anEnd, const VisibilitySampleHits& someHits)
         {
-            std::vector<size_t> geometries;
+            std::vector<size_t> occluders;
             for (const auto& hit : someHits)
             {
-                if (std::find(geometries.begin(), geometries.end(), hit.first) == geometries.end())
+                if (std::find(occluders.begin(), occluders.end(), hit.first) == occluders.end())
                 {
-                    geometries.push_back(hit.first);
+                    occluders.push_back(hit.first);
                 }
             }
-            if (geometries.empty())
+            if (occluders.empty())
             {
                 return false;
             }
             bool alive = true;
-            for (size_t g : geometries)
+            for (size_t g : occluders)
             {
                 if (mProcessed.count(g) != 0)
                 {
@@ -109,8 +116,8 @@ namespace visilib
                 }
             }
             const size_t id = mRays.size();
-            mRays.push_back(Ray{ aBegin, anEnd, geometries, alive });
-            for (size_t g : geometries)
+            mRays.push_back(Ray{ aBegin, anEnd, occluders, alive });
+            for (size_t g : occluders)
             {
                 mRaysOf[g].push_back(id);
                 if (alive)
@@ -122,8 +129,8 @@ namespace visilib
             return true;
         }
 
-        /** @brief The geometry has been processed: its rays still alive are subtracted, and no longer count for the other
-        geometries they hit.*/
+        /** @brief The occluder has been processed: its rays still alive are subtracted, and no longer count for the other
+        occluders they hit.*/
         void subtract(size_t aGeometry)
         {
             mProcessed.insert(aGeometry);
@@ -140,7 +147,7 @@ namespace visilib
                     continue;
                 }
                 ray.alive = false;
-                for (size_t g : ray.geometries)
+                for (size_t g : ray.occluders)
                 {
                     V_ASSERT(mCounts[g] > 0);
                     mCounts[g]--;
@@ -152,7 +159,7 @@ namespace visilib
             }
         }
 
-        /** @brief The number of rays still alive that hit the geometry.*/
+        /** @brief The number of rays still alive that hit the occluder.*/
         size_t getCount(size_t aGeometry) const
         {
             auto count = mCounts.find(aGeometry);
@@ -175,8 +182,8 @@ namespace visilib
             return mRays;
         }
 
-        /** @brief The geometry of someAllowed hit by the most rays alive, ties broken by the tie key, then the geometry id;
-        the one of smallest tie key when none of them is hit. False when someAllowed is empty.*/
+        /** @brief The occluder of someAllowed hit by the most rays alive, ties broken by the tie key, then the key; the one
+        of smallest tie key when none of them is hit. False when someAllowed is empty.*/
         bool getBest(const std::set<size_t>& someAllowed, size_t& aGeometry)
         {
             while (!mHeap.empty())
@@ -213,7 +220,7 @@ namespace visilib
             double tieKey;
             size_t geometry;
 
-            // the lowest priority is the smallest count, then the largest tie key, then the largest geometry id
+            // the lowest priority is the smallest count, then the largest tie key, then the largest key
             bool operator<(const Entry& other) const
             {
                 if (count != other.count)
@@ -237,14 +244,10 @@ namespace visilib
         std::priority_queue<Entry> mHeap;
     };
 
-    /** @brief What the occluders an ordering adds are made of: their vertices, faces and silhouettes, kept by the solver for
-    the time of the query (an ordering is const, and may serve several queries).*/
+    /** @brief What an ordering keeps for the time of a query, held by the solver (an ordering is const, and may serve
+    several queries).*/
     struct VisibilityOrderingStorage
     {
-        std::vector<std::unique_ptr<std::vector<MathVector3f>>> vertices;
-        std::vector<std::unique_ptr<std::vector<SilhouetteMeshFace>>> faces;
-        std::vector<std::unique_ptr<Silhouette>> silhouettes;
-        std::vector<std::unique_ptr<std::vector<Silhouette*>>> patches;
         std::unique_ptr<VisibilitySampleRays> samples;   /**< @brief The sample rays of VisibilityRaySamplingOrdering*/
     };
 
@@ -255,14 +258,17 @@ namespace visilib
         const GeometryConvexPolygon* receiver;
         MathVector3d lightCenter;
         MathVector3d receiverCenter;
-        VisibilityOrderingStorage* storage = nullptr; /**< @brief Where an ordering puts the occluders it adds, owned by the solver*/
+        VisibilityOrderingStorage* storage = nullptr; /**< @brief What an ordering keeps for the query, owned by the solver*/
         /** @brief Draw a line of the query, as Monte Carlo draws them: false when the draw is no line (to draw again).
         Empty when the query offers no sampling.*/
         std::function<bool(MathVector3d&, MathVector3d&)> sampleLine;
-        /** @brief Cast a line against the whole scene, every geometry it hits reported. Empty when the query offers none.*/
+        /** @brief Cast a line against the whole scene, every occluder it hits reported. Empty when the query offers none.*/
         std::function<void(const MathVector3d&, const MathVector3d&, VisibilitySampleHits&)> castRay;
         /** @brief Show a line of the initial sampling (the sampling lines of the visual debugger). Empty without one.*/
         std::function<void(const MathVector3d&, const MathVector3d&)> showSamplingLine;
+        /** @brief The key of the silhouette patch of a face of the scene (cNoOccluderKey for none). Empty when the query
+        offers none.*/
+        std::function<size_t(const SilhouetteMeshFace*)> patchOf;
         size_t rayCount = 0;                           /**< @brief The sample rays to cast before the query*/
         HelperStatisticCollector* statistic = nullptr;
 
@@ -300,8 +306,9 @@ namespace visilib
     an occluder that blocks much of the beam, taken early, prunes the arrangement before the others are cut into it.
 
     The edges of a face stay together (its planes in a row, so that a cell that lies behind the face dies at the last of
-    them): an ordering orders faces, not edges. The default keeps the order the solver had before: the occluders by
-    geometry id (the order they come in), the faces by their first appearance among the silhouette edges.
+    them): an ordering orders faces, not edges. The occluders are the silhouette patches (see VisibilityOccluderCandidate).
+    The default keeps the order they come in: by geometry id, then patch by patch, the faces by their first appearance
+    among the silhouette edges.
 
     A caller can implement its own (VisibilityExactQueryConfiguration::customOccluderOrdering); the built-in ones are
     made by makeOccluderOrdering.*/
@@ -312,8 +319,8 @@ namespace visilib
         {
         }
 
-        /** @brief Choose the occluders before they are ordered: add some (with VisibilityOccluderCandidate::added, made in
-        aContext.storage), and mark the edges of others the solver can leave out (skippedEdges). Nothing by default.*/
+        /** @brief Choose the occluders before they are ordered: mark some to be taken first (VisibilityOccluderCandidate::large),
+        and the edges of others the solver can leave out (skippedEdges). Nothing by default.*/
         virtual void selectOccluders(std::vector<VisibilityOccluderCandidate>& /*occluders*/, const VisibilityOrderingContext& /*aContext*/) const
         {
         }
@@ -467,12 +474,13 @@ namespace visilib
 
     /** @brief The occluders hit by the most sample rays still free first (ordering.md).
 
-    Before the query, rayCount lines of the query are drawn as Monte Carlo draws them, cast against the whole scene, and
-    kept when they hit a geometry (VisibilitySampleRays). The sequential solver then asks for the next occluder each
-    time it is done with one: the one whose rays still alive are the most numerous, after the rays of the occluders
-    processed have been subtracted, and with the representative lines of the cells left added on the way (addSample).
-    The aperture finder, whose order is fixed before it starts, reads the order of the initial rays. Ties, and the
-    occluders no ray hits, go by apparent size.
+    The occluders are the silhouette patches. Before the query, rayCount lines of the query are drawn as Monte Carlo
+    draws them, cast against the whole scene, and kept when they hit a patch (VisibilitySampleRays). The sequential
+    solver then asks for the next occluder each time it is done with one: the one whose rays still alive are the most
+    numerous, after the rays of the occluders processed have been subtracted, and with the representative lines of the
+    cells left added on the way (addSample). The aperture finder orders cell by cell: each cell holds the rays it
+    contains, shared out at each split, and its next edge is of the patch most of them hit (see
+    VisibilityApertureFinder). Ties, and the occluders no ray hits, go by apparent size.
 
     Within an occluder, the faces with the longest edge in projection on the receiver first, and within a face its
     edges by that length: the projection is parallel, along the axis of the query.*/
@@ -491,8 +499,8 @@ namespace visilib
             VisibilitySampleRays* samples = prepare(occluders, aContext);
             std::stable_sort(occluders.begin(), occluders.end(), [&](const VisibilityOccluderCandidate& a, const VisibilityOccluderCandidate& b)
             {
-                const size_t countA = samples != nullptr ? samples->getCount(a.geometryId) : 0;
-                const size_t countB = samples != nullptr ? samples->getCount(b.geometryId) : 0;
+                const size_t countA = samples != nullptr ? samples->getCount(a.key) : 0;
+                const size_t countB = samples != nullptr ? samples->getCount(b.key) : 0;
                 if (countA != countB)
                 {
                     return countA > countB;
@@ -512,18 +520,18 @@ namespace visilib
             std::map<size_t, size_t> indexOf;
             for (size_t i = 0; i < remaining.size(); i++)
             {
-                allowed.insert(remaining[i].geometryId);
-                indexOf.insert(std::make_pair(remaining[i].geometryId, i));
+                allowed.insert(remaining[i].key);
+                indexOf.insert(std::make_pair(remaining[i].key, i));
             }
-            size_t geometry = 0;
-            return samples->getBest(allowed, geometry) ? indexOf[geometry] : 0;
+            size_t key = 0;
+            return samples->getBest(allowed, key) ? indexOf[key] : 0;
         }
 
         void occluderProcessed(const VisibilityOccluderCandidate& anOccluder, const VisibilityOrderingContext& aContext) const override
         {
             if (aContext.storage != nullptr && aContext.storage->samples)
             {
-                aContext.storage->samples->subtract(anOccluder.geometryId);
+                aContext.storage->samples->subtract(anOccluder.key);
             }
         }
 
@@ -605,7 +613,7 @@ namespace visilib
                 VisibilitySampleRays& samples = *aContext.storage->samples;
                 for (const VisibilityOccluderCandidate& o : occluders)
                 {
-                    samples.setTieKey(o.geometryId, getTieKey(o, aContext));
+                    samples.setTieKey(o.key, getTieKey(o, aContext));
                 }
                 /* A draw that is no line of the query is drawn again, as Monte Carlo does: with small polygons far apart
                 most cosine directions miss the other one, and the draws cost no cast. A bound all the same, for polygons
@@ -683,37 +691,42 @@ namespace visilib
         }
     }
 
-    /** @brief The occluder candidates of a set of silhouettes: one per occluder (geometry id, in increasing order), made of
-    its silhouette patches, with the bounding sphere of the vertices of their faces. someGroups holds the patch lists the
-    candidates point to: it must outlive them.*/
+    /** @brief The occluder candidates of a set of silhouettes: one per silhouette patch that has faces or edges, in the
+    order of someSilhouettes (by geometry id, then patch by patch), keyed by the index of the patch in someSilhouettes,
+    with the bounding sphere of the vertices of its faces. someGroups holds the one-patch lists the candidates point to,
+    by key: it must outlive them.*/
     inline void buildOccluderCandidates(const std::vector<Silhouette*>& someSilhouettes, std::map<size_t, std::vector<Silhouette*>>& someGroups,
                                         std::vector<VisibilityOccluderCandidate>& someCandidates)
     {
         someGroups.clear();
         someCandidates.clear();
-        for (Silhouette* silhouette : someSilhouettes)
+        for (size_t key = 0; key < someSilhouettes.size(); key++)
         {
-            someGroups[silhouette->getGeometryId()].push_back(silhouette);
-        }
-        for (auto occluder = someGroups.begin(); occluder != someGroups.end(); occluder++)
-        {
-            MathVector3d minimum(1e300, 1e300, 1e300), maximum(-1e300, -1e300, -1e300);
-            for (Silhouette* patch : occluder->second)
+            Silhouette* patch = someSilhouettes[key];
+            if (patch->getSilhouetteFaces().empty() && patch->getEdges().empty())
             {
-                for (const SilhouetteMeshFace& face : patch->getMeshFaces())
+                continue; // the faces outside the shaft: nothing a line of the query can meet
+            }
+            std::vector<Silhouette*>& group = someGroups[key];
+            group.push_back(patch);
+            MathVector3d minimum(1e300, 1e300, 1e300), maximum(-1e300, -1e300, -1e300);
+            const std::vector<SilhouetteMeshFace>& faces = patch->getMeshFaces();
+            for (size_t faceIndex : patch->getSilhouetteFaces())
+            {
+                const SilhouetteMeshFace& face = faces[faceIndex];
+                for (size_t i = 0; i < face.getVertexCount(); i++)
                 {
-                    for (size_t i = 0; i < face.getVertexCount(); i++)
-                    {
-                        const MathVector3f& v = face.getVertex(i);
-                        minimum = MathVector3d(std::min(minimum.x, double(v.x)), std::min(minimum.y, double(v.y)), std::min(minimum.z, double(v.z)));
-                        maximum = MathVector3d(std::max(maximum.x, double(v.x)), std::max(maximum.y, double(v.y)), std::max(maximum.z, double(v.z)));
-                    }
+                    const MathVector3f& v = face.getVertex(i);
+                    minimum = MathVector3d(std::min(minimum.x, double(v.x)), std::min(minimum.y, double(v.y)), std::min(minimum.z, double(v.z)));
+                    maximum = MathVector3d(std::max(maximum.x, double(v.x)), std::max(maximum.y, double(v.y)), std::max(maximum.z, double(v.z)));
                 }
             }
             const bool empty = minimum.x > maximum.x;
             const MathVector3d center = empty ? MathVector3d::Zero() : (minimum + maximum) * 0.5;
             const double radius = empty ? 0.0 : (maximum - minimum).getNorm() * 0.5;
-            someCandidates.push_back(VisibilityOccluderCandidate{ occluder->first, &occluder->second, center, radius });
+            VisibilityOccluderCandidate candidate{ patch->getGeometryId(), &group, center, radius };
+            candidate.key = key;
+            someCandidates.push_back(candidate);
         }
     }
 

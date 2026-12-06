@@ -204,9 +204,39 @@ namespace visilib
         
         bool hasSceneIntersection(const MathVector3d& aBegin, const MathVector3d& anEnd);
 
-        /** @brief Cast the segment against the whole scene for the ordering: every face it hits, with its geometry (one
-        face per silhouette patch at least; the Embree container keeps at most HIT_LIST_LENGTH hits). Nothing is drawn.*/
+        /** @brief Cast the segment against the whole scene for the ordering: every face it hits, with the key of its
+        silhouette patch (one face per patch at least; the Embree container keeps at most HIT_LIST_LENGTH hits). A face of
+        no patch is left out. Nothing is drawn.*/
         void castSampleRay(const MathVector3d& aBegin, const MathVector3d& anEnd, VisibilitySampleHits& someHits);
+
+        /** @brief The key of a silhouette patch for the orderings: its index in getSilhouettes(); cNoOccluderKey for none.*/
+        size_t getSilhouetteIndex(const Silhouette* aSilhouette);
+
+        /** @brief The key of the silhouette patch of a face of the scene, cNoOccluderKey for a face of no patch.*/
+        size_t getPatchOf(const SilhouetteMeshFace* aFace)
+        {
+            return getSilhouetteIndex(mSilhouetteProcessor->findSilhouette(const_cast<SilhouetteMeshFace*>(aFace)));
+        }
+
+        /** @brief Whether the aperture finder orders its edges cell by cell from the sample rays (a dynamic ordering, see
+        VisibilityRaySamplingOrdering), rather than in the fixed order of getEdgeOrder.*/
+        bool isCellAdaptiveOrder() const
+        {
+            return mCellAdaptiveOrder;
+        }
+
+        /** @brief The sample rays of the ordering of the aperture finder (nullptr when it has none).*/
+        const VisibilitySampleRays* getApertureFinderSamples() const
+        {
+            return mApertureOrderingStorage.samples.get();
+        }
+
+        /** @brief The order the aperture finder tries the silhouette edges in (see buildEdgeOrder); empty for the default
+        ordering.*/
+        const std::vector<std::pair<Silhouette*, size_t>>& getEdgeOrder() const
+        {
+            return mEdgeOrder;
+        }
 
         /** @brief What an occluder ordering reads of the query: the two polygons and their centers, the storage of the
         solver, and the sampling of RAY_SAMPLING_ORDERING (lines drawn from orderingSeed, cast with castSampleRay).*/
@@ -381,6 +411,10 @@ namespace visilib
 
         /**@brief Build mEdgeOrder from the occluder ordering of the configuration (nothing for the default one)*/
         void buildApertureFinderEdgeOrder();
+
+        bool mCellAdaptiveOrder = false;                                 /**< @brief See isCellAdaptiveOrder*/
+        VisibilityOrderingStorage mApertureOrderingStorage;              /**< @brief The sample rays of the ordering of the aperture finder*/
+        std::unordered_map<const Silhouette*, size_t> mSilhouetteIndex;  /**< @brief See getSilhouetteIndex*/
 
         /** @brief The lines from the vertices of the source, and from those of the receiver, through the two endpoints of
         an edge, oriented as the lines of the query (see isEdgeUselessForCell). A side is empty when the edge touches or
@@ -715,6 +749,9 @@ namespace visilib
             // the order the aperture finder tries the edges in, from the occluder ordering of the configuration
             mEdgeOrder.clear();
             mEdgeGenerators.clear();
+            mCellAdaptiveOrder = false;
+            mApertureOrderingStorage = VisibilityOrderingStorage();
+            mSilhouetteIndex.clear();
             if (mConfiguration.solverType == VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER)
             {
                 buildApertureFinderEdgeOrder();
@@ -822,11 +859,11 @@ namespace visilib
             owned = makeOccluderOrdering(mConfiguration.occluderOrdering, mConfiguration.orderingSeed);
             ordering = owned.get();
         }
-        // what the ordering reads of the query
+        // what the ordering reads of the query; its sample rays are kept for the order cell by cell
         VisibilityOrderingContext context;
-        VisibilityOrderingStorage storage;   // the sample rays of RAY_SAMPLING_ORDERING; no occluder is added here
-        initOrderingContext(context, &storage);
+        initOrderingContext(context, &mApertureOrderingStorage);
         buildEdgeOrder(mSilhouetteContainer->getSilhouettes(), *ordering, context, mEdgeOrder);
+        mCellAdaptiveOrder = ordering->isDynamic() && mApertureOrderingStorage.samples != nullptr;
     }
 
     template<class P, class S>
@@ -1123,12 +1160,37 @@ namespace visilib
         {
             const size_t geometryId = myRay.mGeometryIds[i];
             const SilhouetteMeshFace* face = &(*mScene->getOccluderConnectedFaces(geometryId))[myRay.mPrimitiveIds[i]];
-            const auto hit = std::make_pair(geometryId, face);
+            const size_t key = getPatchOf(face);
+            if (key == cNoOccluderKey)
+            {
+                continue;
+            }
+            const auto hit = std::make_pair(key, face);
             if (std::find(someHits.begin(), someHits.end(), hit) == someHits.end())
             {
                 someHits.push_back(hit);
             }
         }
+    }
+
+    template<class P, class S>
+    size_t VisibilityExactQuery_<P, S>::getSilhouetteIndex(const Silhouette* aSilhouette)
+    {
+        if (aSilhouette == nullptr)
+        {
+            return cNoOccluderKey;
+        }
+        const std::vector<Silhouette*>& silhouettes = mSilhouetteContainer->getSilhouettes();
+        if (mSilhouetteIndex.size() != silhouettes.size())
+        {
+            mSilhouetteIndex.clear();
+            for (size_t i = 0; i < silhouettes.size(); i++)
+            {
+                mSilhouetteIndex[silhouettes[i]] = i;
+            }
+        }
+        auto index = mSilhouetteIndex.find(aSilhouette);
+        return index == mSilhouetteIndex.end() ? cNoOccluderKey : index->second;
     }
 
     template<class P, class S>
@@ -1153,6 +1215,7 @@ namespace visilib
         {
             castSampleRay(aBegin, anEnd, someHits);
         };
+        aContext.patchOf = [this](const SilhouetteMeshFace* aFace) { return getPatchOf(aFace); };
         // the lines of the initial sampling are drawn with the sampling lines of Monte Carlo
         aContext.showSamplingLine = nullptr;
         if (mDebugger != nullptr)
@@ -1595,5 +1658,6 @@ namespace visilib
             return -1;
         }
     }
+
 
 }

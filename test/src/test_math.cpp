@@ -1685,10 +1685,18 @@ bool MathOccluderOrderingTest(std::string&)
 	GeometryConvexPolygon receiverPolygon(receiver, 3);
 	const VisibilityOrderingContext context{ &lightPolygon, &receiverPolygon, MathVector3d(-1.0, 0.0, 0.0), MathVector3d(1.0, 0.0, 0.0) };
 
-	const std::vector<VisibilityOccluderCandidate> candidates = {
-		{ 0, nullptr, MathVector3d(0.5, 0.0, 0.0), 0.1 },   // A
-		{ 1, nullptr, MathVector3d(-0.5, 0.5, 0.0), 0.1 },  // B
-		{ 2, nullptr, MathVector3d(0.0, 0.2, 0.0), 0.3 } }; // C
+	const std::vector<VisibilityOccluderCandidate> candidates = []()
+	{
+		std::vector<VisibilityOccluderCandidate> c = {
+			{ 0, nullptr, MathVector3d(0.5, 0.0, 0.0), 0.1 },   // A
+			{ 1, nullptr, MathVector3d(-0.5, 0.5, 0.0), 0.1 },  // B
+			{ 2, nullptr, MathVector3d(0.0, 0.2, 0.0), 0.3 } }; // C
+		for (VisibilityOccluderCandidate& o : c)
+		{
+			o.key = o.geometryId; // one patch each
+		}
+		return c;
+	}();
 	auto order = [&](VisibilityExactQueryConfiguration::OccluderOrderingType aType, unsigned int aSeed)
 	{
 		std::vector<VisibilityOccluderCandidate> ordered = candidates;
@@ -1766,7 +1774,7 @@ bool MathOccluderOrderingTest(std::string&)
 				const double t = std::max(0.0, std::min(1.0, (c.center - aBegin).dot(d) / d.dot(d)));
 				if ((c.center - (aBegin + d * t)).getNorm() < c.radius)
 				{
-					someHits.push_back(std::make_pair(c.geometryId, static_cast<const SilhouetteMeshFace*>(nullptr)));
+					someHits.push_back(std::make_pair(c.key, static_cast<const SilhouetteMeshFace*>(nullptr)));
 				}
 			}
 		};
@@ -1790,6 +1798,39 @@ bool MathOccluderOrderingTest(std::string&)
 		next = ordering->nextOccluder(remaining, sampled);
 		// still hit, or tied at nought with B and of a larger apparent size: the second either way
 		ORDERING_CHECK(remaining[next].geometryId == second);
+	}
+
+	/* The candidates are the silhouette patches: two patches of one geometry give two candidates, keyed by their index
+	among the silhouettes, each with the bounding sphere of its own faces; a patch with neither faces nor edges (faces
+	outside the shaft) gives none. */
+	{
+		const std::vector<MathVector3f> vertices = {
+			MathVector3f(0.0f, 0.0f, 0.0f), MathVector3f(1.0f, 0.0f, 0.0f), MathVector3f(0.0f, 1.0f, 0.0f),
+			MathVector3f(10.0f, 0.0f, 0.0f), MathVector3f(12.0f, 0.0f, 0.0f), MathVector3f(10.0f, 2.0f, 0.0f) };
+		std::vector<SilhouetteMeshFace> faces(2, SilhouetteMeshFace(3));
+		for (int f = 0; f < 2; f++)
+		{
+			faces[f].setFaceIndex(f);
+			for (int k = 0; k < 3; k++)
+			{
+				faces[f].setVertex(k, vertices.data() + 3 * f + k);
+			}
+		}
+		Silhouette first(faces, 5), empty(faces, 5), second(faces, 5);
+		first.addFace(faces[0]);
+		first.addEdge(&faces[0], 0, 0);
+		second.addFace(faces[1]);
+		second.addEdge(&faces[1], 1, 0);
+		const std::vector<Silhouette*> silhouettes = { &first, &empty, &second };
+		std::map<size_t, std::vector<Silhouette*>> groups;
+		std::vector<VisibilityOccluderCandidate> patches;
+		buildOccluderCandidates(silhouettes, groups, patches);
+		ORDERING_CHECK(patches.size() == 2);
+		ORDERING_CHECK(patches[0].key == 0 && patches[1].key == 2);
+		ORDERING_CHECK(patches[0].geometryId == 5 && patches[1].geometryId == 5);
+		ORDERING_CHECK(patches[0].patches->size() == 1 && (*patches[0].patches)[0] == &first && (*patches[1].patches)[0] == &second);
+		ORDERING_CHECK((patches[0].center - MathVector3d(0.5, 0.5, 0.0)).getNorm() < 1e-9 && std::fabs(patches[0].radius - std::sqrt(0.5)) < 1e-9);
+		ORDERING_CHECK((patches[1].center - MathVector3d(11.0, 1.0, 0.0)).getNorm() < 1e-9 && std::fabs(patches[1].radius - std::sqrt(2.0)) < 1e-9);
 	}
 
 	/* Within a face, the edges by their length in projection on the receiver, along the axis (x): the edge along x

@@ -45,14 +45,17 @@ namespace visilib
     /** @brief The large occluders of Charneau, Aveneau and Fuchs (Exact, robust and efficient full visibility computation in
     Plucker space, 2007, section 3.2.1), as an occluder ordering of the sequential solver.
 
-    An occluder is large by what it hides, not by its size: a silhouette edge E is hidden by a convex occluder O when every
-    line from a vertex of a source to a vertex of E crosses O between them. Then every line through E crosses O, and so
-    does every line close enough to E (the test is strict, with a margin): once O is subtracted, no cell left holds a line
-    near E, and the hyperplane of E has nothing left to separate. The ordering
-    - merges the faces of each occluder into convex patches (adjacent coplanar triangles);
+    An occluder is large by what it hides, not by its size: a silhouette edge E is hidden by a convex planar piece O when
+    every line from a vertex of a source to a vertex of E crosses O between them. Then every line through E crosses O (O
+    is planar and convex: the lines through the source and E cross its plane in the hull of the crossings of those
+    vertex lines), and so does every line close enough to E (the test is strict, with a margin). O is a part of a
+    silhouette patch P: once P is subtracted, no cell left holds a line near E, and the hyperplane of E has nothing left
+    to separate. The ordering
+    - merges the faces of each geometry into convex pieces (adjacent coplanar triangles), the proofs of the hiding;
+    - gives each silhouette patch the edges its pieces hide (not its own: its pass needs them);
     - takes, greedily, the patch hiding the most silhouette edges not hidden yet, as long as it hides at least
       mMinimumHidden of them and fewer than mMaximumCount patches are taken;
-    - adds each chosen patch as an occluder of its own, first, and marks the edges it hides as skipped in their occluders.
+    - marks each chosen patch large, to be taken first, and the edges it hides as skipped in their occluders.
     An edge is hidden when it is hidden from the light or from the receiver: every line of the query passes through both.
     The rest is ordered by the ordering it wraps (any of the heuristics, or the caller's).*/
     class VisibilityLargeOccluderOrdering : public VisibilityOccluderOrdering
@@ -65,23 +68,22 @@ namespace visilib
 
         void selectOccluders(std::vector<VisibilityOccluderCandidate>& occluders, const VisibilityOrderingContext& aContext) const override
         {
-            if (aContext.storage != nullptr)
-            {
-                selectLargeOccluders(occluders, aContext);
-            }
+            selectLargeOccluders(occluders, aContext);
             mWrapped->selectOccluders(occluders, aContext);
         }
 
         void orderOccluders(std::vector<VisibilityOccluderCandidate>& occluders, const VisibilityOrderingContext& aContext) const override
         {
-            // the added occluders first, in the order they were chosen; the others as the wrapped ordering says
-            std::vector<VisibilityOccluderCandidate> added, others;
+            // the large occluders first, in the order they were chosen; the others as the wrapped ordering says
+            std::vector<VisibilityOccluderCandidate> large, others;
             for (VisibilityOccluderCandidate& o : occluders)
             {
-                (o.added ? added : others).push_back(std::move(o));
+                (o.large ? large : others).push_back(std::move(o));
             }
+            std::stable_sort(large.begin(), large.end(), [this](const VisibilityOccluderCandidate& a, const VisibilityOccluderCandidate& b)
+                             { return getRank(a) < getRank(b); });
             mWrapped->orderOccluders(others, aContext);
-            occluders = std::move(added);
+            occluders = std::move(large);
             for (VisibilityOccluderCandidate& o : others)
             {
                 occluders.push_back(std::move(o));
@@ -103,26 +105,23 @@ namespace visilib
             return mWrapped->isDynamic();
         }
 
-        // the added occluders first, in the order they were chosen; then the next one the wrapped ordering picks
+        // the large occluders first, in the order they were chosen; then the next one the wrapped ordering picks
         size_t nextOccluder(const std::vector<VisibilityOccluderCandidate>& remaining, const VisibilityOrderingContext& aContext) const override
         {
+            size_t best = remaining.size();
             for (size_t i = 0; i < remaining.size(); i++)
             {
-                if (remaining[i].added)
+                if (remaining[i].large && (best == remaining.size() || getRank(remaining[i]) < getRank(remaining[best])))
                 {
-                    return i;
+                    best = i;
                 }
             }
-            return mWrapped->nextOccluder(remaining, aContext);
+            return best < remaining.size() ? best : mWrapped->nextOccluder(remaining, aContext);
         }
 
         void occluderProcessed(const VisibilityOccluderCandidate& anOccluder, const VisibilityOrderingContext& aContext) const override
         {
-            // an added patch is no geometry of the scene: the wrapped ordering knows only those
-            if (!anOccluder.added)
-            {
-                mWrapped->occluderProcessed(anOccluder, aContext);
-            }
+            mWrapped->occluderProcessed(anOccluder, aContext);
         }
 
         void addSample(const MathVector3d& aBegin, const MathVector3d& anEnd, const VisibilityOrderingContext& aContext) const override
@@ -329,12 +328,13 @@ namespace visilib
 
         void selectLargeOccluders(std::vector<VisibilityOccluderCandidate>& occluders, const VisibilityOrderingContext& aContext) const
         {
-            if (mMaximumCount == 0 || aContext.light == nullptr || aContext.receiver == nullptr)
+            mRanks.clear();
+            if (mMaximumCount == 0 || aContext.light == nullptr || aContext.receiver == nullptr || !aContext.patchOf)
             {
                 return;
             }
 
-            // the silhouette edges of every occluder, each once, with its candidate
+            // the silhouette edges of every occluder, each once, with its candidate; the candidate of each patch key
             struct Edge
             {
                 const SilhouetteMeshFace* face;
@@ -344,13 +344,16 @@ namespace visilib
             };
             std::vector<Edge> edges;
             std::set<std::pair<const SilhouetteMeshFace*, size_t>> seen;
-            std::vector<VisibilityOccluderPatch> patches;
+            std::map<size_t, size_t> candidateOf;
+            std::set<size_t> geometries;
+            std::vector<VisibilityOccluderPatch> pieces;
             for (size_t c = 0; c < occluders.size(); c++)
             {
                 if (occluders[c].patches == nullptr || occluders[c].patches->empty())
                 {
                     continue;
                 }
+                candidateOf[occluders[c].key] = c;
                 for (Silhouette* s : *occluders[c].patches)
                 {
                     for (const SilhouetteEdge& edge : s->getEdges())
@@ -362,121 +365,102 @@ namespace visilib
                         }
                     }
                 }
-                const std::vector<VisibilityOccluderPatch> own = buildPatches((*occluders[c].patches)[0]->getMeshFaces(), occluders[c].geometryId);
-                patches.insert(patches.end(), own.begin(), own.end());
+                // the convex pieces of the geometry, once per geometry: its patches share its faces
+                if (geometries.insert(occluders[c].geometryId).second)
+                {
+                    const std::vector<VisibilityOccluderPatch> own = buildPatches((*occluders[c].patches)[0]->getMeshFaces(), occluders[c].geometryId);
+                    pieces.insert(pieces.end(), own.begin(), own.end());
+                }
             }
 
-            // what each patch hides
-            std::vector<std::vector<size_t>> hidden(patches.size());
-            for (size_t p = 0; p < patches.size(); p++)
+            // what each patch hides: the edges its pieces hide, not its own
+            std::map<size_t, std::set<size_t>> hiddenOf; // candidate -> edges
+            for (const VisibilityOccluderPatch& piece : pieces)
             {
+                /* The patch of the piece: the one all its faces belong to. A piece is coplanar, and with the silhouette
+                optimisation no silhouette edge runs inside it; without it, every face is a patch of its own, and a piece
+                of several faces lies in no single patch: subtracting one of them would not subtract the piece, and the
+                piece proves nothing. A face in no patch is taken as one too: the shaft test of the silhouette processor
+                reads the edges of a face, not its inside. */
+                size_t key = cNoOccluderKey;
+                bool single = true;
+                for (const SilhouetteMeshFace* face : piece.faces)
+                {
+                    const size_t k = aContext.patchOf(face);
+                    single = single && k != cNoOccluderKey && (key == cNoOccluderKey || key == k);
+                    key = k;
+                }
+                auto candidate = candidateOf.find(key);
+                if (!single || key == cNoOccluderKey || candidate == candidateOf.end())
+                {
+                    continue;
+                }
                 for (size_t e = 0; e < edges.size(); e++)
                 {
-                    if (patches[p].faces.count(edges[e].face) != 0)
+                    if (edges[e].candidate == candidate->second || piece.faces.count(edges[e].face) != 0)
                     {
                         continue; // its own edges
                     }
-                    if (isHiddenFrom(edges[e].a, edges[e].b, patches[p], *aContext.light, cMargin)
-                        || isHiddenFrom(edges[e].a, edges[e].b, patches[p], *aContext.receiver, cMargin))
+                    if (isHiddenFrom(edges[e].a, edges[e].b, piece, *aContext.light, cMargin)
+                        || isHiddenFrom(edges[e].a, edges[e].b, piece, *aContext.receiver, cMargin))
                     {
-                        hidden[p].push_back(e);
+                        hiddenOf[candidate->second].insert(e);
                     }
                 }
             }
 
             // greedily, the patch hiding the most edges not hidden yet
             std::vector<char> done(edges.size(), 0);
-            std::vector<char> chosen(patches.size(), 0);
             for (size_t count = 0; count < mMaximumCount; count++)
             {
-                size_t best = patches.size();
+                size_t best = occluders.size();
                 size_t bestCount = 0;
-                for (size_t p = 0; p < patches.size(); p++)
+                for (const auto& entry : hiddenOf)
                 {
-                    if (chosen[p])
+                    if (occluders[entry.first].large)
                     {
                         continue;
                     }
                     size_t n = 0;
-                    for (size_t e : hidden[p])
+                    for (size_t e : entry.second)
                     {
                         n += done[e] ? 0 : 1;
                     }
                     if (n > bestCount)
                     {
-                        best = p;
+                        best = entry.first;
                         bestCount = n;
                     }
                 }
-                if (best == patches.size() || bestCount < std::max<size_t>(mMinimumHidden, 1))
+                if (best == occluders.size() || bestCount < std::max<size_t>(mMinimumHidden, 1))
                 {
                     break;
                 }
-                chosen[best] = 1;
-                for (size_t e : hidden[best])
+                occluders[best].large = true;
+                mRanks[occluders[best].key] = count;
+                for (size_t e : hiddenOf[best])
                 {
-                    if (!done[e])
+                    /* The large occluders are subtracted first, in the order chosen: an edge of one chosen before this
+                    one is cut by its own pass before this one is subtracted, and stays. */
+                    if (!done[e] && !occluders[edges[e].candidate].large)
                     {
                         done[e] = 1;
                         occluders[edges[e].candidate].skippedEdges.insert(std::make_pair(edges[e].face, edges[e].index));
                     }
                 }
-                occluders.push_back(addOccluder(patches[best], *aContext.storage));
             }
         }
 
-        /** @brief The occluder of a patch: a fan of triangles over its polygon, kept in the storage, whose silhouette is the
-        boundary of the polygon.*/
-        static VisibilityOccluderCandidate addOccluder(const VisibilityOccluderPatch& aPatch, VisibilityOrderingStorage& aStorage)
+        // the order a large occluder was chosen in
+        size_t getRank(const VisibilityOccluderCandidate& anOccluder) const
         {
-            const size_t n = aPatch.polygon.size();
-            aStorage.vertices.push_back(std::unique_ptr<std::vector<MathVector3f>>(new std::vector<MathVector3f>()));
-            std::vector<MathVector3f>& vertices = *aStorage.vertices.back();
-            for (const MathVector3d& p : aPatch.polygon)
-            {
-                vertices.push_back(MathVector3f(float(p.x), float(p.y), float(p.z)));
-            }
-            aStorage.faces.push_back(std::unique_ptr<std::vector<SilhouetteMeshFace>>(new std::vector<SilhouetteMeshFace>()));
-            std::vector<SilhouetteMeshFace>& faces = *aStorage.faces.back();
-            for (size_t k = 1; k + 1 < n; k++)
-            {
-                SilhouetteMeshFace face(3);
-                face.setVertex(0, vertices.data());
-                face.setVertex(1, vertices.data() + k);
-                face.setVertex(2, vertices.data() + k + 1);
-                faces.push_back(face);
-            }
-            aStorage.silhouettes.push_back(std::unique_ptr<Silhouette>(new Silhouette(faces, aPatch.geometryId)));
-            Silhouette& silhouette = *aStorage.silhouettes.back();
-            // the edges of triangle k: 0 from vertex 0 to k, 1 from k to k + 1, 2 from k + 1 to 0: the boundary ones only
-            for (size_t k = 1; k + 1 < n; k++)
-            {
-                SilhouetteMeshFace* face = &faces[k - 1];
-                if (k == 1)
-                {
-                    silhouette.addEdge(face, 0, 0);
-                }
-                silhouette.addEdge(face, 1, 0);
-                if (k + 2 == n)
-                {
-                    silhouette.addEdge(face, 2, 0);
-                }
-            }
-            aStorage.patches.push_back(std::unique_ptr<std::vector<Silhouette*>>(new std::vector<Silhouette*>(1, &silhouette)));
-
-            MathVector3d minimum = aPatch.polygon[0], maximum = aPatch.polygon[0];
-            for (const MathVector3d& p : aPatch.polygon)
-            {
-                minimum = MathVector3d(std::min(minimum.x, p.x), std::min(minimum.y, p.y), std::min(minimum.z, p.z));
-                maximum = MathVector3d(std::max(maximum.x, p.x), std::max(maximum.y, p.y), std::max(maximum.z, p.z));
-            }
-            VisibilityOccluderCandidate candidate{ aPatch.geometryId, aStorage.patches.back().get(), (minimum + maximum) * 0.5, (maximum - minimum).getNorm() * 0.5 };
-            candidate.added = true;
-            return candidate;
+            auto rank = mRanks.find(anOccluder.key);
+            return rank == mRanks.end() ? size_t(-1) : rank->second;
         }
 
         const VisibilityOccluderOrdering* mWrapped;
         size_t mMinimumHidden;
         size_t mMaximumCount;
+        mutable std::map<size_t, size_t> mRanks; /**< @brief The order the large occluders were chosen in, by key (for the query being prepared)*/
     };
 }

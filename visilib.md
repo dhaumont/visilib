@@ -129,13 +129,20 @@ the set of cells:
 
 - `FaceShadow` / `cellAgainstFace`: a cell strictly inside the three edge planes of a triangle is wholly blocked by it
   (FACE_BLOCKS), strictly outside one is untouched (FACE_AVOIDS);
-- `isBlockedBySilhouette`: the representative line cast against one silhouette;
+- the occluders are silhouette patches (`buildOccluderCandidates`, one candidate per `Silhouette`, keyed by its index
+  in the query's list), never whole geometries: a pass subtracts one patch;
+- `isBlockedBySilhouette`: the representative line cast against the faces of the patch only
+  (`getSilhouetteFaces()`). A patch is bounded by every edge a query line can cross between it and the rest of its
+  mesh (potential silhouette edges, border edges), all in its pass, so a cell split by them meets it wholly or not
+  at all. Another patch of the same geometry is not cut into the cell yet and would answer wrongly;
 - `splitWithAllSilhouetteEdges` / `treatIntersectedPolytopes`: the cells the occluder intersects are split by its
   edges; children blocked or empty are dropped (`earlyBlocked`), a pass that blocked nothing is reverted;
 - at the end, each surviving cell is checked with `validateLeafPolytope` against the full scene, then
   `addVisibleCell`.
-- `largeOccluders` (this solver only): `visibility_large_occluders.h`, Charneau et al. 2007 §3.2.1: convex coplanar
-  patches that hide the most silhouette edges are added first, and the edges they hide are skipped.
+- `largeOccluders` (this solver only): `visibility_large_occluders.h`, Charneau et al. 2007 §3.2.1. The convex
+  coplanar pieces of each geometry are only the proof of hiding (`isHiddenFrom`); a piece whose faces all lie in one
+  silhouette patch (`patchOf`) credits that patch. The patches hiding the most edges are marked `large`, taken first
+  (in the order chosen), and the edges they hide are skipped in the other candidates. No synthetic occluder.
 
 ### 4.3 Monte Carlo
 
@@ -146,9 +153,18 @@ the set of cells:
 
 ### 5.1 Orderings
 
-`visibility_occluder_ordering.h`: GEOMETRY_ID, LIGHT_DISTANCE, BEAM_AXIS, APPARENT_SIZE, RANDOM (seeded), or a
-caller's (`customOccluderOrdering`). They order occluders and faces (the edges of a face stay together); the answer
-must not depend on them, only the work. The aperture finder follows them in `findNextEdge`.
+`visibility_occluder_ordering.h`: GEOMETRY_ID, LIGHT_DISTANCE, BEAM_AXIS, APPARENT_SIZE, RANDOM (seeded),
+RAY_SAMPLING, or a caller's (`customOccluderOrdering`). They order the silhouette patches and their faces (the edges
+of a face stay together); the answer must not depend on them, only the work. The aperture finder follows them in
+`findNextEdge` (static `mEdgeOrder`).
+
+- RAY_SAMPLING counts the sample rays per patch (`VisibilitySampleRays`, hits mapped to patches through
+  `findSilhouette`). The sequential solver picks the patch hit by the most live rays (`nextOccluder`), and adds the
+  representative lines of the surviving cells after each pass.
+- In the aperture finder it is per cell (`findNextCellEdge`): each cell holds its rays (`CellRay`), classified at
+  each split (on the hyperplane: both children); the next edge is the first active one of the patch hit by the most
+  rays of the cell, else the static order. A cell whose representative line is blocked adds it as a ray
+  (`Ordering rays added`). Point and directional lights keep the static order.
 
 ### 5.2 Minimum aperture (`exactMinimumAperture`, off by default)
 
@@ -162,7 +178,8 @@ optimization; a ray that already went through still answers visible).
 Charneau et al. 2007, Fig. 3: `MathGeometry::isEdgeRejectedByCell`. The generators of an edge (lines from the source
 and receiver vertices through its endpoints) all beyond one facet of the cell → no line of the cell meets the segment,
 the edge does not split it (`EDGE_CELL_REJECTED_COUNT`). `isEdgeInsidePolytope` is the older, weaker test still run
-first. Known cost: some arcs on SINGLE_TRIANGLE_03/04 with silhouettes on (accepted).
+first. Known cost: some arcs on SINGLE_TRIANGLE_03/04 with silhouettes on (accepted; not the collinear grouping
+fixed in d1d6314, which was another loss of arcs the rejection exposed).
 
 ## 6. Robustness
 
@@ -185,7 +202,10 @@ Pipeline: the solver runs without early stop; every certified visible cell goes 
 
 - `visibility_event_registry.h`: maps hyperplane indices to **features** (3D edges: LIGHT_EDGE, RECEIVER_EDGE,
   OCCLUDER_EDGE, with flat flag and face normals); collinear edges grouped; for directional/point lights, grouped by
-  their projection.
+  their projection. Collinearity (`isCollinear`): the four endpoints against the line through the two farthest apart,
+  1e-6 relative to that span. The pieces of one straight edge are off by float rounding: a split group lets a piece's
+  hyperplane clip its neighbours' events by that rounding, and their arcs are lost (a test relative to one short
+  piece made the groups depend on the registration order, hence on the ordering and the rejection).
 - Candidates: every subset of `cCommonFacetsForEdge` facets at each vertex of the cell. Each is read
   (`addEvent` → `addSegmentEvent`) as:
   - an edge of the receiver: no event;
@@ -239,7 +259,16 @@ Pipeline: the solver runs without early stop; every certified visible cell goes 
 
 ## 10. Known issues and open questions
 
-- SINGLE_TRIANGLE_03/04 planar checks (silhouettes on) report missing arcs since the Fig. 3 rejection (accepted).
+- SINGLE_TRIANGLE_03/04 planar checks (silhouettes on) report missing arcs since the Fig. 3 rejection (accepted;
+  still failing after d1d6314: 36 lines of ShadowDiscontinuityTest).
+- Cracked cubes symmetry, wide light (0.631), sequential with GEOMETRY_ID: since the patch candidates, one EEE arc
+  and a corner of one quadrant are lost (69 arcs instead of 74; ray sampling stays symmetric). Cause found: a cell
+  of the crack split by a patch whose pieces are all UNDEFINED (representative line outside the piece) is reverted
+  as if nothing were blocked; the cell left straddling the patch ends in a mixed leaf, and the leaf witness drops it.
+  Keeping the split for an undecided piece fixes the case but blows up the hidden objects scene; classifying the
+  piece with a `findLeafWitness` line instead loses more arcs (those lines graze the edges). Open.
+- degenerate_hairline_slot (SolverOrderingTest): ray sampling answers HIDDEN, expected VISIBLE; the same before the
+  patch candidates (527c7de), an order dependence of the slot_off_axis_01 family.
 - NOISY_CUBE arcs depended on the previous queries in the process; probably the silhouette cache collision (fixed in
   47c36e4), not re-verified.
 - The fallback of `isPotentialSilhouetteEdgeInternal` (sign of `plane.d` at the origin) is a heuristic.

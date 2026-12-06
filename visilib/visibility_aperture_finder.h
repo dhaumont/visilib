@@ -31,10 +31,12 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "plucker_polytope_complex.h"
 #include "plucker_polytope_splitter.h"
 #include "visibility_exact_query.h"
+#include "visibility_occluder_ordering.h"
 #include "silhouette.h"
 #include <fstream>
 #include <sstream>
 #include <map>
+#include <unordered_map>
 namespace visilib
 {
     template<class P>
@@ -57,12 +59,34 @@ namespace visilib
 
         VisibilityResult resolve();
     private:
-        VisibilityResult resolveInternal(VisibilityResult& aGlobalResult, PluckerPolytope<P>* aPolytope, const std::string& occlusionTreeNodeSymbol, const std::vector<Silhouette*>& anOccluders, const std::vector<P>& aPolytopeLines, int depth);
+        VisibilityResult resolveInternal(VisibilityResult& aGlobalResult, PluckerPolytope<P>* aPolytope, const std::string& occlusionTreeNodeSymbol, const std::vector<Silhouette*>& anOccluders, const std::vector<P>& aPolytopeLines, const std::vector<size_t>& aCellRays, int depth);
         void resize(size_t myInitiaLineCount, PluckerPolyhedron<P>* myPolyhedron, PluckerPolytope<P>* aPolytope);
+
+        /** @brief A sample ray, for the order cell by cell: the line, as a point of the space of the cells, and the keys of
+        the silhouette patches it hits.*/
+        struct CellRay
+        {
+            P line;
+            std::vector<size_t> patches;
+        };
+
+        /** @brief Prepare the order cell by cell (see VisibilityExactQuery_::isCellAdaptiveOrder): the sample rays as lines
+        of the space of the cells, all of them in the root, and the edges of each patch in the order of getEdgeOrder.
+        False when the query asks for the fixed order, or when the cells live in a space of rays (a point or a directional
+        light) a segment of the scene gives no point of: the fixed order is kept.*/
+        bool prepareCellOrder(std::vector<size_t>& someRootRays);
+
+        /** @brief The next edge to try in a cell, ordered cell by cell: the first active edge (in the order of getEdgeOrder)
+        of the patch most rays of the cell hit, ties to the patch coming first in that order; without a ray on a patch
+        with an active edge, the first active edge of that order.*/
+        bool findNextCellEdge(const std::vector<size_t>& someCellRays, size_t& anEdgeIndex, Silhouette*& aSilhouette);
 
         MathPluckerNormalization<P, S> mNormalization;
         bool mDetectApertureOnly;
         S mTolerance;
+        bool mCellOrder = false;                               /**< @brief Whether the edges are ordered cell by cell*/
+        std::vector<CellRay> mCellRays;                         /**< @brief The sample rays, by id, the added ones after the others*/
+        std::unordered_map<size_t, std::vector<size_t>> mEdgesOfPatch; /**< @brief The positions in getEdgeOrder of the edges of each patch*/
     };
 
     template<class P, class S>
@@ -79,13 +103,125 @@ namespace visilib
     {
         VisibilityResult myGlobalResult = HIDDEN;
 
-        resolveInternal(myGlobalResult, reinterpret_cast<PluckerPolytope<P>*>(VisibilitySolver<P, S>::mQuery->getComplex()->getRoot()), "*", std::vector<Silhouette*>(), std::vector<P>(), 0);
+        std::vector<size_t> myRootRays;
+        mCellOrder = prepareCellOrder(myRootRays);
+
+        resolveInternal(myGlobalResult, reinterpret_cast<PluckerPolytope<P>*>(VisibilitySolver<P, S>::mQuery->getComplex()->getRoot()), "*", std::vector<Silhouette*>(), std::vector<P>(), myRootRays, 0);
 
         return VisibilitySolver<P, S>::conclude(myGlobalResult);
     }
 
+    template <class P, class S>
+    bool VisibilityApertureFinder<P, S>::prepareCellOrder(std::vector<size_t>& someRootRays)
+    {
+        mCellRays.clear();
+        mEdgesOfPatch.clear();
+        someRootRays.clear();
+        VisibilityExactQuery_<P, S>* query = VisibilitySolver<P, S>::mQuery;
+        if constexpr (MathPluckerCellTraits<P>::cAllLinesReal)
+        {
+            return false;
+        }
+        else
+        {
+            const VisibilitySampleRays* samples = query->getApertureFinderSamples();
+            if (!query->isCellAdaptiveOrder() || samples == nullptr || query->getEdgeOrder().empty())
+            {
+                return false;
+            }
+            const std::vector<std::pair<Silhouette*, size_t>>& order = query->getEdgeOrder();
+            for (size_t position = 0; position < order.size(); position++)
+            {
+                mEdgesOfPatch[query->getSilhouetteIndex(order[position].first)].push_back(position);
+            }
+            // every line of the query is a line of the root: the rays are all there
+            for (const VisibilitySampleRays::Ray& ray : samples->getRays())
+            {
+                CellRay cellRay;
+                cellRay.line = mNormalization.normalizePoint(MathGeometry::createEdgeFromPoints<P>(ray.begin, ray.end));
+                cellRay.patches = ray.occluders;
+                someRootRays.push_back(mCellRays.size());
+                mCellRays.push_back(cellRay);
+            }
+            return true;
+        }
+    }
+
+    template <class P, class S>
+    bool VisibilityApertureFinder<P, S>::findNextCellEdge(const std::vector<size_t>& someCellRays, size_t& anEdgeIndex, Silhouette*& aSilhouette)
+    {
+        const std::vector<std::pair<Silhouette*, size_t>>& order = VisibilitySolver<P, S>::mQuery->getEdgeOrder();
+        // the position of the first active edge of a patch, the size of the order when it has none (read once per patch)
+        std::unordered_map<size_t, size_t> firstActive;
+        auto getFirstActive = [&](size_t aPatch)
+        {
+            auto known = firstActive.find(aPatch);
+            if (known != firstActive.end())
+            {
+                return known->second;
+            }
+            size_t first = order.size();
+            auto edges = mEdgesOfPatch.find(aPatch);
+            if (edges != mEdgesOfPatch.end())
+            {
+                for (size_t position : edges->second)
+                {
+                    if (order[position].first->getEdges()[order[position].second].mIsActive)
+                    {
+                        first = position;
+                        break;
+                    }
+                }
+            }
+            firstActive[aPatch] = first;
+            return first;
+        };
+
+        std::unordered_map<size_t, size_t> counts;
+        for (size_t id : someCellRays)
+        {
+            for (size_t patch : mCellRays[id].patches)
+            {
+                if (getFirstActive(patch) < order.size())
+                {
+                    counts[patch]++;
+                }
+            }
+        }
+        size_t best = order.size();
+        size_t bestCount = 0;
+        for (const auto& count : counts)
+        {
+            const size_t first = getFirstActive(count.first);
+            if (count.second > bestCount || (count.second == bestCount && first < best))
+            {
+                best = first;
+                bestCount = count.second;
+            }
+        }
+        if (best == order.size())
+        {
+            // no ray of the cell on a patch left to try: the fixed order
+            for (size_t position = 0; position < order.size(); position++)
+            {
+                if (order[position].first->getEdges()[order[position].second].mIsActive)
+                {
+                    best = position;
+                    break;
+                }
+            }
+        }
+        if (best == order.size())
+        {
+            return false;
+        }
+        aSilhouette = order[best].first;
+        anEdgeIndex = order[best].second;
+        return true;
+    }
+
     template<class P, class S>
-    VisibilityResult VisibilityApertureFinder<P, S>::resolveInternal(VisibilityResult& aGlobalResult, PluckerPolytope<P>* aPolytope, const std::string& occlusionTreeNodeSymbol, const std::vector<Silhouette*>& anOccluders, const std::vector<P>& aPolytopeLines, int aDepth)
+    VisibilityResult VisibilityApertureFinder<P, S>::resolveInternal(VisibilityResult& aGlobalResult, PluckerPolytope<P>* aPolytope, const std::string& occlusionTreeNodeSymbol, const std::vector<Silhouette*>& anOccluders, const std::vector<P>& aPolytopeLines, const std::vector<size_t>& aCellRays, int aDepth)
     {
         PluckerPolyhedron<P>* myPolyhedron = reinterpret_cast<PluckerPolyhedron<P>*> (VisibilitySolver<P, S>::mQuery->getComplex()->getPolyhedron());
         size_t myInitiaLineCount = myPolyhedron->getLinesCount();
@@ -129,9 +265,31 @@ namespace visilib
         bool hasRay = false;
         std::vector<Silhouette*> myOccluders = anOccluders;
         std::vector<P> polytopeLines = aPolytopeLines;
+        std::vector<size_t> myCellRays = aCellRays;
         if (myOccluders.empty())
         {
             int result = VisibilitySolver<P, S>::mQuery->collectAllOccluders(aPolytope, myPolyhedron, myOccluders, polytopeLines);
+            /* Ordered cell by cell, the line cast for the cell is a sample like the others: it lies in the cell, and the
+            patches it met are the ones the cell still has to be cut by. */
+            if (mCellOrder && result == 1 && !polytopeLines.empty())
+            {
+                CellRay cellRay;
+                cellRay.line = polytopeLines[0];
+                for (Silhouette* occluder : myOccluders)
+                {
+                    const size_t key = VisibilitySolver<P, S>::mQuery->getSilhouetteIndex(occluder);
+                    if (key != cNoOccluderKey && std::find(cellRay.patches.begin(), cellRay.patches.end(), key) == cellRay.patches.end())
+                    {
+                        cellRay.patches.push_back(key);
+                    }
+                }
+                if (!cellRay.patches.empty())
+                {
+                    myCellRays.push_back(mCellRays.size());
+                    mCellRays.push_back(cellRay);
+                    VisibilitySolver<P, S>::mQuery->getStatistic()->inc(ORDERING_RAY_ADDED_COUNT);
+                }
+            }
             if (result == -1)
             {
 #ifdef OUTPUT_DEBUG_FILE
@@ -224,7 +382,8 @@ namespace visilib
         };
 
         // a candidate edge: the polytope is split with its hyperplane
-        while ((hasEdge = VisibilitySolver<P, S>::mQuery->findNextEdge(mySilhouetteEdgeIndex, mySilhouette, aPolytope, occlusionTreeNodeSymbol)))
+        while ((hasEdge = mCellOrder ? findNextCellEdge(myCellRays, mySilhouetteEdgeIndex, mySilhouette)
+                                     : VisibilitySolver<P, S>::mQuery->findNextEdge(mySilhouetteEdgeIndex, mySilhouette, aPolytope, occlusionTreeNodeSymbol)))
         {
             SilhouetteEdge& myVisibilitySilhouetteEdge = mySilhouette->getEdge(mySilhouetteEdgeIndex);
             SilhouetteMeshFace* face = myVisibilitySilhouetteEdge.mFace;
@@ -325,6 +484,7 @@ namespace visilib
                 std::vector <PluckerPolytope<P>*> myPolytopes;
                 std::vector <std::string> postFix;
                 std::vector<bool> reuseOccluders;
+                std::vector<std::vector<size_t>> myChildRays; // ordered cell by cell: the rays each child holds
 
                 if (myResult == ON_BOTH_SIDES)
                 {
@@ -345,6 +505,25 @@ namespace visilib
                     reuseOccluders.push_back(canReuse && position != ON_NEGATIVE_SIDE);
                     myPolytopes.push_back(myPolytopeRight);
                     postFix.push_back("R");
+
+                    /* The rays of the cell, shared out by the side of the hyperplane they lie on (the left child is its
+                    negative side); a ray on the hyperplane goes to both. */
+                    myChildRays.resize(2);
+                    if (mCellOrder)
+                    {
+                        for (size_t id : myCellRays)
+                        {
+                            const GeometryPositionType side = MathPredicates::getVertexPlaneRelativePosition(myHyperplane, mCellRays[id].line, mTolerance);
+                            if (side != ON_POSITIVE_SIDE)
+                            {
+                                myChildRays[0].push_back(id);
+                            }
+                            if (side != ON_NEGATIVE_SIDE)
+                            {
+                                myChildRays[1].push_back(id);
+                            }
+                        }
+                    }
                 }
                 else
                 {
@@ -402,11 +581,11 @@ namespace visilib
 
                     if (reuseOccluders[i])
                     {
-                        result = resolveInternal(aGlobalResult, myPolytopes[i], ss.str(), myOccluders, polytopeLines, aDepth + 1);
+                        result = resolveInternal(aGlobalResult, myPolytopes[i], ss.str(), myOccluders, polytopeLines, myChildRays[i], aDepth + 1);
                     }
                     else
                     {
-                        result = resolveInternal(aGlobalResult, myPolytopes[i], ss.str(), std::vector<Silhouette*>(), std::vector<P>(), aDepth + 1);
+                        result = resolveInternal(aGlobalResult, myPolytopes[i], ss.str(), std::vector<Silhouette*>(), std::vector<P>(), myChildRays[i], aDepth + 1);
                     }
                     if (result == FAILURE)
                     {

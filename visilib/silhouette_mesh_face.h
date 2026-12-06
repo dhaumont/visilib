@@ -111,6 +111,12 @@ namespace visilib
             return mFaceIndex;
         }
 
+        /** @brief Set the index of the face in its mesh (setGeometry sets it for the faces of a scene).*/
+        void setFaceIndex(size_t aFace)
+        {
+            mFaceIndex = aFace;
+        }
+
         /** @brief Return a 2D segment joining the two vertices of an edge  */
 
         MathVector2i getEdge(size_t i) const
