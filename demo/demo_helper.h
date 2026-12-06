@@ -134,6 +134,10 @@ namespace visilibDemo
             DEGENERATE_LIGHT_ON_EDGE_LINE,
             DEGENERATE_HOMOTHETIC_CUBES,
             DEGENERATE_EXACT_REGULUS,
+            /* A saguaro, demo/data/cactus.obj written by demo/data/generate_cactus.py: a ribbed trunk, two
+            elbowed arms and spines along the rib crests. A model, but placed after the scenes above for
+            the same reason, the case files store the scene as its index. */
+            MODEL_CACTUS,
             COUNT
         };
 

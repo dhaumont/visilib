@@ -556,21 +556,21 @@ HelperTriangleMeshContainer* DemoHelper::createScene(DemoConfiguration::SCENE_TY
 
         case DemoConfiguration::DEGENERATE_SPIKE:
         {
-            /* A ball with thirty thorns stuck in it, a small cactus, centered on the view axis. Every
-            thorn is a thin tetrahedron whose apex is the center of the ball, so the three long
-            edges of all of them run through that one point and the point is where the sight lines
-            are densest: the facets they cut are the facets of the lines through a point, a plane
+            /* A ball with thirty spikes standing out of it, a virus or a small cactus, centered on the
+            view axis. Every spike is a thin tetrahedron whose apex is the center of the ball, so the
+            three long edges of all of them run through that one point and the point is where the sight
+            lines are densest: the facets they cut are the facets of the lines through a point, a plane
             lying on the Klein quadric, and the sight line down the axis itself, which goes through
-            that point, answers all of them at once. The thorns stand out in five rings of six, two
+            that point, answers all of them at once. The spikes stand out in five rings of six, two
             rings about each pole and one about the equator, so that the polar ones point almost down
-            the axis and their tips nearly touch it, and each ring is turned half a step from the one
-            before. A thorn is four thousandths thick at its base for a tenth of length, and shorter
-            than the radius of the ball it grows from, so it reads as a thorn rather than as an arm:
-            its three edges are a cluster of nearly identical facets, and the ninety of them a family
-            that no tolerance sets apart from another. */
+            the axis, and each ring is turned half a step from the one before. A spike reaches twice the
+            radius of the ball: the half inside it is hidden, the half outside widens from one hundredth
+            at the surface to two at the tip, the club of a virus spike. Its three edges are a cluster
+            of nearly identical facets, and the ninety of them a family that no tolerance sets apart
+            from another. */
             const float ballRadius = 0.15f;
-            const float needleLength = 0.10f;
-            const float needleRadius = 0.004f;
+            const float needleLength = 0.30f;
+            const float needleRadius = 0.02f;
             const float rings[5] = { 0.3f, 0.75f, (float)M_PI_2, (float)M_PI - 0.75f, (float)M_PI - 0.3f };
 
             HelperTriangleMesh* ball = HelperSyntheticMeshBuilder::generateSphere(1);
@@ -796,6 +796,7 @@ HelperTriangleMeshContainer* DemoHelper::createScene(DemoConfiguration::SCENE_TY
         case DemoConfiguration::MODEL_SPHERE_WITH_HOLES:
         case DemoConfiguration::MODEL_SPHERE_WITH_HOLES2:
         case DemoConfiguration::MODEL_TENNIS_RACKET:
+        case DemoConfiguration::MODEL_CACTUS:
         {
             /* The models shipped in demo/data, each one read as it stands and brought to the unit
             box by the rescale below, so that whatever units a file was written in, the thing set
@@ -1508,7 +1509,7 @@ const char* DemoConfiguration::sceneName(SCENE_TYPE scene)
         "MODEL_SMALL", "MODEL_SPHERE_WITH_HOLES", "MODEL_SPHERE_WITH_HOLES2", "MODEL_TENNIS_RACKET",
         "DEGENERATE_FOUR_PILLARS", "DEGENERATE_COMMON_TRANSVERSAL", "DEGENERATE_DIAGONAL_CUBES",
         "DEGENERATE_COPLANAR_CHECKERBOARD", "DEGENERATE_LIGHT_ON_EDGE_LINE", "DEGENERATE_HOMOTHETIC_CUBES",
-        "DEGENERATE_EXACT_REGULUS"
+        "DEGENERATE_EXACT_REGULUS", "MODEL_CACTUS"
     };
 
     const size_t count = sizeof(names) / sizeof(names[0]);
@@ -1531,6 +1532,10 @@ const char* DemoConfiguration::modelName(SCENE_TYPE scene)
     const size_t first = MODEL_ABACUS;
     const size_t count = sizeof(files) / sizeof(files[0]);
     static_assert(static_cast<size_t>(MODEL_TENNIS_RACKET - MODEL_ABACUS) + 1 == count, "one file per model scene");
+
+    // the model added after the block, at the end of SCENE_TYPE
+    if (scene == MODEL_CACTUS)
+        return "cactus.obj";
 
     return scene >= 0 && static_cast<size_t>(scene) >= first
         && static_cast<size_t>(scene) < first + count ? files[static_cast<size_t>(scene) - first] : "";
