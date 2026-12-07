@@ -1216,7 +1216,7 @@ namespace visilib
             castSampleRay(aBegin, anEnd, someHits);
         };
         aContext.patchOf = [this](const SilhouetteMeshFace* aFace) { return getPatchOf(aFace); };
-        // the lines of the initial sampling are drawn with the sampling lines of Monte Carlo
+        // the lines of the initial sampling, and those added during the query, are drawn with the sampling lines of Monte Carlo
         aContext.showSamplingLine = nullptr;
         if (mDebugger != nullptr)
         {

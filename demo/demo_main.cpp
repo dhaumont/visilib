@@ -607,7 +607,7 @@ namespace visilibDemo
             modeChanged |= ImGui::RadioButton("Shadow discontinuity", &mode, DemoConfiguration::SHADOW_DISCONTINUITY);
             if (modeChanged && mode != int(c.mode))
             {
-                c.mode = DemoConfiguration::Mode(mode);
+                c.setMode(DemoConfiguration::Mode(mode));
                 active_source = 0;
                 resetView();
                 initScene(c.sceneIndex);
@@ -642,8 +642,8 @@ namespace visilibDemo
             {
                 if (c.monteCarlo && !(c.minimumApertureSize > 0.0))
                     c.minimumApertureSize = 0.01;
-                // the lines Monte Carlo casts are its sampling lines: shown while it is on
-                c.display.samplingLines = c.monteCarlo;
+                // the lines Monte Carlo casts are its sampling lines: shown while it is on, then back to the mode's default
+                c.display.samplingLines = c.monteCarlo || DemoConfiguration::defaultsFor(c.mode).display.samplingLines;
                 forceDisplay = true;
             }
             if (c.monteCarlo)

@@ -1080,9 +1080,32 @@ bool DemoConfiguration::isPencilChoiceAvailable() const
     return (vertexCount0 == 1) != (vertexCount1 == 1);
 }
 
+DemoConfiguration DemoConfiguration::defaultsFor(Mode aMode)
+{
+    DemoConfiguration d;
+    d.mode = aMode;
+    if (aMode == SHADOW_DISCONTINUITY)
+    {
+        d.solverType = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
+        d.enlargedReceiver = true;
+        d.display.stabbingLines = false;
+    }
+    return d;
+}
+
+void DemoConfiguration::setMode(Mode aMode)
+{
+    const DemoConfiguration d = defaultsFor(aMode);
+    mode = aMode;
+    solverType = d.solverType;
+    enlargedReceiver = d.enlargedReceiver;
+    display.samplingLines = d.display.samplingLines;
+    display.stabbingLines = d.display.stabbingLines;
+}
+
 void DemoConfiguration::resetSection(Section section)
 {
-    const DemoConfiguration d;
+    const DemoConfiguration d = defaultsFor(mode);
     switch (section)
     {
     case SECTION_SCENE:
@@ -1547,8 +1570,7 @@ std::string DemoConfiguration::caseFileName() const
 {
     /* The mode and the scene, then one segment per setting that differs from the default of a configuration of the
     same mode: the name stays short, and two different setups still never share it. */
-    DemoConfiguration d;
-    d.mode = mode;
+    const DemoConfiguration d = defaultsFor(mode);
 
     std::ostringstream file;
     file << (mode == SHADOW_DISCONTINUITY ? "shadow" : "region") << "__" << tolowerCopy(sceneName(sceneIndex));
@@ -1582,7 +1604,7 @@ std::string DemoConfiguration::caseFileName() const
         segment(vertexCount1 != d.vertexCount1 || scaling1 != d.scaling1 || receiverRotation != d.receiverRotation,
             "rc", pair(pair(std::to_string(vertexCount1), fileNameTag(scaling1)), fileNameTag(receiverRotation)));
         segment(occluderHeight != d.occluderHeight, "oh", fileNameTag(occluderHeight));
-        segment(enlargedReceiver != d.enlargedReceiver, "enl", "1");
+        segment(enlargedReceiver != d.enlargedReceiver, "enl", enlargedReceiver ? "1" : "0");
         segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));
     }
 

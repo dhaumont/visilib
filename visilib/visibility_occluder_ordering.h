@@ -541,6 +541,11 @@ namespace visilib
             {
                 return;
             }
+            // drawn with the lines of the initial sampling
+            if (aContext.showSamplingLine)
+            {
+                aContext.showSamplingLine(aBegin, anEnd);
+            }
             VisibilitySampleHits hits;
             aContext.castRay(aBegin, anEnd, hits);
             if (aContext.storage->samples->add(aBegin, anEnd, hits) && aContext.statistic != nullptr)

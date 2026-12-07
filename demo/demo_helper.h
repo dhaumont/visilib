@@ -35,7 +35,7 @@ namespace visilibDemo
         bool axes = true;                     /* the x, y and z axes from the origin, in red, green and blue */
         bool removedEdges = true;             /* the occluder edges the solver split with */
         bool removedTriangles = true;         /* the occluder triangles the solver processed */
-        bool stabbingLines = false;           /* the stabbing lines of the visible cells */
+        bool stabbingLines = true;            /* the stabbing lines of the visible cells (off by default in the shadow mode, see DemoConfiguration::defaultsFor) */
         bool extremalStabbingLines = false;   /* the extremal stabbing lines of the visible cells */
         bool samplingLines = false;           /* the lines cast to collect the occluders */
         /* Which of the shadow discontinuities are drawn, by their event and by what they separate: an arc is drawn
@@ -314,6 +314,14 @@ namespace visilibDemo
             SECTION_ADVANCED
         };
         void resetSection(Section section);
+
+        /* The defaults of a mode: those of the members, which are the region mode's, except that the shadow mode runs
+        the sequential solver on the enlarged receiver, and hides the stabbing lines.
+        Reset, the case file names and the switch of the mode read them. */
+        static DemoConfiguration defaultsFor(Mode aMode);
+
+        /* Switch to aMode, with its defaults for the solver, the receiver and the solver traces shown. */
+        void setMode(Mode aMode);
 
         static const char* modeName(Mode aMode);
 
