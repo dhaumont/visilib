@@ -155,6 +155,7 @@ namespace visilibDemo
         VisibilityExactQueryConfiguration::OccluderOrderingType occluderOrdering = VisibilityExactQueryConfiguration::RAY_SAMPLING_ORDERING; // the sequential solver
         bool largeOccluders = false; // the sequential solver: the occluders hiding the most silhouette edges first
         int orderingRayCount = 200; // RAY_SAMPLING_ORDERING: the sample rays cast before the query
+        int measureSamples = 256; // shadow mode: the quadrature points of the visibility measure (see VisibilityLineMeasure)
 
         static const char* normalizationName(NormalizationType aType)
         {

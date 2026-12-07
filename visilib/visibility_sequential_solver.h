@@ -740,6 +740,10 @@ namespace visilib
                     }
                     else
                     {
+                        if (smallLeft)
+                        {
+                            VisibilitySolver<P, S>::mQuery->onCellHidden(myPolytopeLeft, myPolyhedron);
+                        }
                         delete myPolytopeLeft;
                         myPolytopeLeft = nullptr;
                     }
@@ -758,6 +762,10 @@ namespace visilib
                     }
                     else
                     {
+                        if (smallRight)
+                        {
+                            VisibilitySolver<P, S>::mQuery->onCellHidden(myPolytopeRight, myPolyhedron);
+                        }
                         delete myPolytopeRight;
                         myPolytopeRight = nullptr;
                     }
@@ -815,6 +823,7 @@ namespace visilib
                         {
                             V_TRACE("polytope at slot " << workingArray[i] << " lies in the shadow of one face: blocked");
                             VisibilitySolver<P, S>::mQuery->getStatistic()->inc(POLYTOPE_SHADOW_BLOCKED_COUNT);
+                            VisibilitySolver<P, S>::mQuery->onCellHidden(myPolytopeToSplit, myPolyhedron);
                             toDelete.insert(myPolytopeToSplit);
                             complex->setPolytope(workingArray[i], NULL);
                             workingArray[i] = -1;
@@ -859,6 +868,7 @@ namespace visilib
             else if (position == BLOCKED)
             {
                 V_TRACE("classifyRelativeToSilhouette is blocked: delete " << myPolytopeToClassify << " at " << polytopeIndex);
+                VisibilitySolver<P, S>::mQuery->onCellHidden(myPolytopeToClassify, myPolyhedron);
                 delete myPolytopeToClassify;
                 complex->setPolytope(polytopeIndex, NULL);
             }
@@ -947,6 +957,7 @@ namespace visilib
                 {
                     V_TRACE(myPolytopeToBlock << " isBlocked");
                     V_TRACE("toDelete.insert: " << myPolytopeToBlock << " at index " << workingArray[i]);
+                    VisibilitySolver<P, S>::mQuery->onCellHidden(myPolytopeToBlock, myPolyhedron);
                     toDelete.insert(myPolytopeToBlock);
                     atLeastOneNewPolytopeIsBlocked = true;
                     complex->setPolytope(myPolytopeToBlockIndex, NULL);
@@ -1148,6 +1159,7 @@ namespace visilib
                     if (myPolytope != nullptr && isBlockedBySilhouette(myPolytope, myPolyhedron, mySilhouette) == BLOCKED)
                     {
                         V_TRACE("polytope " << myPolytope << " blocked by empty-edge silhouette: delete");
+                        VisibilitySolver<P, S>::mQuery->onCellHidden(myPolytope, myPolyhedron);
                         delete myPolytope;
                         complex->setPolytope(polytopeIndex, nullptr);
                     }
@@ -1210,11 +1222,23 @@ namespace visilib
             /* A cell no silhouette proved blocked is not yet a sight line. The patches only carry the faces the
             silhouette kept, and an occluder that is not closed has faces no silhouette edge bounds: a line can
             cross one of them and still miss every patch. The scene is asked, in full, before it is called visible. */
-            if (mOptimisedRepresentativeLine
-                && VisibilitySolver<P, S>::mQuery->validateLeafPolytope(myPolytope, myPolyhedron) != 1)
+            if (mOptimisedRepresentativeLine)
             {
-                V_TRACE(myPolytope << " survives the silhouettes but its line is not a sight line");
-                continue;
+                const int validation = VisibilitySolver<P, S>::mQuery->validateLeafPolytope(myPolytope, myPolyhedron);
+                if (validation != 1)
+                {
+                    V_TRACE(myPolytope << " survives the silhouettes but its line is not a sight line");
+                    // hidden (its line hits the scene), or undecided (no line of it was a witness)
+                    if (validation == 0)
+                    {
+                        VisibilitySolver<P, S>::mQuery->onCellHidden(myPolytope, myPolyhedron);
+                    }
+                    else
+                    {
+                        VisibilitySolver<P, S>::mQuery->onCellUndecided(myPolytope, myPolyhedron);
+                    }
+                    continue;
+                }
             }
 
             VisibilitySolver<P, S>::extractStabbingLines(myPolyhedron, myPolytope, mTolerance);

@@ -257,6 +257,7 @@ namespace visilib
 #ifdef OUTPUT_DEBUG_FILE
             V_LOG(debugOutput, "RESULT HIDDEN: polytope does not contains real line", occlusionTreeNodeSymbol);
 #endif
+            VisibilitySolver<P, S>::mQuery->onCellHidden(aPolytope, myPolyhedron);
             return HIDDEN;
         }
 
@@ -297,6 +298,8 @@ namespace visilib
 #endif
                 if (!VisibilitySolver<P, S>::mQuery->isComputingShadowDiscontinuities())
                 {
+                    // given up without a line of it: neither seen visible nor hidden
+                    VisibilitySolver<P, S>::mQuery->onCellUndecided(aPolytope, myPolyhedron);
                     return HIDDEN;
                 }
                 /* No line of the cell could be cast, which says nothing of the lines it holds: the shadow
@@ -334,6 +337,7 @@ namespace visilib
 #ifdef OUTPUT_DEBUG_FILE
             V_LOG(debugOutput, "RESULT HIDDEN: cell smaller than the minimum aperture", occlusionTreeNodeSymbol);
 #endif
+            VisibilitySolver<P, S>::mQuery->onCellHidden(aPolytope, myPolyhedron);
             return HIDDEN;
         }
 
@@ -344,6 +348,7 @@ namespace visilib
 #ifdef OUTPUT_DEBUG_FILE
             V_LOG(debugOutput, "COUNT: IS OCCLUDED", occlusionTreeNodeSymbol);
 #endif
+            VisibilitySolver<P, S>::mQuery->onCellHidden(aPolytope, myPolyhedron);
             return HIDDEN;
         }
         else
@@ -552,6 +557,7 @@ namespace visilib
                         if (VisibilitySolver<P, S>::mQuery->isOccluded(aPolytope, myPolyhedron, myOccluders, polytopeLines))
                         {
                             restoreEdges();
+                            VisibilitySolver<P, S>::mQuery->onCellHidden(aPolytope, myPolyhedron);
                             return HIDDEN;
                         }
                     }
@@ -661,6 +667,15 @@ namespace visilib
 #ifdef OUTPUT_DEBUG_FILE
                     V_LOG(debugOutput, "LEAF REJECTED", occlusionTreeNodeSymbol);
 #endif
+                    // hidden (its line hits the scene), or undecided (no line of it was a witness)
+                    if (leafResult == 0)
+                    {
+                        VisibilitySolver<P, S>::mQuery->onCellHidden(aPolytope, myPolyhedron);
+                    }
+                    else
+                    {
+                        VisibilitySolver<P, S>::mQuery->onCellUndecided(aPolytope, myPolyhedron);
+                    }
                 }
             }
         }

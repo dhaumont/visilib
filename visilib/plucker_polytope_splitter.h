@@ -462,6 +462,8 @@ namespace visilib
         //V_ASSERT(aLeft->isValid(aPolyhedron, normalization.isUnitNorm(), tolerance));
         //V_ASSERT(aRight->isValid(aPolyhedron, normalization.isUnitNorm(), tolerance));
 
+        aLeft->inheritSplitPlanes(aPolytope, aPlaneID);
+        aRight->inheritSplitPlanes(aPolytope, aPlaneID);
         return ON_BOTH_SIDES;
     }
 }

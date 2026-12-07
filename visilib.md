@@ -235,6 +235,35 @@ Pipeline: the solver runs without early stop; every certified visible cell goes 
   thread (cells keep their traces, `PluckerPolytope::getShadowTraces`).
 - Demo display: `demo/demo_helper.h` `isShown` groups EE_COPLANAR with EEE, every other kind with VE.
 
+### 7.1 Visibility measure (`computeVisibilityMeasure`, off by default; the demo sets it in shadow mode)
+
+- The visible share of the lines from the light to the receiver, under the line measure
+  dG = cos θ0 cos θ1 / r² dA0 dA1 (the form-factor kernel): visible form factor over unoccluded form factor.
+  Point light: solid angle; directional light: area on the receiver. Segment lights are not measured.
+- `visibility_line_measure.h`, `VisibilityLineMeasure`. It starts from the measure of the initial cell and subtracts
+  each cell when a solver drops it: `VisibilityExactQuery::onCellHidden` / `onCellUndecided`, called at every place
+  the aperture finder and the sequential solver conclude HIDDEN or delete a blocked cell (and at the leaf validation:
+  0 hidden, -1 undecided). It is published to the debugger after each subtraction (live, decreasing).
+- One cell: a line x0→x1 is (x1−x0, x0×x1), and a facet (D, L, sign) holds it when sign·((x1−x0)·L + (x0×x1)·D) < 0.
+  With one endpoint fixed the constraint is affine in the other, so the slice of the cell through a quadrature point
+  q is the other polygon clipped by half-planes (Sutherland–Hodgman), and its inner integral is exact (Lambert's
+  contour formula). The outer integral is a fixed quadrature on the smaller polygon (`visibilityMeasureSamples`,
+  default 256). The points are the same for every cell, so the slices partition exactly at each q: the only error is
+  the quadrature of a continuous function.
+- **The facets of a cell:** the vertex-tight facets (`getCellFacets` without candidates) bound more than the cell
+  (planes that cut an ancestor leave every vertex strictly on one side); using them over-subtracts (+8% on the hand).
+  The splitter records the split planes of the ancestors (`PluckerPolytope::getSplitPlanes`); the measure takes those,
+  the facets of the initial cell and the cell's own as candidates. A candidate of sign 0 is ignored when its form
+  vanishes on the whole polygon (an occluder edge parallel to a directional light holds every ray), else the cell is
+  flat (measure 0).
+- With the measure on, `isOccluded` is strict (as for the shadow discontinuities): the loose reading of the plain
+  queries drops cells whose lines are visible (the aperture finder lost all 22% of occlusion fusion).
+- Checks (scratch replay, brute force ray casting with the same weights): triangle 93.83% vs 93.87, occlusion fusion
+  22.14 vs 22.24, hand 57.22 vs 57.24 (σ ≈ 0.1%); visible leaves + hidden + undecided = 100% to 1e-4 on both solvers.
+  Cost: occlusion fusion AF 0.36 → 0.81 s, hand SEQ 7.4 → 9.9 s, hand AF 19.6 → 23 s.
+- The Monte Carlo solver's sampling-line ratio is not the same measure for a directional light (96% vs 53% on the
+  triangle, where brute force gives 53.5%).
+
 ## 8. Demo, tests, case files
 
 - Demo: `demo/demo_main.cpp` (ImGui/GLUT), scenes in `demo/demo_helper.cpp` (`createLightingScene`,
@@ -280,5 +309,11 @@ Pipeline: the solver runs without early stop; every certified visible cell goes 
 - The fallback of `isPotentialSilhouetteEdgeInternal` (sign of `plane.d` at the origin) is a heuristic.
 - `findLeafWitness` still finds no witness for many thin leaves (about 200 asked, 30 decided on the wide-light cracked
   cubes); their visibility stays undecided (dropped).
+- Visibility measure on degenerate_cube_grid (directional light along the cube edges): the measured cells do not add
+  up (split children lose or gain measure, sums 63–110%), against 28.7% by brute force. The occluder edges parallel to
+  the light give planes that hold all rays up to float rounding (gradients ~3e-8), and the cells cut by them are not a
+  consistent partition in double. Open.
+- The aperture finder in shadow mode on birch01 (point light) is not deterministic (split counts vary from run to run,
+  pointer ordering?): it either times out or ends with 39.8% visible against 73.9% (sequential solver and brute force).
 - EE_COPLANAR keeps only the pencil through the crossing point; the other component (lines through the meeting
   point of the pair, at infinity for parallel edges) is ignored.

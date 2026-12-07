@@ -36,6 +36,7 @@ space are caught in a circle of includes otherwise. */
 #include "shadow_containment.h"
 #include "visibility_occluder_ordering.h"
 #include "visibility_large_occluders.h"
+#include "visibility_line_measure.h"
 #include <array>
 
 #include "math_plucker_parallel_6.h"
@@ -2065,4 +2066,104 @@ bool MathPluckerPerspectiveTest(std::string& )
     std::cout << "MathPluckerPerspectiveTest SUCCESS" << std::endl;
 
     return true;
+}
+
+/* The measure of the lines through two polygons (VisibilityLineMeasure): the form factor of two facing squares against its
+closed form, the measures of the cells a hyperplane and two cut the lines into adding up to the whole, and the solid angle and
+the area of the point and the directional lights. */
+bool MathLineMeasureTest(std::string&)
+{
+#define MEASURE_CHECK(condition) if (!(condition)) { std::cout << "Error in line " << __LINE__ << ": " #condition << std::endl; return false; }
+	typedef VisibilityLineMeasure Measure;
+	auto square = [](double z, double side)
+	{
+		const double h = 0.5 * side;
+		return GeometryConvexPolygon(std::vector<MathVector3d>{ MathVector3d(-h, -h, z), MathVector3d(h, -h, z), MathVector3d(h, h, z), MathVector3d(-h, h, z) });
+	};
+	const GeometryConvexPolygon source = square(1.0, 1.0);
+	const GeometryConvexPolygon receiver = square(0.0, 1.0);
+
+	// two parallel unit squares one apart: F = 2/(pi X Y) [ln sqrt((1+X^2)(1+Y^2)/(1+X^2+Y^2)) + X sqrt(1+Y^2) atan(X/sqrt(1+Y^2)) + Y sqrt(1+X^2) atan(Y/sqrt(1+X^2)) - X atan X - Y atan Y]
+	const double X = 1.0, Y = 1.0;
+	const double expected = 2.0 / (M_PI * X * Y) * (std::log(std::sqrt((1 + X * X) * (1 + Y * Y) / (1 + X * X + Y * Y)))
+		+ X * std::sqrt(1 + Y * Y) * std::atan(X / std::sqrt(1 + Y * Y)) + Y * std::sqrt(1 + X * X) * std::atan(Y / std::sqrt(1 + X * X))
+		- X * std::atan(X) - Y * std::atan(Y));
+	for (size_t samples : { size_t(256), size_t(4096) })
+	{
+		Measure measure;
+		measure.init(Measure::AREA, source, receiver, MathVector3d(0, 0, -1), samples);
+		MEASURE_CHECK(measure.isValid());
+		// the quadrature sums the form factors from its points: the area of the square times its form factor
+		const double formFactor = measure.getTotal() / 1.0;
+		std::cout << "  facing squares, " << measure.getSampleCount() << " points: form factor " << formFactor << ", closed form " << expected << std::endl;
+		MEASURE_CHECK(std::fabs(formFactor - expected) < (samples < 1000 ? 5e-3 : 1e-3) * expected);
+		MEASURE_CHECK(std::fabs(measure.getVisiblePercentage() - 100.0) < 1e-9);
+	}
+
+	// a hyperplane between the squares, the line of an edge: its two sides add up to every line
+	auto facetOf = [](const MathVector3d& a, const MathVector3d& b, double sign)
+	{
+		Measure::Facet facet;
+		facet.direction = b - a;
+		facet.location = MathVector3d::cross(a, b);
+		facet.sign = sign;
+		return facet;
+	};
+	{
+		Measure measure;
+		measure.init(Measure::AREA, source, receiver, MathVector3d(0, 0, -1), 256);
+		const MathVector3d a(-0.2, -1.0, 0.5), b(0.3, 1.0, 0.5), c(-1.0, 0.1, 0.4), d(1.0, -0.3, 0.6);
+		double sides = 0.0;
+		double quarters = 0.0;
+		for (double s : { 1.0, -1.0 })
+		{
+			const double side = measure.measure({ facetOf(a, b, s) });
+			MEASURE_CHECK(side > 0.0);
+			sides += side;
+			for (double t : { 1.0, -1.0 })
+			{
+				quarters += measure.measure({ facetOf(a, b, s), facetOf(c, d, t) });
+			}
+		}
+		MEASURE_CHECK(std::fabs(sides - measure.getTotal()) < 1e-9 * measure.getTotal());
+		MEASURE_CHECK(std::fabs(quarters - measure.getTotal()) < 1e-9 * measure.getTotal());
+		// a cell lying in a hyperplane has no lines
+		Measure::Facet flat = facetOf(a, b, 0.0);
+		MEASURE_CHECK(measure.measure({ flat }) == 0.0);
+		// the running share: a half taken away
+		measure.subtractHidden(measure.measure({ facetOf(a, b, 1.0) }));
+		MEASURE_CHECK(measure.getVisiblePercentage() > 0.0 && measure.getVisiblePercentage() < 100.0);
+	}
+
+	// a point light one above the center of the unit square: the solid angle 4 asin(a^2 / (a^2 + 4 d^2))
+	{
+		const GeometryConvexPolygon point(std::vector<MathVector3d>{ MathVector3d(0, 0, 1) });
+		Measure measure;
+		measure.init(Measure::POINT, point, receiver, MathVector3d(0, 0, -1), 0);
+		MEASURE_CHECK(measure.isValid());
+		MEASURE_CHECK(std::fabs(measure.getTotal() - 4.0 * std::asin(1.0 / 5.0)) < 1e-12);
+		const MathVector3d a(-0.2, -1.0, 0.5), b(0.3, 1.0, 0.5);
+		MEASURE_CHECK(std::fabs(measure.measure({ facetOf(a, b, 1.0) }) + measure.measure({ facetOf(a, b, -1.0) }) - measure.getTotal()) < 1e-12);
+	}
+
+	// a directional light along -z: the area of the receiver, halved by the vertical plane x = 0
+	{
+		const GeometryConvexPolygon point(std::vector<MathVector3d>{ MathVector3d(0, 0, 1) });
+		Measure measure;
+		measure.init(Measure::DIRECTIONAL, point, receiver, MathVector3d(0, 0, -1), 0);
+		MEASURE_CHECK(std::fabs(measure.getTotal() - 1.0) < 1e-12);
+		const double half = measure.measure({ facetOf(MathVector3d(0, -1, 0.5), MathVector3d(0, 1, 0.5), 1.0) });
+		MEASURE_CHECK(std::fabs(half - 0.5) < 1e-12);
+	}
+
+	// a segment light has no measure
+	{
+		const GeometryConvexPolygon segment(std::vector<MathVector3d>{ MathVector3d(-0.5, 0, 1), MathVector3d(0.5, 0, 1) });
+		Measure measure;
+		measure.init(Measure::AREA, segment, receiver, MathVector3d(0, 0, -1), 256);
+		MEASURE_CHECK(!measure.isValid());
+		MEASURE_CHECK(measure.getVisiblePercentage() < 0.0);
+	}
+	return true;
+#undef MEASURE_CHECK
 }

@@ -47,6 +47,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "visilib_core.h"
 #include "silhouette_container_embree.h"
 #include "shadow_discontinuity_extractor.h"
+#include "visibility_line_measure.h"
 #include "visibility_event.h"
 #include "visibility_event_registry.h"
 
@@ -290,6 +291,20 @@ namespace visilib
         The general space only: the perspective families (point and directional lights) have no such lines to sum.*/
         int findLeafWitness(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron);
 
+        /**@brief A cell found hidden, whatever hid it: its lines leave the visible ones of the visibility measure (see
+        VisibilityExactQueryConfiguration::computeVisibilityMeasure). Nothing when the query does not measure.*/
+        void onCellHidden(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron)
+        {
+            subtractCellMeasure(polytope, polyhedron, false);
+        }
+
+        /**@brief A leaf no line certified visible or hidden (validateLeafPolytope answered -1): its lines leave the
+        visible ones, counted apart. Nothing when the query does not measure.*/
+        void onCellUndecided(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron)
+        {
+            subtractCellMeasure(polytope, polyhedron, true);
+        }
+
         /**@brief Attach a debugger to the query for visual inspection */
         void attachVisualisationDebugger(HelperVisualDebugger* aDebugger);
 
@@ -405,6 +420,68 @@ namespace visilib
 
         VisibilityEventRegistry mEventRegistry;                          /**< @brief The edges the hyperplanes of the polyhedron carry*/
         ShadowDiscontinuityExtractor<P, S>* mShadowExtractor;            /**< @brief The gathering of the shadow discontinuities, during a query that computes them*/
+        VisibilityLineMeasure mLineMeasure;                              /**< @brief The visibility measure (see onCellHidden)*/
+        bool mMeasuring = false;                                         /**< @brief Whether the query measures the visibility*/
+        std::vector<size_t> mInitialFacets;                              /**< @brief The facets of the initial cell (see getMeasuredFacets)*/
+        std::vector<size_t> mMeasureCandidates;                          /**< @brief The hyperplanes a cell is measured with (see getMeasuredFacets)*/
+
+        /* The facets bounding the cell, for its measure. The hyperplanes tight on its vertices are not enough: a plane
+        that cut an ancestor of the cell can leave every vertex strictly on one side, and the region they bound alone
+        holds lines the cell does not (see PluckerPolytope::getCellFacets). The cell is the initial one cut by the
+        planes of the splits of its ancestors: those, the facets of the initial cell and its own make the candidates.*/
+        void getMeasuredFacets(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron, std::vector<typename PluckerPolytope<P>::CellFacet>& facets)
+        {
+            std::set<size_t> candidates(mInitialFacets.begin(), mInitialFacets.end());
+            polytope->getFacets(candidates, polyhedron);
+            candidates.insert(polytope->getSplitPlanes().begin(), polytope->getSplitPlanes().end());
+            mMeasureCandidates.assign(candidates.begin(), candidates.end());
+            /* The planes the whole cell lies in come with the sign 0: the measure tells those holding all the measured
+            lines (which bound nothing) from those the cell is flat in (see VisibilityLineMeasure::measure).*/
+            bool inPlane = false;
+            polytope->getCellFacets(polyhedron, mTolerance, mMeasureCandidates, facets, inPlane);
+        }
+
+        static std::vector<VisibilityLineMeasure::Facet> toMeasureFacets(const std::vector<typename PluckerPolytope<P>::CellFacet>& facets)
+        {
+            std::vector<VisibilityLineMeasure::Facet> measured(facets.size());
+            for (size_t i = 0; i < facets.size(); i++)
+            {
+                measured[i].direction = facets[i].direction;
+                measured[i].location = facets[i].location;
+                measured[i].sign = facets[i].sign;
+            }
+            return measured;
+        }
+
+        /**@brief Take the measure of a cell off the visible lines, and tell the debugger the shares now.*/
+        void subtractCellMeasure(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron, bool undecided)
+        {
+            if (!mMeasuring || polytope == nullptr)
+            {
+                return;
+            }
+            // the cell from its facets, each with its side (a cell without real lines has no line through both polygons)
+            std::vector<typename PluckerPolytope<P>::CellFacet> facets;
+            getMeasuredFacets(polytope, polyhedron, facets);
+            const double measure = mLineMeasure.measure(toMeasureFacets(facets));
+            if (undecided)
+            {
+                mLineMeasure.subtractUndecided(measure);
+            }
+            else
+            {
+                mLineMeasure.subtractHidden(measure);
+            }
+            publishVisibilityMeasure();
+        }
+
+        void publishVisibilityMeasure()
+        {
+            if (mDebugger != nullptr && mMeasuring)
+            {
+                mDebugger->setVisibilityMeasure(mLineMeasure.getVisiblePercentage(), mLineMeasure.getUndecidedPercentage());
+            }
+        }
         /** @brief The order the aperture finder tries the silhouette edges in (see buildEdgeOrder): empty with the default
         ordering, which keeps the order of the silhouette container*/
         std::vector<std::pair<Silhouette*, size_t>> mEdgeOrder;
@@ -681,6 +758,25 @@ namespace visilib
                 mShadowExtractor = new ShadowDiscontinuityExtractor<P, S>(&mEventRegistry, *mQueryPolygon[0], *mQueryPolygon[1], mSourceAxis);
             }
         }
+        /* The visibility measure starts from every line through both polygons, and loses the cells found hidden as the
+        solver finds them: only a complete exact search finds them all. */
+        mMeasuring = false;
+        if (mConfiguration.computeVisibilityMeasure && mConfiguration.solverType != VisibilityExactQueryConfiguration::MONTE_CARLO
+            && !mConfiguration.detectApertureOnly)
+        {
+            VisibilityLineMeasure::Kind kind = VisibilityLineMeasure::AREA;
+            if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT)
+            {
+                kind = VisibilityLineMeasure::POINT;
+            }
+            else if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
+            {
+                kind = VisibilityLineMeasure::DIRECTIONAL;
+            }
+            mLineMeasure.init(kind, *mQueryPolygon[0], *mQueryPolygon[1], mSourceAxis, mConfiguration.visibilityMeasureSamples);
+            mMeasuring = mLineMeasure.isValid();
+            publishVisibilityMeasure();
+        }
         if (mConfiguration.shadowMonitor != nullptr)
         {
             // from now on another thread may read the traces of the cells found so far
@@ -731,6 +827,21 @@ namespace visilib
                 builder.setSourceAxis(mSourceAxis);
                 PluckerPolytope<P>* myPolytope = builder.build(*mQueryPolygon[0], *mQueryPolygon[1], getComplex()->getPolyhedron());
                 getComplex()->appendPolytope(myPolytope);
+
+                /* The measure of all the lines is that of the initial cell: the beam through both polygons, which the
+                polygons alone do not give when a light is not an area one (the lines of a directional light through the
+                receiver need not cross the light polygon).*/
+                if (mMeasuring)
+                {
+                    std::set<size_t> initial;
+                    myPolytope->getFacets(initial, getComplex()->getPolyhedron());
+                    mInitialFacets.assign(initial.begin(), initial.end());
+                    std::vector<typename PluckerPolytope<P>::CellFacet> facets;
+                    getMeasuredFacets(myPolytope, getComplex()->getPolyhedron(), facets);
+                    mLineMeasure.setTotal(mLineMeasure.measure(toMeasureFacets(facets)));
+                    mMeasuring = mLineMeasure.isValid();
+                    publishVisibilityMeasure();
+                }
 
                 /* The minimum aperture, read against the initial cell: the lines through the two polygons stand for
                 their size, as the normalized aperture is the square of the aperture over that size.*/
@@ -1059,7 +1170,8 @@ namespace visilib
     template<class P, class S>
     bool VisibilityExactQuery_<P, S>::isOccluded(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron, const std::vector <Silhouette*> & aSilhouettes, const std::vector<P> & polytopeLines)
     {
-        return SilhouetteContainer::isOccluded(polytope, polyhedron, aSilhouettes, polytopeLines, mTolerance, mConfiguration.computeShadowDiscontinuities);
+        // the strict reading keeps every visible cell: the shadow discontinuities and the visibility measure need them all
+        return SilhouetteContainer::isOccluded(polytope, polyhedron, aSilhouettes, polytopeLines, mTolerance, mConfiguration.computeShadowDiscontinuities || mMeasuring);
     }
 
     template<class P, class S>

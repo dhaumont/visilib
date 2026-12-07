@@ -126,6 +126,13 @@ namespace visilib
         void setProgress(double aProgress) { mProgress = aProgress; }
         double getProgress() const { return mProgress; }
 
+        /* The share of the lines from the source to the receiver still taken for visible, and that of the cells left
+        undecided, in percent (see VisibilityExactQueryConfiguration::computeVisibilityMeasure): updated as the query runs,
+        the first one decreasing to its final value. Negative when not measured. Reset by clear(). */
+        void setVisibilityMeasure(double aVisible, double anUndecided) { mVisibleMeasure = aVisible; mUndecidedMeasure = anUndecided; }
+        double getVisibleMeasure() const { return mVisibleMeasure; }
+        double getUndecidedMeasure() const { return mUndecidedMeasure; }
+
         HelperTimeout& getTimeout();
 
         /** @brief Return the wall clock budget the solvers interrupt the query with*/
@@ -175,6 +182,8 @@ namespace visilib
         HelperTimeout mTimeout; /** <@brief The wall clock budget the solvers interrupt the query with*/
         mutable std::mutex mMutex; /** <@brief See getMutex*/
         std::atomic<double> mProgress{ -1.0 }; /** <@brief See getProgress*/
+        std::atomic<double> mVisibleMeasure{ -1.0 };   /** <@brief See getVisibleMeasure*/
+        std::atomic<double> mUndecidedMeasure{ -1.0 }; /** <@brief See getUndecidedMeasure*/
 
         bool mDisplayStatistics; /** <@brief Whether the statistics of a query are displayed when it ends*/
 #ifdef OUTPUT_DEBUG_FILE
@@ -351,6 +360,8 @@ namespace visilib
         built. */
         mTimeout.restart();
         mProgress = -1.0;
+        mVisibleMeasure = -1.0;
+        mUndecidedMeasure = -1.0;
     }
 
     inline const GeometryTriangleMeshDescription& HelperVisualDebugger::getRemovedTriangles() const

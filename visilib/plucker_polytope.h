@@ -227,6 +227,21 @@ namespace visilib
         lines of the cell. The planes with vertices on both sides are left out.*/
         template<class S, class I> size_t getCellFacets(PluckerPolyhedron<P>* polyhedron, const S & tolerance, const I& someCandidates, std::vector<CellFacet>& facets, bool& flat);
 
+        /** @brief The hyperplanes the ancestors of the cell were split with, the oldest first (see PluckerPolytopeSplitter).
+        With the facets of the initial cell, they are every hyperplane bounding it, which its vertices alone do not tell
+        (see getCellFacets): the measure of its lines reads them (see VisibilityLineMeasure).*/
+        const std::vector<size_t>& getSplitPlanes() const
+        {
+            return mSplitPlanes;
+        }
+
+        /** @brief The split planes of a cell made by splitting aParent with the hyperplane aPlane.*/
+        void inheritSplitPlanes(const PluckerPolytope<P>* aParent, size_t aPlane)
+        {
+            mSplitPlanes = aParent->mSplitPlanes;
+            mSplitPlanes.push_back(aPlane);
+        }
+
         /** @brief Add a silhouette to the polyptope */
         void addSilhouette(Silhouette* silhouette)
         {
@@ -304,6 +319,7 @@ namespace visilib
         bool mCachedRepresentativeOptimised = false;
         unsigned long long mCachedRepresentativeVersion = 0;
 
+        std::vector<size_t> mSplitPlanes;                                /** < @brief The hyperplanes of the splits of the ancestors (see getSplitPlanes)*/
         std::set<std::pair<size_t, size_t> > mEdges;                      /** < @brief The edges of the polytope, each edge is defined by the indices of the two vertices supporting it*/
         std::set<std::pair<size_t, size_t> > mEdgesProcessed;
         std::vector<P> mExtremalStabbingLines;                           /** < @brief The ESL of the polytope, at the intersection of an edge and the Plucker Quadric*/

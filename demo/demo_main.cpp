@@ -167,6 +167,9 @@ namespace visilibDemo
             config.minimumNormalizedApertureSize = mDemoConfiguration.getNormalizedMinimumApertureSize();
             // the exact solvers drop the cells smaller than the aperture when it is checked (Monte Carlo always reads it)
             config.exactMinimumAperture = mDemoConfiguration.minimumApertureEnabled && !mDemoConfiguration.monteCarlo;
+            // shadow mode: the visible share of the lines from the light to the receiver, measured on the cells
+            config.computeVisibilityMeasure = mDemoConfiguration.isShadowDiscontinuity() && !mDemoConfiguration.monteCarlo;
+            config.visibilityMeasureSamples = size_t(std::max(1, mDemoConfiguration.measureSamples));
 #if EMBREE 
             config.useEmbree = mDemoConfiguration.embree;
 #endif
@@ -840,6 +843,16 @@ namespace visilibDemo
                 ImGui::SameLine();
                 ImGui::Text("visibility %.1f%%", 100.0 * double(freeLines) / double(freeLines + blocked));
             }
+            // shadow mode: the visible share of the lines, measured on the cells (decreasing during the query)
+            const double measured = debugger != nullptr ? debugger->getVisibleMeasure() : -1.0;
+            if (mDemoConfiguration.isShadowDiscontinuity() && measured >= 0.0)
+            {
+                const double undecided = debugger->getUndecidedMeasure();
+                if (undecided > 0.0005)
+                    ImGui::Text("measured visibility %.1f%% (undecided %.1f%%)", measured, undecided);
+                else
+                    ImGui::Text("measured visibility %.1f%%", measured);
+            }
             // which of them: those hitting no occluder, those hitting one
             ImGui::Indent();
             ImGui::BeginDisabled(!d.samplingLines);
@@ -958,6 +971,18 @@ namespace visilibDemo
                 }
             }
             ImGui::EndDisabled();
+
+            if (c.isShadowDiscontinuity())
+            {
+                // the quadrature points of the visibility measure, on the smaller of the light and the receiver
+                ImGui::BeginDisabled(c.monteCarlo);
+                if (ImGui::InputInt("Measure samples", &c.measureSamples))
+                {
+                    c.measureSamples = std::max(1, c.measureSamples);
+                    forceDisplay = true;
+                }
+                ImGui::EndDisabled();
+            }
 
             ImGui::Text("Arithmetic");
             ImGui::Indent();

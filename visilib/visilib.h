@@ -106,6 +106,8 @@ namespace visilib
             maximumRecursionDepth = 2000;
             computeShadowDiscontinuities = false;
             enlargedReceiver = false;
+            computeVisibilityMeasure = false;
+            visibilityMeasureSamples = 256;
             integerPredicates = false;
             simulationOfSimplicity = true;
             occluderOrdering = GEOMETRY_ID_ORDERING;
@@ -138,6 +140,8 @@ namespace visilib
             maximumRecursionDepth = other.maximumRecursionDepth;
             computeShadowDiscontinuities = other.computeShadowDiscontinuities;
             enlargedReceiver = other.enlargedReceiver;
+            computeVisibilityMeasure = other.computeVisibilityMeasure;
+            visibilityMeasureSamples = other.visibilityMeasureSamples;
             integerPredicates = other.integerPredicates;
             simulationOfSimplicity = other.simulationOfSimplicity;
             occluderOrdering = other.occluderOrdering;
@@ -174,6 +178,8 @@ namespace visilib
         int maximumRecursionDepth;                        /**< @brief Recursion depth beyond which the aperture finder reports an overflow and fails the query*/
         bool computeShadowDiscontinuities;                /**< @brief Trace the shadow discontinuities of the light (polygon 0) on the receiver (polygon 1): needs an exact solver with detectApertureOnly off (see computeShadowDiscontinuities)*/
         bool enlargedReceiver;                            /**< @brief Trace the shadows on an enlarged receiver: a polygon of the receiver plane holding every shadow of the occluders, in place of the receiver polygon (see computeShadowDiscontinuities, computeShadowReceiver)*/
+        bool computeVisibilityMeasure;                    /**< @brief Measure the share of the lines from the source to the receiver left visible, in percent: the measure of all of them less that of each cell found hidden (see VisibilityLineMeasure), given to the debugger as the query runs. Exact solvers without early stop only; a segment light has none*/
+        size_t visibilityMeasureSamples;                  /**< @brief The points of the quadrature of the visibility measure (two polygons only)*/
         bool integerPredicates;                           /**< @brief Snap the occluders and the query polygons to an integer grid (MathIntegerGrid), so that the predicates between the input lines are exact: the geometry moves by at most half a step of the grid, about 2^-24 of the size of the scene*/
         bool simulationOfSimplicity;                      /**< @brief With an exact arithmetic (GMP_RATIONAL, LAZY_RATIONAL), decide the predicates of the CSG exactly and break their ties by Simulation of Simplicity (see MathSoS); off, the exact arithmetic still compares with the tolerance. Ignored by the other precisions and by a directional light*/
         OccluderOrderingType occluderOrdering;            /**< @brief Both exact solvers: the order the occluders and their faces are subtracted in by the sequential solver, and the order the aperture finder tries their edges in (see VisibilityOccluderOrdering)*/

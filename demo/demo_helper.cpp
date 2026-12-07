@@ -1157,6 +1157,7 @@ void DemoConfiguration::resetSection(Section section)
         // the occluder ordering is read by both exact solvers; the solver and the large occluders are of the shadow mode
         occluderOrdering = d.occluderOrdering;
         orderingRayCount = d.orderingRayCount;
+        measureSamples = d.measureSamples;
         if (mode == SHADOW_DISCONTINUITY)
         {
             solverType = d.solverType;
@@ -1209,7 +1210,7 @@ namespace
         "mode", "vertexCount0", "vertexCount1", "silhouetteOptimisation",
         "normalizationType", "scaling0", "scaling1", "phi0", "eta0", "phi1", "eta1", "sceneIndex", "globalScaling",
         "precisionType", "solverType", "monteCarlo", "tolerance", "minimumApertureEnabled", "minimumApertureSize", "confidenceValue",
-        "expected", "occluderOrdering", "orderingRayCount", "largeOccluders",
+        "expected", "occluderOrdering", "orderingRayCount", "measureSamples", "largeOccluders",
         "lightKind", "areaLightVertexCount", "pencilCoordinates",
         "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "occluderHeight",
         "occluderRotationX", "occluderRotationY", "occluderRotationZ", "occluderScaling",
@@ -1477,6 +1478,7 @@ std::string DemoConfiguration::jsonString() const
     root["solverType"] = solverType;
     root["occluderOrdering"] = int(occluderOrdering);
     root["orderingRayCount"] = orderingRayCount;
+    root["measureSamples"] = measureSamples;
     root["largeOccluders"] = largeOccluders;
     root["precisionType"] = precisionType;
     root["normalizationType"] = int(normalization);
@@ -1782,6 +1784,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
     }
     readEnum(root, "occluderOrdering", occluderOrdering, VisibilityExactQueryConfiguration::OCCLUDER_ORDERING_COUNT);
     readNumber(root, "orderingRayCount", orderingRayCount);
+    readNumber(root, "measureSamples", measureSamples);
     readBool(root, "largeOccluders", largeOccluders);
     readNumber(root, "tolerance", tolerance);
     readNumber(root, "minimumApertureSize", minimumApertureSize);
