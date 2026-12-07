@@ -1777,6 +1777,7 @@ bool MathOccluderOrderingTest(std::string&)
 					someHits.push_back(std::make_pair(c.key, static_cast<const SilhouetteMeshFace*>(nullptr)));
 				}
 			}
+			return !someHits.empty();
 		};
 		const std::unique_ptr<VisibilityOccluderOrdering> ordering = makeOccluderOrdering(VisibilityExactQueryConfiguration::RAY_SAMPLING_ORDERING, 0);
 		ORDERING_CHECK(ordering->isDynamic());

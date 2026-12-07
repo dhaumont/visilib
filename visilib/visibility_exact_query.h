@@ -206,8 +206,8 @@ namespace visilib
 
         /** @brief Cast the segment against the whole scene for the ordering: every face it hits, with the key of its
         silhouette patch (one face per patch at least; the Embree container keeps at most HIT_LIST_LENGTH hits). A face of
-        no patch is left out. Nothing is drawn.*/
-        void castSampleRay(const MathVector3d& aBegin, const MathVector3d& anEnd, VisibilitySampleHits& someHits);
+        no patch is left out. Nothing is drawn. Returns whether the segment hits any face of the scene, in a patch or not.*/
+        bool castSampleRay(const MathVector3d& aBegin, const MathVector3d& anEnd, VisibilitySampleHits& someHits);
 
         /** @brief The key of a silhouette patch for the orderings: its index in getSilhouettes(); cNoOccluderKey for none.*/
         size_t getSilhouetteIndex(const Silhouette* aSilhouette);
@@ -1092,11 +1092,6 @@ namespace visilib
         myRay.tfar = (float)myMax;
         myRay.tnear = 0;
 
-        if (mDebugger != nullptr && thin)
-        {
-            mDebugger->addSamplingLine(convert<MathVector3f>(aBegin), convert<MathVector3f>(anEnd));
-        }
-
         bool intersect = false;
 
         {
@@ -1104,6 +1099,11 @@ namespace visilib
             getStatistic()->inc(RAY_COUNT);
 
             intersect = mSilhouetteContainer->intersect(&myRay, radiusAtStart, radiusAtEnd);
+        }
+
+        if (mDebugger != nullptr && thin)
+        {
+            mDebugger->addSamplingLine(convert<MathVector3f>(aBegin), convert<MathVector3f>(anEnd), intersect);
         }
 
         if (intersect)
@@ -1130,7 +1130,7 @@ namespace visilib
     }
 
     template<class P, class S>
-    void VisibilityExactQuery_<P, S>::castSampleRay(const MathVector3d& aBegin, const MathVector3d& anEnd, VisibilitySampleHits& someHits)
+    bool VisibilityExactQuery_<P, S>::castSampleRay(const MathVector3d& aBegin, const MathVector3d& anEnd, VisibilitySampleHits& someHits)
     {
         someHits.clear();
         MathVector3d myDir = anEnd - aBegin;
@@ -1154,7 +1154,7 @@ namespace visilib
         }
         if (!intersect)
         {
-            return;
+            return false;
         }
         for (size_t i = 0; i < myRay.mPrimitiveIds.size(); i++)
         {
@@ -1171,6 +1171,7 @@ namespace visilib
                 someHits.push_back(hit);
             }
         }
+        return true;
     }
 
     template<class P, class S>
@@ -1213,7 +1214,7 @@ namespace visilib
         aContext.sampleLine = [sampler](MathVector3d& aBegin, MathVector3d& anEnd) { return sampler->sample(aBegin, anEnd); };
         aContext.castRay = [this](const MathVector3d& aBegin, const MathVector3d& anEnd, VisibilitySampleHits& someHits)
         {
-            castSampleRay(aBegin, anEnd, someHits);
+            return castSampleRay(aBegin, anEnd, someHits);
         };
         aContext.patchOf = [this](const SilhouetteMeshFace* aFace) { return getPatchOf(aFace); };
         // the lines of the initial sampling, and those added during the query, are drawn with the sampling lines of Monte Carlo
@@ -1221,9 +1222,9 @@ namespace visilib
         if (mDebugger != nullptr)
         {
             HelperVisualDebugger* debugger = mDebugger;
-            aContext.showSamplingLine = [debugger](const MathVector3d& aBegin, const MathVector3d& anEnd)
+            aContext.showSamplingLine = [debugger](const MathVector3d& aBegin, const MathVector3d& anEnd, bool aIsBlocked)
             {
-                debugger->addSamplingLine(convert<MathVector3f>(aBegin), convert<MathVector3f>(anEnd));
+                debugger->addSamplingLine(convert<MathVector3f>(aBegin), convert<MathVector3f>(anEnd), aIsBlocked);
             };
         }
     }
@@ -1245,11 +1246,6 @@ namespace visilib
         myRay.tfar = (float)myMax;
         myRay.tnear = 0;
 
-        if (mDebugger != nullptr)
-        {
-            mDebugger->addSamplingLine(convert<MathVector3f>(aBegin), convert<MathVector3f>(anEnd));
-        }
-
         bool intersect = false;
 
         {
@@ -1257,6 +1253,11 @@ namespace visilib
             getStatistic()->inc(RAY_COUNT);
 
             intersect = mSilhouetteContainer->intersect(&myRay);
+        }
+
+        if (mDebugger != nullptr)
+        {
+            mDebugger->addSamplingLine(convert<MathVector3f>(aBegin), convert<MathVector3f>(anEnd), intersect);
         }
 
         return intersect;

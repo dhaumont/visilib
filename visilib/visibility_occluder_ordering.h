@@ -262,10 +262,12 @@ namespace visilib
         /** @brief Draw a line of the query, as Monte Carlo draws them: false when the draw is no line (to draw again).
         Empty when the query offers no sampling.*/
         std::function<bool(MathVector3d&, MathVector3d&)> sampleLine;
-        /** @brief Cast a line against the whole scene, every occluder it hits reported. Empty when the query offers none.*/
-        std::function<void(const MathVector3d&, const MathVector3d&, VisibilitySampleHits&)> castRay;
-        /** @brief Show a line of the initial sampling (the sampling lines of the visual debugger). Empty without one.*/
-        std::function<void(const MathVector3d&, const MathVector3d&)> showSamplingLine;
+        /** @brief Cast a line against the whole scene, every occluder patch it hits reported; true when it hits any face
+        of the scene (in a patch or not). Empty when the query offers none.*/
+        std::function<bool(const MathVector3d&, const MathVector3d&, VisibilitySampleHits&)> castRay;
+        /** @brief Show a sample line (the sampling lines of the visual debugger), blocked when it hits an occluder. Empty
+        without one.*/
+        std::function<void(const MathVector3d&, const MathVector3d&, bool)> showSamplingLine;
         /** @brief The key of the silhouette patch of a face of the scene (cNoOccluderKey for none). Empty when the query
         offers none.*/
         std::function<size_t(const SilhouetteMeshFace*)> patchOf;
@@ -541,13 +543,13 @@ namespace visilib
             {
                 return;
             }
+            VisibilitySampleHits hits;
+            const bool blocked = aContext.castRay(aBegin, anEnd, hits);
             // drawn with the lines of the initial sampling
             if (aContext.showSamplingLine)
             {
-                aContext.showSamplingLine(aBegin, anEnd);
+                aContext.showSamplingLine(aBegin, anEnd, blocked);
             }
-            VisibilitySampleHits hits;
-            aContext.castRay(aBegin, anEnd, hits);
             if (aContext.storage->samples->add(aBegin, anEnd, hits) && aContext.statistic != nullptr)
             {
                 aContext.statistic->inc(ORDERING_RAY_ADDED_COUNT);
@@ -633,12 +635,12 @@ namespace visilib
                         continue;
                     }
                     cast++;
+                    VisibilitySampleHits hits;
+                    const bool blocked = aContext.castRay(begin, end, hits);
                     if (aContext.showSamplingLine)
                     {
-                        aContext.showSamplingLine(begin, end);
+                        aContext.showSamplingLine(begin, end, blocked);
                     }
-                    VisibilitySampleHits hits;
-                    aContext.castRay(begin, end, hits);
                     const bool kept = samples.add(begin, end, hits);
                     if (aContext.statistic != nullptr)
                     {

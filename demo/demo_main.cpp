@@ -817,6 +817,14 @@ namespace visilibDemo
             ImGui::Checkbox("removed edges", &d.removedEdges);
             ImGui::Checkbox("removed triangles", &d.removedTriangles);
             ImGui::Checkbox("sampling lines", &d.samplingLines);
+            // which of them: those hitting no occluder, those hitting one
+            ImGui::Indent();
+            ImGui::BeginDisabled(!d.samplingLines);
+            ImGui::Checkbox("free", &d.samplingLinesFree);
+            ImGui::SameLine();
+            ImGui::Checkbox("blocked", &d.samplingLinesBlocked);
+            ImGui::EndDisabled();
+            ImGui::Unindent();
             ImGui::Checkbox("stabbing lines", &d.stabbingLines);
             ImGui::Checkbox("extremal stabbing lines", &d.extremalStabbingLines);
         }

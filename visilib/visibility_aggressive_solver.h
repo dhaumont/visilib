@@ -98,13 +98,12 @@ namespace visilib
             if (isSampleValid)
             {
                 i+=1;
+                bool hasIntersection = VisibilitySolver<P, S>::mQuery->hasSceneIntersection(myBegin,myEnd);
                 if (myDebugger != nullptr)
                 {
-                    // every line cast is a sampling line; those the occluders leave free are also stabbing lines
-                    myDebugger->addSamplingLine(convert<MathVector3f>(myBegin), convert<MathVector3f>(myEnd));
+                    // the cast drew the line, blocked or free (see hasSceneIntersection); the free ones are also stabbing lines
                     myDebugger->setProgress(double(i) / double(sampleCount));
                 }
-                bool hasIntersection = VisibilitySolver<P, S>::mQuery->hasSceneIntersection(myBegin,myEnd);
                 
                 if (!hasIntersection)
                 {                

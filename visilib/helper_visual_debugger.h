@@ -57,8 +57,9 @@ namespace visilib
         /** @brief Add a stabbing line in 3D space */
         void addStabbingLine(const MathVector3f& aBegin, const MathVector3f& anEnd);
 
-        /** @brief Add a sampling line, used to collect occluders, in 3D space */
-        void addSamplingLine(const MathVector3f& aBegin, const MathVector3f& anEnd);
+        /** @brief Add a sampling line, used to collect occluders, in 3D space: to the blocked ones when it hits an
+        occluder (aIsBlocked), to the free ones otherwise */
+        void addSamplingLine(const MathVector3f& aBegin, const MathVector3f& anEnd, bool aIsBlocked);
 
         /** @brief Add extreaml stabbing line of a polytope, in 3D space */
         void addExtremalStabbingLine(const MathVector3f& aBegin, const MathVector3f& anEnd);
@@ -82,8 +83,11 @@ namespace visilib
         /** @brief Return a mesh containing the extremal stabbing lines for visualization purposes*/
         const GeometryTriangleMeshDescription& getExtremalStabbingLines() const;
 
-        /** @brief Return a mesh containing the sampling lines for visualization purposes*/
+        /** @brief Return a mesh containing the free sampling lines (no occluder hit) for visualization purposes*/
         const GeometryTriangleMeshDescription& getSamplingLines() const;
+
+        /** @brief Return a mesh containing the blocked sampling lines (an occluder hit) for visualization purposes*/
+        const GeometryTriangleMeshDescription& getBlockedSamplingLines() const;
 
         /** @brief Return a mesh containing the pieces of the shadow discontinuities for visualization purposes*/
         const GeometryTriangleMeshDescription& getShadowDiscontinuities() const;
@@ -149,7 +153,8 @@ namespace visilib
         size_t mSplittingEdgeMaximumTouchCount = 0;      /** <@brief The largest of mSplittingEdgeTouchCounts*/
         std::vector<MathVector3f> mRemovedTriangleArray; /** <@brief The array of triangles that have been processed*/
         std::vector<MathVector3f> mStabbingLineArray;    /** <@brief The array of stabbing lines that have been processed*/
-        std::vector<MathVector3f> mSamplingLineArray;   /** <@brief The array of sampling lines that have been processed*/
+        std::vector<MathVector3f> mSamplingLineArray;   /** <@brief The array of the free sampling lines that have been processed*/
+        std::vector<MathVector3f> mBlockedSamplingLineArray;   /** <@brief The array of the blocked sampling lines that have been processed*/
         std::vector<MathVector3f> mShadowDiscontinuityArray;     /** <@brief The array of the pieces of the shadow discontinuities*/
         std::vector<MathVector3f> mUmbraBoundaryArray;           /** <@brief The array of the pieces of the shadow discontinuities that bound the umbra*/
         std::vector<MathVector3f> mExtremalStabbingLineArray;   /** <@brief The array of extremal stabbbing lines that have been processed*/
@@ -157,7 +162,8 @@ namespace visilib
         GeometryTriangleMeshDescription mSplittingEdgeInformation;     /** <@brief The mesh containing the removed edges for visualization purposes*/
         GeometryTriangleMeshDescription mRemovedTriangleInformation;   /** <@brief The mesh containing the removed triangles for visualization purposes*/
         GeometryTriangleMeshDescription mStabbingLineInformation;      /** <@brief The mesh containing the removed stabbing lines for visualization purposes*/
-        GeometryTriangleMeshDescription mSamplingLineInformation;      /** <@brief The mesh containing the removed sampling lines for visualization purposes*/
+        GeometryTriangleMeshDescription mSamplingLineInformation;      /** <@brief The mesh containing the free sampling lines for visualization purposes*/
+        GeometryTriangleMeshDescription mBlockedSamplingLineInformation;   /** <@brief The mesh containing the blocked sampling lines for visualization purposes*/
         GeometryTriangleMeshDescription mShadowDiscontinuityInformation;    /** <@brief The mesh containing the shadow discontinuities for visualization purposes*/
         GeometryTriangleMeshDescription mUmbraBoundaryInformation;          /** <@brief The mesh containing the umbra boundaries for visualization purposes*/
         GeometryTriangleMeshDescription mExtremalStabbingLineInformation;   /** <@brief The mesh containing the extremal stabbing lines for visualization purposes*/
@@ -225,14 +231,16 @@ namespace visilib
         mStabbingLineInformation.vertexArray = &mStabbingLineArray[0];
     }
 
-    inline void HelperVisualDebugger::addSamplingLine(const MathVector3f& aBegin, const MathVector3f& anEnd)
+    inline void HelperVisualDebugger::addSamplingLine(const MathVector3f& aBegin, const MathVector3f& anEnd, bool aIsBlocked)
     {
         std::lock_guard<std::mutex> myLock(mMutex);
-        mSamplingLineArray.push_back(aBegin);
-        mSamplingLineArray.push_back(anEnd);
+        std::vector<MathVector3f>& lines = aIsBlocked ? mBlockedSamplingLineArray : mSamplingLineArray;
+        GeometryTriangleMeshDescription& information = aIsBlocked ? mBlockedSamplingLineInformation : mSamplingLineInformation;
+        lines.push_back(aBegin);
+        lines.push_back(anEnd);
 
-        mSamplingLineInformation.vertexCount = mSamplingLineArray.size();
-        mSamplingLineInformation.vertexArray = &mSamplingLineArray[0];
+        information.vertexCount = lines.size();
+        information.vertexArray = &lines[0];
     }
 
     inline void HelperVisualDebugger::addShadowDiscontinuity(const MathVector3f& aBegin, const MathVector3f& anEnd)
@@ -302,6 +310,7 @@ namespace visilib
         mRemovedTriangleArray.clear();
         mStabbingLineArray.clear();
         mSamplingLineArray.clear();
+        mBlockedSamplingLineArray.clear();
         mExtremalStabbingLineArray.clear();
         mShadowDiscontinuityArray.clear();
         mUmbraBoundaryArray.clear();
@@ -311,6 +320,8 @@ namespace visilib
 
         mSamplingLineInformation.vertexCount = 0;
         mSamplingLineInformation.vertexArray = nullptr;
+        mBlockedSamplingLineInformation.vertexCount = 0;
+        mBlockedSamplingLineInformation.vertexArray = nullptr;
 
         mStabbingLineInformation.vertexCount = 0;
         mStabbingLineInformation.vertexArray = nullptr;
@@ -360,6 +371,11 @@ namespace visilib
     inline const GeometryTriangleMeshDescription& HelperVisualDebugger::getSamplingLines() const
     {
         return mSamplingLineInformation;
+    }
+
+    inline const GeometryTriangleMeshDescription& HelperVisualDebugger::getBlockedSamplingLines() const
+    {
+        return mBlockedSamplingLineInformation;
     }
 
     inline const GeometryTriangleMeshDescription& HelperVisualDebugger::getRemovedEdges() const

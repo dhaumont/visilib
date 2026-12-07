@@ -38,6 +38,8 @@ namespace visilibDemo
         bool stabbingLines = true;            /* the stabbing lines of the visible cells (off by default in the shadow mode, see DemoConfiguration::defaultsFor) */
         bool extremalStabbingLines = false;   /* the extremal stabbing lines of the visible cells */
         bool samplingLines = false;           /* the lines cast to collect the occluders */
+        bool samplingLinesFree = true;        /* among them, those that hit no occluder (in blue) */
+        bool samplingLinesBlocked = false;    /* among them, those that hit an occluder (in very light gray) */
         /* Which of the shadow discontinuities are drawn, by their event and by what they separate: an arc is drawn
         when its kind is on (the arcs of a directional or a point light are VE arcs, the edge seen from the light),
         and, if it lies inside the penumbra (INTERNAL, see ShadowContainment), when the internal ones are on too. */

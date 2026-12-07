@@ -492,7 +492,12 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
     // the arcs of the shadow mode, by their kind (see DemoDisplayOptions::isShown): none in the region mode
     DemoDebugVisualisationGl::drawShadowDiscontinuities(someTraces, v0, v1, options);
 
-    if (options.samplingLines)
+    if (options.samplingLines && options.samplingLinesBlocked)
+    {
+        glColor3f(0.9f, 0.9f, 0.9f);
+        DemoDebugVisualisationGl::drawLines(debugger->getBlockedSamplingLines());
+    }
+    if (options.samplingLines && options.samplingLinesFree)
     {
         glColor3f(0.0f, 0.0f, 255.0f);
         DemoDebugVisualisationGl::drawLines(debugger->getSamplingLines());

@@ -1148,6 +1148,8 @@ void DemoConfiguration::resetSection(Section section)
         display.removedEdges = d.display.removedEdges;
         display.removedTriangles = d.display.removedTriangles;
         display.samplingLines = d.display.samplingLines;
+        display.samplingLinesFree = d.display.samplingLinesFree;
+        display.samplingLinesBlocked = d.display.samplingLinesBlocked;
         display.stabbingLines = d.display.stabbingLines;
         display.extremalStabbingLines = d.display.extremalStabbingLines;
         break;
@@ -1417,6 +1419,8 @@ namespace
         f("stabbingLines", options.stabbingLines);
         f("extremalStabbingLines", options.extremalStabbingLines);
         f("samplingLines", options.samplingLines);
+        f("samplingLinesFree", options.samplingLinesFree);
+        f("samplingLinesBlocked", options.samplingLinesBlocked);
         f("shadowEEE", options.shadowEEE);
         f("shadowVE", options.shadowVE);
         f("shadowInternal", options.shadowInternal);
