@@ -133,6 +133,11 @@ namespace visilib
         double getVisibleMeasure() const { return mVisibleMeasure; }
         double getUndecidedMeasure() const { return mUndecidedMeasure; }
 
+        /* Set when the query has found a line from the source to the receiver no occluder blocks: the two are visible,
+        whatever the rest of the query finds. Read from another thread. Reset by clear(). */
+        void setVisibilityProven() { mVisibilityProven = true; }
+        bool isVisibilityProven() const { return mVisibilityProven; }
+
         HelperTimeout& getTimeout();
 
         /** @brief Return the wall clock budget the solvers interrupt the query with*/
@@ -182,6 +187,7 @@ namespace visilib
         HelperTimeout mTimeout; /** <@brief The wall clock budget the solvers interrupt the query with*/
         mutable std::mutex mMutex; /** <@brief See getMutex*/
         std::atomic<double> mProgress{ -1.0 }; /** <@brief See getProgress*/
+        std::atomic<bool> mVisibilityProven{ false };  /** <@brief See isVisibilityProven*/
         std::atomic<double> mVisibleMeasure{ -1.0 };   /** <@brief See getVisibleMeasure*/
         std::atomic<double> mUndecidedMeasure{ -1.0 }; /** <@brief See getUndecidedMeasure*/
 
@@ -361,6 +367,7 @@ namespace visilib
         mTimeout.restart();
         mProgress = -1.0;
         mVisibleMeasure = -1.0;
+        mVisibilityProven = false;
         mUndecidedMeasure = -1.0;
     }
 

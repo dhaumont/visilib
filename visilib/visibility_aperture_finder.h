@@ -316,6 +316,7 @@ namespace visilib
 #endif
                     hasRay = true;
                     aGlobalResult = VISIBLE;
+                    VisibilitySolver<P, S>::mQuery->onVisibilityProven();
                 if (mDetectApertureOnly)
                 {
                     return VISIBLE;

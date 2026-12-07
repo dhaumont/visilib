@@ -159,6 +159,7 @@ namespace visilib
         of the configuration, if any, which shows them without tracing them again.*/
         void addVisibleCell(PluckerPolyhedron<P>* aPolyhedron, PluckerPolytope<P>* aPolytope)
         {
+            onVisibilityProven();
             if (mShadowExtractor == nullptr || aPolytope->hasShadowTraces())
             {
                 return;
@@ -290,6 +291,15 @@ namespace visilib
         from its end). Returns 1 visible, 0 hidden, -1 when no candidate lies strictly inside the cell and both polygons.
         The general space only: the perspective families (point and directional lights) have no such lines to sum.*/
         int findLeafWitness(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron);
+
+        /**@brief A line from the source to the receiver no occluder blocks has been found: told to the debugger.*/
+        void onVisibilityProven()
+        {
+            if (mDebugger != nullptr)
+            {
+                mDebugger->setVisibilityProven();
+            }
+        }
 
         /**@brief A cell found hidden, whatever hid it: its lines leave the visible ones of the visibility measure (see
         VisibilityExactQueryConfiguration::computeVisibilityMeasure). Nothing when the query does not measure.*/

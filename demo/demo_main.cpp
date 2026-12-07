@@ -229,6 +229,10 @@ namespace visilibDemo
                 visilib::computeShadowReceiver(occluderSet, &mJob.v0[0], mJob.v0.size() / 3, &mJob.v1[0], mJob.v1.size() / 3, mJob.receiver, mJob.config);
 
             result = UNKNOWN;
+            mFormFactorHistory.clear();
+            mProofTime = -1.0f;
+            mProofVisible = false;
+            mFormFactorExact = !mDemoConfiguration.monteCarlo;
             // the traces and counts of the previous query go: those shown are of this one (see captureQueryCounts)
             debugger->clear();
             mShadowTraces.clear();
@@ -579,19 +583,23 @@ namespace visilibDemo
             {
                 return;
             }
+            recordProof();
             if (mDemoConfiguration.monteCarlo)
             {
                 const size_t freeLines = debugger->getSamplingLines().vertexCount / 2;
                 const size_t blocked = debugger->getBlockedSamplingLines().vertexCount / 2;
                 if (freeLines + blocked > 0)
                 {
-                    ImGui::Text("approximated form-factor (monte-carlo) %.1f%%", 100.0 * double(freeLines) / double(freeLines + blocked));
+                    const double ratio = 100.0 * double(freeLines) / double(freeLines + blocked);
+                    recordFormFactor(ratio);
+                    ImGui::Text("approximated form-factor (monte-carlo) %.1f%%", ratio);
                 }
                 return;
             }
             const double measured = debugger->getVisibleMeasure();
             if (mDemoConfiguration.isShadowDiscontinuity() && measured >= 0.0)
             {
+                recordFormFactor(measured);
                 const double undecided = debugger->getUndecidedMeasure();
                 if (undecided > 0.0005)
                     ImGui::Text("analytical form-factor %.1f%% (undecided %.1f%%)", measured, undecided);
@@ -600,11 +608,202 @@ namespace visilibDemo
             }
         }
 
+        /* The form factor against the time of the query, a point per frame while it runs, and the final value. */
+        void recordFormFactor(double aValue)
+        {
+            const bool running = isQueryRunning();
+            if (!running && mFormFactorHistory.empty())
+            {
+                return; // a query of before the history (or none): nothing to plot
+            }
+            const float time = float(running ? getQueryElapsed() : mLastQuerySeconds);
+            if (!mFormFactorHistory.empty())
+            {
+                const ImVec2& last = mFormFactorHistory.back();
+                if (last.y == float(aValue) && (!running || time - last.x < 0.1f))
+                {
+                    return;
+                }
+                if (time < last.x)
+                {
+                    return;
+                }
+            }
+            mFormFactorHistory.push_back(ImVec2(time, float(aValue)));
+        }
+
+        /* When the visibility is proven, and how: a line no occluder blocks proves the polygons visible as soon as the
+        query finds it (a free sampling line, a visible cell); hidden is proven by the answer of the query only. */
+        void recordProof()
+        {
+            if (mProofTime >= 0.0f)
+            {
+                return;
+            }
+            const bool running = isQueryRunning();
+            if (running && (debugger->isVisibilityProven() || debugger->getSamplingLines().vertexCount > 0))
+            {
+                mProofTime = float(getQueryElapsed());
+                mProofVisible = true;
+            }
+            else if (!running && !mInterrupted && (result == VISIBLE || result == HIDDEN))
+            {
+                mProofTime = float(mLastQuerySeconds);
+                mProofVisible = result == VISIBLE;
+            }
+        }
+
+        /* The margin of error of each value of the form factor: the standard deviation of the values in the moving window
+        of the cFormFactorWindow points that end with it (0 for the first one). */
+        std::vector<float> getFormFactorMargins() const
+        {
+            const size_t cFormFactorWindow = 10;
+            std::vector<float> margins(mFormFactorHistory.size(), 0.0f);
+            for (size_t i = 0; i < mFormFactorHistory.size(); i++)
+            {
+                const size_t first = i + 1 > cFormFactorWindow ? i + 1 - cFormFactorWindow : 0;
+                const double count = double(i + 1 - first);
+                double sum = 0.0, squares = 0.0;
+                for (size_t k = first; k <= i; k++)
+                {
+                    sum += mFormFactorHistory[k].y;
+                    squares += double(mFormFactorHistory[k].y) * mFormFactorHistory[k].y;
+                }
+                const double mean = sum / count;
+                margins[i] = float(std::sqrt(std::max(0.0, squares / count - mean * mean)));
+            }
+            // the analytical value, once its query has ended, is exact: no margin
+            if (mFormFactorExact && !isQueryRunning() && !mInterrupted && !margins.empty())
+            {
+                margins.back() = 0.0f;
+            }
+            return margins;
+        }
+
+        /* The cartesian plot of the form factor against the time of the query, from 0 to 100%: how it converges. The
+        moment the visibility is proven is a vertical line, green for visible, red for hidden. */
+        void drawConvergence()
+        {
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            const ImVec2 size = ImGui::GetContentRegionAvail();
+            if (size.x < 20.0f || size.y < 20.0f)
+            {
+                return;
+            }
+            ImGui::InvisibleButton("##formFactorConvergence", size);
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImVec2 corner(origin.x + size.x, origin.y + size.y);
+            draw->AddRectFilled(origin, corner, IM_COL32(30, 30, 30, 255));
+
+            // the frame of the values: room on the left for the percentages, written right aligned against the axis
+            const float textHeight = ImGui::GetTextLineHeight();
+            const float left = origin.x + ImGui::CalcTextSize("100.0%").x + 8.0f;
+            const float top = origin.y + 0.5f * textHeight;
+            const float bottom = corner.y - 0.5f * textHeight;
+            const float right = corner.x - 4.0f;
+            const ImU32 axisColor = IM_COL32(150, 150, 150, 255);
+            draw->AddLine(ImVec2(left, bottom), ImVec2(right, bottom), axisColor);
+            draw->AddLine(ImVec2(left, top), ImVec2(left, bottom), axisColor);
+            draw->AddLine(ImVec2(left, top), ImVec2(right, top), IM_COL32(70, 70, 70, 255));
+            auto yLabel = [&](float aY, const char* aText, ImU32 aColor)
+            {
+                draw->AddLine(ImVec2(left - 4.0f, aY), ImVec2(left, aY), aColor);
+                draw->AddText(ImVec2(left - 6.0f - ImGui::CalcTextSize(aText).x, aY - 0.5f * textHeight), aColor, aText);
+            };
+
+            /* The current value, the converged one once the query has ended: a dashed line across, and its tick on the
+            axis with its margin of error.*/
+            const std::vector<float> margins = getFormFactorMargins();
+            const bool converged = !mFormFactorHistory.empty();
+            const float convergedValue = converged ? std::max(0.0f, std::min(100.0f, mFormFactorHistory.back().y)) : 0.0f;
+            const float convergedY = bottom - (bottom - top) * convergedValue / 100.0f;
+            // the fixed labels give way to the converged one when they would overlap
+            if (!converged || convergedY - top > textHeight)
+                yLabel(top, "100%", axisColor);
+            if (!converged || bottom - convergedY > textHeight)
+                yLabel(bottom, "0%", axisColor);
+
+            float tMax = mFormFactorHistory.empty() ? 0.0f : mFormFactorHistory.back().x;
+            if (isQueryRunning())
+                tMax = std::max(tMax, float(getQueryElapsed()));
+            if (mProofTime >= 0.0f)
+                tMax = std::max(tMax, mProofTime);
+            if (!(tMax > 0.0f))
+                tMax = 1.0f;
+            auto toScreen = [&](float aTime, float aValue)
+            {
+                return ImVec2(left + (right - left) * aTime / tMax, bottom - (bottom - top) * std::max(0.0f, std::min(100.0f, aValue)) / 100.0f);
+            };
+
+            if (converged)
+            {
+                const ImU32 dashColor = IM_COL32(230, 200, 80, 255);
+                const float dash = 5.0f, gap = 4.0f;
+                for (float x = left; x < right; x += dash + gap)
+                    draw->AddLine(ImVec2(x, convergedY), ImVec2(std::min(right, x + dash), convergedY), dashColor);
+                char text[32];
+                snprintf(text, sizeof(text), "%.1f%%", mFormFactorHistory.back().y);
+                yLabel(convergedY, text, dashColor);
+                // the margin beside the axis, over the dashed line (under it near the top)
+                snprintf(text, sizeof(text), "+- %.2f%%", margins.back());
+                const float textY = convergedY - top > textHeight ? convergedY - textHeight : convergedY + 1.0f;
+                draw->AddText(ImVec2(left + 4.0f, textY), dashColor, text);
+            }
+            if (mProofTime >= 0.0f)
+            {
+                // the line at the moment of the proof, with the running time of the query then
+                const ImU32 proofColor = mProofVisible ? IM_COL32(60, 200, 60, 255) : IM_COL32(230, 60, 60, 255);
+                const float x = toScreen(mProofTime, 0.0f).x;
+                draw->AddLine(ImVec2(x, top), ImVec2(x, bottom), proofColor, 2.0f);
+                char text[64];
+                snprintf(text, sizeof(text), "Proven %s in %.2f s", mProofVisible ? "visible" : "hidden", mProofTime);
+                const float width = ImGui::CalcTextSize(text).x;
+                const float textX = x + 4.0f + width <= right ? x + 4.0f : x - 4.0f - width;
+                draw->AddText(ImVec2(textX, top), proofColor, text);
+            }
+            /* The margin of error: the standard deviation of the values in a moving window of the last points, drawn
+            as a band around the curve. It shrinks as the value settles. */
+            if (mFormFactorHistory.size() >= 2)
+            {
+                const ImU32 bandColor = IM_COL32(100, 200, 255, 60);
+                for (size_t i = 1; i < mFormFactorHistory.size(); i++)
+                {
+                    const ImVec2& a = mFormFactorHistory[i - 1];
+                    const ImVec2& b = mFormFactorHistory[i];
+                    draw->AddQuadFilled(toScreen(a.x, a.y + margins[i - 1]), toScreen(b.x, b.y + margins[i]),
+                        toScreen(b.x, b.y - margins[i]), toScreen(a.x, a.y - margins[i - 1]), bandColor);
+                }
+            }
+            if (mFormFactorHistory.size() >= 2)
+            {
+                std::vector<ImVec2> points;
+                points.reserve(mFormFactorHistory.size());
+                for (const ImVec2& p : mFormFactorHistory)
+                    points.push_back(toScreen(p.x, p.y));
+                draw->AddPolyline(points.data(), int(points.size()), IM_COL32(100, 200, 255, 255), 0, 1.5f);
+            }
+            if (ImGui::IsItemHovered())
+            {
+                if (mFormFactorHistory.empty())
+                    ImGui::SetTooltip("form factor against time: no value yet");
+                else if (mProofTime >= 0.0f)
+                    ImGui::SetTooltip("form factor against time: %.2f%% +- %.2f%% at %.2f s\nproven %s in %.2f s", mFormFactorHistory.back().y, margins.back(),
+                        mFormFactorHistory.back().x, mProofVisible ? "visible" : "hidden", mProofTime);
+                else
+                    ImGui::SetTooltip("form factor against time: %.2f%% +- %.2f%% at %.2f s", mFormFactorHistory.back().y, margins.back(), mFormFactorHistory.back().x);
+            }
+        }
+
         /* The top pane of the window, always visible: the Compute button and the status. A splitter below it sets
         its height; the settings scroll in the pane beneath. */
         void drawComputePane()
         {
             ImGui::BeginChild("compute", ImVec2(0, mComputePaneHeight), ImGuiChildFlags_Borders);
+            /* Two panes side by side: the controls and the status on the left, the convergence of the form factor on
+            the right, with a vertical splitter between them. */
+            const float available = ImGui::GetContentRegionAvail().x;
+            mComputeLeftWidth = std::max(120.0f, std::min(available - 60.0f, mComputeLeftWidth));
+            ImGui::BeginChild("computeLeft", ImVec2(mComputeLeftWidth, 0));
             // one button: Compute, or Interrupt while a query runs
             if (isQueryRunning())
             {
@@ -623,6 +822,23 @@ namespace visilibDemo
             drawStatus();
             if (!mStatusMessage.empty())
                 ImGui::TextWrapped("%s", mStatusMessage.c_str());
+            ImGui::EndChild();
+
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::InvisibleButton("verticalSplitter", ImVec2(6.0f, ImGui::GetContentRegionAvail().y));
+            if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            if (ImGui::IsItemActive())
+                mComputeLeftWidth += ImGui::GetIO().MouseDelta.x;
+            {
+                const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+                const float x = (a.x + b.x) * 0.5f;
+                ImGui::GetWindowDrawList()->AddLine(ImVec2(x, a.y), ImVec2(x, b.y), ImGui::GetColorU32(ImGui::IsItemActive() ? ImGuiCol_SeparatorActive : ImGuiCol_Separator), 2.0f);
+            }
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::BeginChild("computeRight", ImVec2(0, 0));
+            drawConvergence();
+            ImGui::EndChild();
             ImGui::EndChild();
 
             // the splitter: drag it to give the top pane more or less room
@@ -1449,6 +1665,11 @@ namespace visilibDemo
         std::chrono::steady_clock::time_point mQueryStart; // when the query in progress started
         visilib::ShadowDiscontinuityMonitor mShadowMonitor; // the arcs of the shadow query in progress, read by pollShadowArcs
         std::chrono::steady_clock::time_point mLastArcPoll; // when pollShadowArcs last read the monitor
+        std::vector<ImVec2> mFormFactorHistory; // the form factor against the time of the query (see recordFormFactor)
+        float mProofTime = -1.0f;              // when the visibility was proven in the query, negative before (see recordProof)
+        bool mProofVisible = false;            // proven visible, else hidden
+        bool mFormFactorExact = false;         // the form factor plotted is the analytical one (else Monte Carlo's)
+        float mComputeLeftWidth = 420.0f;      // the width of the left part of the top pane, set by its splitter
         double mLastQuerySeconds = 0.0;       // how long the last published query took
         int mLastSmallCellCount = 0;          // the cells dropped as smaller than the minimum aperture (exact solvers)
         int mLastSplitCount = 0;              // the counts of the last published query (see captureQueryCounts)
