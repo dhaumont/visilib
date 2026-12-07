@@ -112,9 +112,6 @@ namespace visilib
     {
         HelperScopedTimer timer(VisibilitySolver<P, S>::mQuery->getStatistic(), STABBING_LINE_EXTRACTION);
 
-        MathPlane3d aPlane0 = VisibilitySolver<P, S>::mQuery->getQueryPolygon(0)->getPlane();
-        MathPlane3d aPlane1 = VisibilitySolver<P, S>::mQuery->getQueryPolygon(1)->getPlane();
-
         if (aPolytope->getExtremalStabbingLinesCount() == 0)
         {
             aPolytope->computeExtremalStabbingLines(myPolyhedron, tolerance);
@@ -123,7 +120,7 @@ namespace visilib
         if (VisibilitySolver<P, S>::mDebugger != nullptr)
         {
             std::vector<std::pair<MathVector3d, MathVector3d>> lines;
-            aPolytope->getExtremalStabbingLinesBackTo3D(lines, aPlane0, aPlane1);
+            aPolytope->getExtremalStabbingLinesBackTo3D(lines, *VisibilitySolver<P, S>::mQuery->getQueryPolygon(0), *VisibilitySolver<P, S>::mQuery->getQueryPolygon(1));
             for (auto line : lines)
             {
                 VisibilitySolver<P, S>::mDebugger->addExtremalStabbingLine(convert<MathVector3f>(line.first), convert<MathVector3f>(line.second));

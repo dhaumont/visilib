@@ -146,14 +146,18 @@ namespace visilib
         template<class S> void computeEdgesIntersectingQuadric(PluckerPolyhedron<P>* aPolyhedron, S Tolerance, HelperStatisticCollector* aStatistic = nullptr);
 
 
-        /** @brief Convert all the extremal stabbing lines to 3D space.
+        /** @brief The extremal stabbing lines that are lines of the query, in 3D: each one as its segment from the first
+        query polygon to the second.
 
-        The intersection of each extremal stabbing line with two 3D planes is computed, the two resulting points define the line in 3D.
-        @param aStabbingLines: vector containing pair of points defining the stabbing lines in 3D. Each line is represented by two points
-        @param aPlane1: first plane that will be intersected by each stabbing lines to define the first point of the extremal line in 3D
-        @param aPlane2: second plane that will be intersected by each stabbing lines to define the second point of the extremal line in 3D
+        Not every intersection of an edge with the quadric is one: a line lying in the plane of a polygon meets the lines
+        of all its edges, and a line may cross a plane outside the polygon. Those are left out: they are no line from the
+        source to the receiver (the ESL ending a shadow discontinuity surface is one). The ESL kept in the polytope are
+        not filtered: they are the vertices of the cell on the quadric, on which the witnesses are built.
+        @param aStabbingLines: the segments, replaced
+        @param aPolygon0: the first query polygon (the source, or the light)
+        @param aPolygon1: the second query polygon (the receiver)
       */
-        void getExtremalStabbingLinesBackTo3D(std::vector<std::pair<MathVector3d, MathVector3d> >& aStabbingLines, const MathPlane3d& aPlane1, const MathPlane3d& aPlane2);
+        void getExtremalStabbingLinesBackTo3D(std::vector<std::pair<MathVector3d, MathVector3d> >& aStabbingLines, const GeometryConvexPolygon& aPolygon0, const GeometryConvexPolygon& aPolygon1);
 
 
         /** @brief Add an extremal stabbing line to the polytope.
@@ -308,7 +312,6 @@ namespace visilib
         std::set<std::pair<size_t, size_t> > mEdgesIntersectingQuadric;   /** < @brief The edges containing an intersection with the Plucker Quadric.*/
         std::unordered_set<Silhouette*> mSilhouettes;          /** < @brief The set of silhouettes associated to the polytope*/
         std::unordered_set<size_t> mVertices;                            /** < @brief The indices of the vertices of the polytope*/
-        std::vector<std::vector<size_t> > mExtremalStabbingLinesFacets;
         double mRadius;
     };
 
@@ -352,34 +355,43 @@ namespace visilib
     }
 
     template<class P>
-    void PluckerPolytope<P>::getExtremalStabbingLinesBackTo3D(std::vector<std::pair<MathVector3d, MathVector3d>>& aStabbingLines, const MathPlane3d& aPlane1, const MathPlane3d& aPlane2)
+    void PluckerPolytope<P>::getExtremalStabbingLinesBackTo3D(std::vector<std::pair<MathVector3d, MathVector3d>>& aStabbingLines, const GeometryConvexPolygon& aPolygon0, const GeometryConvexPolygon& aPolygon1)
     {
         aStabbingLines.clear();
-        V_ASSERT(mExtremalStabbingLines.size() > 0);
-        for (size_t i = 0; i < mExtremalStabbingLines.size(); i++)
+        auto size = [](const GeometryConvexPolygon& aPolygon)
         {
-            std::pair<MathVector3d, MathVector3d> r = MathGeometry::getBackTo3D(mExtremalStabbingLines[i], aPlane1, aPlane2);
-            aStabbingLines.push_back(r);
-        }
-
-#if 1
-
-        if (mExtremalStabbingLinesFacets.size() == 0)
-            return;
-        for (size_t i = 0; i < mExtremalStabbingLines.size(); i++)
-        {
-            for (size_t j = i + 1; j < mExtremalStabbingLines.size(); j++)
+            double extent = 0.0;
+            for (size_t i = 0; i < aPolygon.getVertexCount(); i++)
             {
-                if (MathCombinatorial::haveAtLeastNCommonFacets(mExtremalStabbingLinesFacets[i], mExtremalStabbingLinesFacets[j], MathPluckerCellTraits<P>::cCommonFacetsForEdge))
+                for (size_t j = i + 1; j < aPolygon.getVertexCount(); j++)
                 {
-                    aStabbingLines.push_back(std::pair<MathVector3d, MathVector3d>( aStabbingLines[i].first,  aStabbingLines[j].first));
-                    aStabbingLines.push_back(std::pair<MathVector3d, MathVector3d>( aStabbingLines[i].second, aStabbingLines[j].second));
+                    extent = std::max(extent, (aPolygon.getVertex(i) - aPolygon.getVertex(j)).getNorm());
                 }
             }
+            return extent;
+        };
+        const double tolerance = 1e-6 * (1.0 + std::max(size(aPolygon0), size(aPolygon1)));
+        for (size_t i = 0; i < mExtremalStabbingLines.size(); i++)
+        {
+            const P& line = mExtremalStabbingLines[i];
+            MathVector3d direction = convert<MathVector3d>(line.getDirection());
+            if (!(direction.normalize() > 0.0))
+            {
+                continue; // a line at infinity
+            }
+            const MathVector3d anchor = MathGeometry::getAnchorPoint(line);
+            std::pair<MathVector3d, MathVector3d> segment;
+            // a line in the plane of a polygon, or parallel to it, does not cross it
+            if (!MathGeometry::getPlaneIntersection(aPolygon0.getPlane(), anchor, direction, segment.first, 1e-9)
+                || !MathGeometry::getPlaneIntersection(aPolygon1.getPlane(), anchor, direction, segment.second, 1e-9))
+            {
+                continue;
+            }
+            if (MathGeometry::isPointInsidePolygon(aPolygon0, segment.first, tolerance) && MathGeometry::isPointInsidePolygon(aPolygon1, segment.second, tolerance))
+            {
+                aStabbingLines.push_back(segment);
+            }
         }
-#endif
-
-        V_ASSERT(aStabbingLines.size() > 0);
     }
 
     template<class P>
@@ -632,20 +644,12 @@ namespace visilib
 
             std::vector<P> p;
 
-            const std::vector<size_t>& facets1 = polyhedron->getFacetsDescription(iter->first);
-            const std::vector<size_t>& facets2 = polyhedron->getFacetsDescription(iter->second);
-            std::vector<size_t> edgeFacets;
-            MathCombinatorial::initFacets(facets1, facets2, polyhedron->getLinesCount(), edgeFacets, MathPluckerCellTraits<P>::cCommonFacetsForEdge);
-            edgeFacets.pop_back();
-
             if (MathGeometry::findPluckerEdgeWithQuadricIntersection<P, S>(v1, v2, p1, p2, p, tolerance))
             {
                 for (size_t index = 0; index < p.size(); index++)
                 {
                     //	V_ASSERT(MathPredicates<P>::isNormalized(p[index]));
                     addExtremalStabbingLine(p[index]);
-
-                    mExtremalStabbingLinesFacets.push_back(edgeFacets);
                 }
             }
             else
