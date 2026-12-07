@@ -59,7 +59,13 @@ line segment joins the two sources without crossing an occluder, and optionally 
   - `getCellFacets(polyhedron, tol, facets, flat)`: the hyperplanes of the hull of the vertices, each with the side
     the cell lies on (`sign` 1: the cell is where the plane is negative). An overload takes candidate hyperplanes
     (every registered edge the cell lies behind). These facets bound a **superset** of the cell's real lines.
-  - `computeEdgesIntersectingQuadric`, `containsRealLines`, `computeExtremalStabbingLines`.
+  - `computeEdgesIntersectingQuadric`, `containsRealLines`, `computeExtremalStabbingLines` (every crossing of an
+    edge with the quadric, unfiltered: the witnesses and the representative line are built on them).
+  - `getExtremalStabbingLinesBackTo3D(lines, polygon0, polygon1)`, what `extractStabbingLines` draws: only the ESL
+    that cross both query planes inside both polygons (tolerance 1e-6 of the polygon size). A crossing that lies in
+    the plane of a polygon (it meets the lines of all its edges) or crosses it outside is no line from the source to
+    the receiver. The segments joining two ESL of one edge, once drawn in the planes of the source and the receiver
+    as if they were ESL, are gone (41d1e8e).
   - caches the representative line, the facets, and the shadow traces of the cell.
 - `plucker_polytope_builder.h`: the **minimal initial polytope** of all lines through the two sources (Charneau,
   Aveneau, Fuchs 2007). Registers the source edges in the event registry (light = polygon 0, receiver = polygon 1).
