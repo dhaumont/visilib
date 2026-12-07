@@ -567,6 +567,37 @@ namespace visilibDemo
             {
                 ImGui::Text("no result");
             }
+            drawFormFactor();
+        }
+
+        /* Below the status, the main figure of the query: the share of the lines from the light to the receiver no
+        occluder blocks. Monte Carlo gives it from its sampling lines; the exact solvers of the shadow mode from their
+        cells (see VisibilityExactQueryConfiguration::computeVisibilityMeasure), updated during the query. */
+        void drawFormFactor()
+        {
+            if (debugger == nullptr)
+            {
+                return;
+            }
+            if (mDemoConfiguration.monteCarlo)
+            {
+                const size_t freeLines = debugger->getSamplingLines().vertexCount / 2;
+                const size_t blocked = debugger->getBlockedSamplingLines().vertexCount / 2;
+                if (freeLines + blocked > 0)
+                {
+                    ImGui::Text("approximated form-factor (monte-carlo) %.1f%%", 100.0 * double(freeLines) / double(freeLines + blocked));
+                }
+                return;
+            }
+            const double measured = debugger->getVisibleMeasure();
+            if (mDemoConfiguration.isShadowDiscontinuity() && measured >= 0.0)
+            {
+                const double undecided = debugger->getUndecidedMeasure();
+                if (undecided > 0.0005)
+                    ImGui::Text("analytical form-factor %.1f%% (undecided %.1f%%)", measured, undecided);
+                else
+                    ImGui::Text("analytical form-factor %.1f%%", measured);
+            }
         }
 
         /* The top pane of the window, always visible: the Compute button and the status. A splitter below it sets
@@ -841,17 +872,7 @@ namespace visilibDemo
             {
                 // the share of the sampling lines no occluder blocks
                 ImGui::SameLine();
-                ImGui::Text("visibility %.1f%%", 100.0 * double(freeLines) / double(freeLines + blocked));
-            }
-            // shadow mode: the visible share of the lines, measured on the cells (decreasing during the query)
-            const double measured = debugger != nullptr ? debugger->getVisibleMeasure() : -1.0;
-            if (mDemoConfiguration.isShadowDiscontinuity() && measured >= 0.0)
-            {
-                const double undecided = debugger->getUndecidedMeasure();
-                if (undecided > 0.0005)
-                    ImGui::Text("measured visibility %.1f%% (undecided %.1f%%)", measured, undecided);
-                else
-                    ImGui::Text("measured visibility %.1f%%", measured);
+                ImGui::Text("approximated form-factor (monte-carlo) %.1f%%", 100.0 * double(freeLines) / double(freeLines + blocked));
             }
             // which of them: those hitting no occluder, those hitting one
             ImGui::Indent();
