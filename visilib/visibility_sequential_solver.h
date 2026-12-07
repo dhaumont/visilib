@@ -186,6 +186,14 @@ namespace visilib
         const VisibilityOccluderOrdering* mOrdering;
         VisibilityOrderingContext mOrderingContext;
         VisibilityOrderingStorage mOrderingStorage;   /**< @brief The occluders the ordering adds, for the time of the query*/
+
+        /** @brief The progress of the query, given to the debugger: the edges of the occluders done, and the part of
+        the occluder on duty given by the share of its intersected cells treated, over the edges of all the occluders
+        (an occluder without edges weighs one).*/
+        void reportProgress(double aPassFraction) const;
+        size_t mProgressDone = 0;      /**< @brief The weight of the occluders subtracted*/
+        size_t mProgressCurrent = 0;   /**< @brief The weight of the occluder on duty*/
+        size_t mProgressTotal = 0;     /**< @brief The weight of all the occluders*/
     };
 
     template <class P, class S>
@@ -884,6 +892,8 @@ namespace visilib
             {
                 return;
             }
+            // the cells are treated from the last one: those left to do are the indices up to this one
+            reportProgress(double(intersectedPolytopes.size() - 1 - intersectedIndex) / double(intersectedPolytopes.size()));
             size_t originalPolytopeCount = complex->getPolytopeCount();
             V_TRACE("originalPolytopeCount stored as " << originalPolytopeCount);
 
@@ -978,6 +988,17 @@ namespace visilib
     }
 
     template <class P, class S>
+    void VisibilitySequentialSolver<P, S>::reportProgress(double aPassFraction) const
+    {
+        if (VisibilitySolver<P, S>::mDebugger == nullptr || mProgressTotal == 0)
+        {
+            return;
+        }
+        const double done = double(mProgressDone) + double(mProgressCurrent) * std::min(1.0, std::max(0.0, aPassFraction));
+        VisibilitySolver<P, S>::mDebugger->setProgress(std::min(1.0, done / double(mProgressTotal)));
+    }
+
+    template <class P, class S>
     void VisibilitySequentialSolver<P, S>::afterOccluder(const VisibilityOccluderCandidate &anOccluder, PluckerPolytopeComplex<P> *complex, PluckerPolyhedron<P> *aPolyhedron)
     {
         mOrdering->occluderProcessed(anOccluder, mOrderingContext);
@@ -1040,6 +1061,24 @@ namespace visilib
             VisibilitySolver<P, S>::mQuery->getStatistic()->add(HIDDEN_EDGE_DROPPED_COUNT, candidate.skippedEdges.size());
         }
 
+        // the weight of each occluder for the progress: its edges, but those the ordering lets it skip
+        std::map<size_t, size_t> myProgressWeights;
+        mProgressDone = 0;
+        mProgressCurrent = 0;
+        mProgressTotal = 0;
+        for (const VisibilityOccluderCandidate &candidate : myCandidates)
+        {
+            size_t edgeCount = 0;
+            for (const Silhouette *patch : *candidate.patches)
+            {
+                edgeCount += patch->getEdges().size();
+            }
+            const size_t weight = std::max<size_t>(1, edgeCount - std::min(edgeCount, candidate.skippedEdges.size()));
+            myProgressWeights[candidate.key] = weight;
+            mProgressTotal += weight;
+        }
+        reportProgress(0.0);
+
         /* The beam, kept whole: the cell the complex starts from is the set of lines through
         the two query polygons, and every cell the pass will cut is a piece of it. Held aside,
         it answers what a silhouette face can ever mean to this query, before the arrangement
@@ -1079,6 +1118,7 @@ namespace visilib
 
             const std::vector<Silhouette*> &myPatches = *candidate.patches;
             Silhouette *mySilhouette = myPatches[0];
+            mProgressCurrent = myProgressWeights[candidate.key];
 
             std::vector<SilhouetteEdge> myEdges;
             std::set<std::pair<SilhouetteMeshFace*, size_t>> mySeen;
@@ -1114,6 +1154,9 @@ namespace visilib
                 }
                 complex->repack();
                 afterOccluder(candidate, complex, myPolyhedron);
+                mProgressDone += mProgressCurrent;
+                mProgressCurrent = 0;
+                reportProgress(0.0);
                 continue;
             }
 
@@ -1133,6 +1176,9 @@ namespace visilib
 
             complex->repack();
             afterOccluder(candidate, complex, myPolyhedron);
+            mProgressDone += mProgressCurrent;
+            mProgressCurrent = 0;
+            reportProgress(0.0);
         }
 
         delete beam;
