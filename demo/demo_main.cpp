@@ -193,8 +193,11 @@ namespace visilibDemo
             else
             {
                 job.arcs.clear();
-                job.receiver = v1;
-                job.result = visilib::areVisible(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, job.config, debugger);
+                // the receiver of the shadow mode (enlarged or not) when startQuery computed it, else the polygon as given
+                if (job.receiver.empty())
+                    job.receiver = v1;
+                const std::vector<float>& receiver = job.receiver;
+                job.result = visilib::areVisible(occluderSet, &v0[0], v0.size() / 3, &receiver[0], receiver.size() / 3, job.config, debugger);
             }
         }
 
@@ -216,15 +219,17 @@ namespace visilibDemo
             mLastArcPoll = std::chrono::steady_clock::time_point();
             /* The receiver the shadows are traced on, computed before the query starts: with the enlarged receiver, the
             polygon of the receiver plane holding every shadow, the same one the query computes. It is drawn with the arcs
-            read during the query (see pollShadowArcs), which can leave the receiver as given. */
-            if (mJob.shadowDiscontinuities)
+            read during the query (see pollShadowArcs), which can leave the receiver as given. Monte Carlo, which traces
+            no arc, samples the lines towards that same receiver. */
+            const bool shadowMode = mDemoConfiguration.isShadowDiscontinuity();
+            if (shadowMode)
                 visilib::computeShadowReceiver(occluderSet, &mJob.v0[0], mJob.v0.size() / 3, &mJob.v1[0], mJob.v1.size() / 3, mJob.receiver, mJob.config);
 
             result = UNKNOWN;
             // the traces and counts of the previous query go: those shown are of this one (see captureQueryCounts)
             debugger->clear();
             mShadowTraces.clear();
-            mDisplayedReceiver = mJob.shadowDiscontinuities ? mJob.receiver : v1;
+            mDisplayedReceiver = shadowMode ? mJob.receiver : v1;
             mInterrupted = false;
 
             debugger->getTimeout().clearStopRequest();
@@ -359,7 +364,7 @@ namespace visilibDemo
         computeShadowReceiver), else the receiver as given. The polygons are those startQuery hands the query. */
         std::vector<float> computeDisplayedReceiver()
         {
-            if (!mDemoConfiguration.isShadowDiscontinuity() || mDemoConfiguration.monteCarlo || occluderSet == nullptr || v0.empty() || v1.empty())
+            if (!mDemoConfiguration.isShadowDiscontinuity() || occluderSet == nullptr || v0.empty() || v1.empty())
                 return v1;
             std::vector<float> source = v0, receiver = v1;
             if (mDemoConfiguration.isSourceSwapped())
@@ -814,19 +819,37 @@ namespace visilibDemo
         void drawSolverTraces()
         {
             DemoDisplayOptions& d = mDemoConfiguration.display;
-            ImGui::Checkbox("removed edges", &d.removedEdges);
-            ImGui::Checkbox("removed triangles", &d.removedTriangles);
-            ImGui::Checkbox("sampling lines", &d.samplingLines);
+            // each item with its number: the segments of a line array, the triangles of a triangle array
+            auto label = [](const char* aName, size_t aCount) { return std::string(aName) + " (" + std::to_string(aCount) + ")"; };
+            auto count = [this](const GeometryTriangleMeshDescription& (HelperVisualDebugger::*aGetter)() const, size_t aVertices)
+            {
+                return debugger != nullptr ? (debugger->*aGetter)().vertexCount / aVertices : size_t(0);
+            };
+            const size_t edges = count(&HelperVisualDebugger::getRemovedEdges, 2);
+            const size_t triangles = count(&HelperVisualDebugger::getRemovedTriangles, 3);
+            const size_t freeLines = count(&HelperVisualDebugger::getSamplingLines, 2);
+            const size_t blocked = count(&HelperVisualDebugger::getBlockedSamplingLines, 2);
+            const size_t stabbing = count(&HelperVisualDebugger::getStabbingLines, 2);
+            const size_t extremal = count(&HelperVisualDebugger::getExtremalStabbingLines, 2);
+            ImGui::Checkbox(label("removed edges", edges).c_str(), &d.removedEdges);
+            ImGui::Checkbox(label("removed triangles", triangles).c_str(), &d.removedTriangles);
+            ImGui::Checkbox(label("sampling lines", freeLines + blocked).c_str(), &d.samplingLines);
+            if (freeLines + blocked > 0)
+            {
+                // the share of the sampling lines no occluder blocks
+                ImGui::SameLine();
+                ImGui::Text("visibility %.1f%%", 100.0 * double(freeLines) / double(freeLines + blocked));
+            }
             // which of them: those hitting no occluder, those hitting one
             ImGui::Indent();
             ImGui::BeginDisabled(!d.samplingLines);
-            ImGui::Checkbox("free", &d.samplingLinesFree);
+            ImGui::Checkbox(label("free", freeLines).c_str(), &d.samplingLinesFree);
             ImGui::SameLine();
-            ImGui::Checkbox("blocked", &d.samplingLinesBlocked);
+            ImGui::Checkbox(label("blocked", blocked).c_str(), &d.samplingLinesBlocked);
             ImGui::EndDisabled();
             ImGui::Unindent();
-            ImGui::Checkbox("stabbing lines", &d.stabbingLines);
-            ImGui::Checkbox("extremal stabbing lines", &d.extremalStabbingLines);
+            ImGui::Checkbox(label("stabbing lines", stabbing).c_str(), &d.stabbingLines);
+            ImGui::Checkbox(label("extremal stabbing lines", extremal).c_str(), &d.extremalStabbingLines);
         }
 
         /* What is drawn. Nothing here is computed: no change restarts the query. */
@@ -837,7 +860,12 @@ namespace visilibDemo
             if (!sectionHeader("Display", DemoConfiguration::SECTION_DISPLAY, true))
                 return;
 
-            ImGui::Checkbox("occluders", &d.scene);
+            size_t triangles = 0;
+            const size_t occluders = occluderSet != nullptr ? occluderSet->getOccluderCount() : 0;
+            for (size_t o = 0; o < occluders; o++)
+                triangles += occluderSet->getOccluderConnectedFaces(o)->size();
+            const std::string occludersLabel = "occluders (" + std::to_string(occluders) + " objects, " + std::to_string(triangles) + " triangles)";
+            ImGui::Checkbox(occludersLabel.c_str(), &d.scene);
             ImGui::Checkbox("grid", &d.grid);
             ImGui::SameLine();
             ImGui::Checkbox("axes", &d.axes);
