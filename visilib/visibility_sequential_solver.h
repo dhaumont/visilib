@@ -719,6 +719,8 @@ namespace visilib
          
                 if (myResult == ON_BOTH_SIDES)
                 {
+                    VisibilitySolver<P, S>::mQuery->onCellSplit(myPolytopeToSplit, myPolytopeLeft, myPolytopeRight, myPolyhedron, myPolyhedronFace,
+                        convert<MathVector3d>(face->getVertex(edge.x)), convert<MathVector3d>(face->getVertex(edge.y)));
                     V_ASSERT(MathPredicates::getRelativePosition(myPolytopeLeft, myPolyhedron, myHyperplane, mTolerance, myPolyhedronFace) == ON_NEGATIVE_SIDE);
                     V_ASSERT(MathPredicates::getRelativePosition(myPolytopeRight, myPolyhedron, myHyperplane, mTolerance, myPolyhedronFace) == ON_POSITIVE_SIDE);
                     size_t size_before = complex->getPolytopeCount();
@@ -987,6 +989,11 @@ namespace visilib
             else
             {
                 V_TRACE("!atLeastOneNewPolytopeIsBlocked: revert change");
+                // the cells split in this pass are whole again: their subtrees go (a piece split again goes with its ancestor)
+                for (auto polytope : toDelete)
+                {
+                    VisibilitySolver<P, S>::mQuery->onSplitReverted(polytope);
+                }
                 V_TRACE("complex->getPolytopeCount(): " << complex->getPolytopeCount() << " originalPolytopeCount: " << originalPolytopeCount);
 
                 while (complex->getPolytopeCount() != originalPolytopeCount)

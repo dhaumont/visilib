@@ -1,0 +1,313 @@
+/*
+Visilib, an open source library for exact visibility computation.
+Copyright(C) 2021 by Denis Haumont
+
+This file is part of Visilib.
+
+Visilib is free software : you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Visilib is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Visilib. If not, see <http://www.gnu.org/licenses/>
+*/
+
+#include "demo_raytracer.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <thread>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#include <GL/glu.h>
+
+using namespace visilib;
+
+namespace visilibDemo
+{
+    namespace
+    {
+        const double cEpsilon = 1e-9;
+
+        MathVector3d minimum(const MathVector3d& a, const MathVector3d& b) { return MathVector3d(std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)); }
+        MathVector3d maximum(const MathVector3d& a, const MathVector3d& b) { return MathVector3d(std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)); }
+
+        // Moller and Trumbore: the distance along the ray, or a negative value
+        double hitTriangle(const MathVector3d& o, const MathVector3d& d, const MathVector3d& a, const MathVector3d& b, const MathVector3d& c)
+        {
+            const MathVector3d e1 = b - a, e2 = c - a;
+            const MathVector3d p = MathVector3d::cross(d, e2);
+            const double det = e1.dot(p);
+            if (std::fabs(det) < 1e-18)
+                return -1.0;
+            const double inv = 1.0 / det;
+            const MathVector3d s = o - a;
+            const double u = s.dot(p) * inv;
+            if (u < 0.0 || u > 1.0)
+                return -1.0;
+            const MathVector3d q = MathVector3d::cross(s, e1);
+            const double v = d.dot(q) * inv;
+            if (v < 0.0 || u + v > 1.0)
+                return -1.0;
+            return e2.dot(q) * inv;
+        }
+
+        // the slab test: whether the ray meets the box before aMaximum
+        bool hitBox(const MathVector3d& o, const MathVector3d& inverse, const MathVector3d& lower, const MathVector3d& upper, double aMaximum)
+        {
+            double t0 = 0.0, t1 = aMaximum;
+            const double origins[3] = { o.x, o.y, o.z }, inverses[3] = { inverse.x, inverse.y, inverse.z };
+            const double lowers[3] = { lower.x, lower.y, lower.z }, uppers[3] = { upper.x, upper.y, upper.z };
+            for (int axis = 0; axis < 3; axis++)
+            {
+                double a = (lowers[axis] - origins[axis]) * inverses[axis];
+                double b = (uppers[axis] - origins[axis]) * inverses[axis];
+                if (a > b)
+                    std::swap(a, b);
+                t0 = std::max(t0, a);
+                t1 = std::min(t1, b);
+                if (t0 > t1)
+                    return false;
+            }
+            return true;
+        }
+    }
+
+    void DemoRayTracer::setTriangles(std::vector<MathVector3d> someTriangles)
+    {
+        mTriangles = std::move(someTriangles);
+        build();
+    }
+
+    void DemoRayTracer::build()
+    {
+        mNodes.clear();
+        mOrder.resize(mTriangles.size() / 3);
+        for (size_t i = 0; i < mOrder.size(); i++)
+            mOrder[i] = int(i);
+        if (!mOrder.empty())
+            buildNode(0, int(mOrder.size()), 0);
+    }
+
+    int DemoRayTracer::buildNode(int aFirst, int aCount, int aDepth)
+    {
+        const int index = int(mNodes.size());
+        mNodes.push_back(BvhNode());
+        Box box{ mTriangles[3 * mOrder[aFirst]], mTriangles[3 * mOrder[aFirst]] };
+        Box centers{ box.lower, box.lower };
+        for (int i = aFirst; i < aFirst + aCount; i++)
+        {
+            MathVector3d center(0, 0, 0);
+            for (int k = 0; k < 3; k++)
+            {
+                const MathVector3d& v = mTriangles[3 * mOrder[i] + k];
+                box.lower = minimum(box.lower, v);
+                box.upper = maximum(box.upper, v);
+                center += v;
+            }
+            center *= 1.0 / 3.0;
+            centers.lower = minimum(centers.lower, center);
+            centers.upper = maximum(centers.upper, center);
+        }
+        mNodes[index].box = box;
+        if (aCount <= 4 || aDepth > 40)
+        {
+            mNodes[index].first = aFirst;
+            mNodes[index].count = aCount;
+            return index;
+        }
+        // the median of the triangle centers along the longest side of their box
+        const MathVector3d extent = centers.upper - centers.lower;
+        const int axis = extent.x >= extent.y && extent.x >= extent.z ? 0 : (extent.y >= extent.z ? 1 : 2);
+        auto key = [&](int t)
+        {
+            const MathVector3d c = mTriangles[3 * t] + mTriangles[3 * t + 1] + mTriangles[3 * t + 2];
+            return axis == 0 ? c.x : (axis == 1 ? c.y : c.z);
+        };
+        const int middle = aFirst + aCount / 2;
+        std::nth_element(mOrder.begin() + aFirst, mOrder.begin() + middle, mOrder.begin() + aFirst + aCount,
+            [&](int a, int b) { return key(a) < key(b); });
+        const int left = buildNode(aFirst, middle - aFirst, aDepth + 1);
+        const int right = buildNode(middle, aFirst + aCount - middle, aDepth + 1);
+        mNodes[index].left = left;
+        mNodes[index].right = right;
+        return index;
+    }
+
+    int DemoRayTracer::intersect(const MathVector3d& o, const MathVector3d& d, double& t) const
+    {
+        int closest = -1;
+        // the receiver, a convex polygon of the tree
+        if (mTree != nullptr)
+        {
+            const std::vector<MathVector3d>& receiver = mTree->getReceiver();
+            for (size_t i = 1; i + 1 < receiver.size(); i++)
+            {
+                const double h = hitTriangle(o, d, receiver[0], receiver[i], receiver[i + 1]);
+                if (h > cEpsilon && h < t)
+                {
+                    t = h;
+                    closest = -2;
+                }
+            }
+        }
+        if (mNodes.empty())
+            return closest;
+        const MathVector3d inverse(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+        int stack[128];
+        int top = 0;
+        stack[top++] = 0;
+        while (top > 0)
+        {
+            const BvhNode& node = mNodes[stack[--top]];
+            if (!hitBox(o, inverse, node.box.lower, node.box.upper, t))
+                continue;
+            if (node.left < 0)
+            {
+                for (int i = node.first; i < node.first + node.count; i++)
+                {
+                    const int triangle = mOrder[i];
+                    const double h = hitTriangle(o, d, mTriangles[3 * triangle], mTriangles[3 * triangle + 1], mTriangles[3 * triangle + 2]);
+                    // the receiver first: a triangle lying in its plane leaves it in front
+                    if (h > cEpsilon && h < t - cEpsilon)
+                    {
+                        t = h;
+                        closest = triangle;
+                    }
+                }
+            }
+            else if (top + 2 <= 128)
+            {
+                stack[top++] = node.left;
+                stack[top++] = node.right;
+            }
+        }
+        return closest;
+    }
+
+    void DemoRayTracer::tracePixel(const Camera& aCamera, int x, int y, Pixel& aPixel, size_t& aVisited) const
+    {
+        // the ray of the pixel center, from the near plane to the far plane of the view
+        const double wx = aCamera.viewport[0] + (x + 0.5) * aCamera.viewport[2] / double(mWidth);
+        const double wy = aCamera.viewport[1] + (mHeight - 1 - y + 0.5) * aCamera.viewport[3] / double(mHeight);
+        double nx, ny, nz, fx, fy, fz;
+        if (gluUnProject(wx, wy, 0.0, aCamera.modelview, aCamera.projection, aCamera.viewport, &nx, &ny, &nz) != GL_TRUE
+            || gluUnProject(wx, wy, 1.0, aCamera.modelview, aCamera.projection, aCamera.viewport, &fx, &fy, &fz) != GL_TRUE)
+        {
+            return;
+        }
+        const MathVector3d origin(nx, ny, nz);
+        const MathVector3d direction(fx - nx, fy - ny, fz - nz);
+        double t = 1.0;
+        const int hit = intersect(origin, direction, t);
+        if (hit == -1)
+            return;
+        const MathVector3d point = origin + direction * t;
+        const MathVector3d unit = direction * (1.0 / direction.getNorm());
+        if (hit == -2)
+        {
+            aPixel.kind = RECEIVER;
+            const VisibilitySplitTree::Lighting lighting = mTree->light(point, mTree->getReceiverNormal());
+            aPixel.visible = float(lighting.visible);
+            aPixel.undecided = float(lighting.undecided);
+            aPixel.unoccluded = float(lighting.unoccluded);
+            aVisited += lighting.visited;
+            return;
+        }
+        // a surface of the scene: lit by a light at the eye
+        const MathVector3d& a = mTriangles[3 * hit];
+        MathVector3d normal = MathVector3d::cross(mTriangles[3 * hit + 1] - a, mTriangles[3 * hit + 2] - a);
+        const double length = normal.getNorm();
+        aPixel.kind = SURFACE;
+        aPixel.shade = float(0.2 + 0.6 * (length > 0.0 ? std::fabs(normal.dot(unit)) / length : 0.0));
+    }
+
+    void DemoRayTracer::render(const Camera& aCamera, int aWidth, std::atomic<float>& aProgress, const std::atomic<bool>& aStop)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        mWidth = std::max(1, aWidth);
+        mHeight = std::max(1, int(std::lround(double(mWidth) * aCamera.viewport[3] / std::max(1, aCamera.viewport[2]))));
+        mPixels.assign(size_t(mWidth) * mHeight, Pixel());
+        mStatistics = Statistics();
+        aProgress = 0.0f;
+
+        // the rows are shared by the threads, interleaved
+        const int threads = std::max(1, int(std::thread::hardware_concurrency()));
+        std::atomic<int> rowsDone(0);
+        std::vector<size_t> visited(threads, 0);
+        std::vector<std::thread> workers;
+        for (int w = 0; w < threads; w++)
+        {
+            workers.emplace_back([&, w]()
+            {
+                for (int y = w; y < mHeight && !aStop; y += threads)
+                {
+                    for (int x = 0; x < mWidth; x++)
+                        tracePixel(aCamera, x, y, mPixels[size_t(y) * mWidth + x], visited[w]);
+                    aProgress = float(++rowsDone) / float(mHeight);
+                }
+            });
+        }
+        for (std::thread& worker : workers)
+            worker.join();
+
+        size_t total = 0;
+        for (size_t v : visited)
+            total += v;
+        for (const Pixel& pixel : mPixels)
+        {
+            if (pixel.kind != RECEIVER)
+                continue;
+            mStatistics.receiverPixels++;
+            if (pixel.undecided > 0.0f)
+                mStatistics.undecidedPixels++;
+        }
+        mStatistics.meanVisited = mStatistics.receiverPixels > 0 ? double(total) / mStatistics.receiverPixels : 0.0;
+        mStatistics.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    }
+
+    void DemoRayTracer::compose(Shading aShading, std::vector<unsigned char>& someRGBA) const
+    {
+        someRGBA.assign(size_t(mWidth) * mHeight * 4, 255);
+        float brightest = 0.0f;
+        for (const Pixel& pixel : mPixels)
+        {
+            if (pixel.kind == RECEIVER)
+                brightest = std::max(brightest, pixel.unoccluded);
+        }
+        for (size_t i = 0; i < mPixels.size(); i++)
+        {
+            const Pixel& pixel = mPixels[i];
+            float r = 0.12f, g = 0.12f, b = 0.14f;
+            if (pixel.kind == SURFACE)
+            {
+                r = g = b = pixel.shade;
+            }
+            else if (pixel.kind == RECEIVER)
+            {
+                float value = 0.0f;
+                if (aShading == IRRADIANCE)
+                    value = brightest > 0.0f ? pixel.visible / brightest : 0.0f;
+                else
+                    value = pixel.unoccluded > 0.0f ? pixel.visible / pixel.unoccluded : 0.0f;
+                // the display gamma
+                value = std::pow(std::min(1.0f, std::max(0.0f, value)), 1.0f / 2.2f);
+                r = value;
+                g = 0.97f * value;
+                b = 0.9f * value;
+            }
+            someRGBA[4 * i] = (unsigned char)std::lround(255.0f * r);
+            someRGBA[4 * i + 1] = (unsigned char)std::lround(255.0f * g);
+            someRGBA[4 * i + 2] = (unsigned char)std::lround(255.0f * b);
+        }
+    }
+}

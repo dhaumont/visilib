@@ -37,6 +37,7 @@ space are caught in a circle of includes otherwise. */
 #include "visibility_occluder_ordering.h"
 #include "visibility_large_occluders.h"
 #include "visibility_line_measure.h"
+#include "visibility_split_tree.h"
 #include <array>
 
 #include "math_plucker_parallel_6.h"
@@ -2166,4 +2167,140 @@ bool MathLineMeasureTest(std::string&)
 	}
 	return true;
 #undef MEASURE_CHECK
+}
+
+/* The split tree of one triangle occluder, built by hand: the three hyperplanes of its edges, the leaf of the lines
+with the signs of the lines through the triangle hidden, every other one visible. From a point of the receiver, the
+visible fragments of the light are the light less the central projection of the triangle from the point: their form
+factor is compared with that of the exact clipped polygon, and all the fragments partition the light.*/
+bool MathSplitTreeTest(std::string&)
+{
+#define TREE_CHECK(condition) if (!(condition)) { std::cout << "Error in line " << __LINE__ << ": " #condition << std::endl; return false; }
+	typedef VisibilitySplitTree Tree;
+	const std::vector<MathVector3d> source{ MathVector3d(-0.5, -0.5, 1), MathVector3d(0.5, -0.5, 1), MathVector3d(0.5, 0.5, 1), MathVector3d(-0.5, 0.5, 1) };
+	const std::vector<MathVector3d> receiver{ MathVector3d(-2, -2, 0), MathVector3d(2, -2, 0), MathVector3d(2, 2, 0), MathVector3d(-2, 2, 0) };
+	const std::vector<MathVector3d> triangle{ MathVector3d(-0.3, -0.2, 0.5), MathVector3d(0.4, -0.1, 0.5), MathVector3d(0.0, 0.35, 0.5) };
+	const MathVector3d up(0, 0, 1);
+
+	// the hyperplane of an edge, of unit norm, and the form of the line from s to x on it
+	auto plane = [](const MathVector3d& a, const MathVector3d& b, MathVector3d& D, MathVector3d& L)
+	{
+		D = b - a;
+		L = MathVector3d::cross(a, b);
+		const double norm = std::sqrt(D.dot(D) + L.dot(L));
+		D = D * (1.0 / norm);
+		L = L * (1.0 / norm);
+	};
+	auto form = [](const MathVector3d& D, const MathVector3d& L, const MathVector3d& s, const MathVector3d& x)
+	{
+		return (x - s).dot(L) + MathVector3d::cross(s, x).dot(D);
+	};
+	MathVector3d D[3], L[3];
+	for (int e = 0; e < 3; e++)
+	{
+		plane(triangle[e], triangle[(e + 1) % 3], D[e], L[e]);
+	}
+	// the signs of the lines through the triangle (from the center of the light through its centroid)
+	const MathVector3d centroid = (triangle[0] + triangle[1] + triangle[2]) * (1.0 / 3.0);
+	const MathVector3d through = centroid + (centroid - MathVector3d(0, 0, 1)) * 2.0;
+	int blocked[3];
+	for (int e = 0; e < 3; e++)
+	{
+		blocked[e] = form(D[e], L[e], MathVector3d(0, 0, 1), through) < 0.0 ? 0 : 1; // 0: left (negative)
+	}
+
+	Tree tree;
+	tree.reset(Tree::AREA, source, receiver, MathVector3d(0, 0, -1));
+	std::vector<std::pair<int, int>> level{ std::make_pair(0, 0) };   // node, the sides taken so far (bits)
+	for (int e = 0; e < 3; e++)
+	{
+		std::vector<std::pair<int, int>> next;
+		for (const auto& node : level)
+		{
+			const std::pair<int, int> children = tree.split(node.first, D[e], L[e], triangle[e], triangle[(e + 1) % 3], size_t(e + 1));
+			next.push_back(std::make_pair(children.first, node.second));
+			next.push_back(std::make_pair(children.second, node.second | (1 << e)));
+		}
+		level = next;
+	}
+	const int blockedBits = blocked[0] | (blocked[1] << 1) | (blocked[2] << 2);
+	for (const auto& leaf : level)
+	{
+		tree.setStatus(leaf.first, leaf.second == blockedBits ? Tree::HIDDEN : Tree::VISIBLE);
+	}
+	tree.finish(true);
+	TREE_CHECK(tree.isValid());
+	TREE_CHECK(tree.getStatistics().visible == 7 && tree.getStatistics().hidden == 1);
+
+	// the shadow of the triangle on the light seen from x: its central projection onto the plane z = 1, clipped
+	auto exactVisible = [&](const MathVector3d& x)
+	{
+		std::vector<MathVector3d> projected;
+		for (const MathVector3d& v : triangle)
+		{
+			projected.push_back(x + (v - x) * ((1.0 - x.z) / (v.z - x.z)));
+		}
+		std::vector<MathLineHalfSpace> halfSpaces;
+		const double orientation = MathVector3d::cross(projected[1] - projected[0], projected[2] - projected[0]).dot(up) > 0.0 ? 1.0 : -1.0;
+		for (int e = 0; e < 3; e++)
+		{
+			// inside the projected triangle (where the form is negative): the cross product of its edge and the point has its orientation
+			MathLineHalfSpace h;
+			const MathVector3d edge = projected[(e + 1) % 3] - projected[e];
+			h.gradient = MathVector3d::cross(edge, up) * orientation;
+			h.constant = -h.gradient.dot(projected[e]);
+			halfSpaces.push_back(h);
+		}
+		std::vector<MathVector3d> shadow;
+		const double hidden = MathLineForms::clip(source, halfSpaces, shadow) ? MathLineForms::getFormFactor(x, up, shadow) : 0.0;
+		return MathLineForms::getFormFactor(x, up, source) - hidden;
+	};
+
+	const double sourceArea = MathLineForms::getArea(source);
+	double largest = 0.0;
+	size_t penumbra = 0;
+	for (int i = 0; i <= 20; i++)
+	{
+		for (int j = 0; j <= 20; j++)
+		{
+			const MathVector3d x(-1.5 + 0.15 * i, -1.5 + 0.15 * j, 0.0);
+			Tree::Fragments fragments;
+			tree.queryFromPoint(x, fragments, true);
+			double area = 0.0;
+			for (const auto* list : { &fragments.visible, &fragments.hidden, &fragments.undecided })
+			{
+				for (const auto& fragment : *list)
+				{
+					area += MathLineForms::getArea(fragment);
+				}
+			}
+			TREE_CHECK(std::fabs(area - sourceArea) < 1e-9);
+			const Tree::Lighting lighting = tree.light(x, up);
+			const double expected = exactVisible(x);
+			TREE_CHECK(std::fabs(lighting.unoccluded - MathLineForms::getFormFactor(x, up, source)) < 1e-12);
+			largest = std::max(largest, std::fabs(lighting.visible - expected));
+			if (lighting.visible > 1e-6 && lighting.visible < lighting.unoccluded - 1e-6)
+			{
+				penumbra++;
+			}
+		}
+	}
+	std::cout << "  one triangle: largest error of the visible form factor " << largest << ", " << penumbra << " of 441 points in the penumbra" << std::endl;
+	TREE_CHECK(largest < 1e-9);
+	TREE_CHECK(penumbra > 20);
+
+	// a pruned split makes a leaf again
+	Tree small;
+	small.reset(Tree::AREA, source, receiver, MathVector3d(0, 0, -1));
+	const std::pair<int, int> children = small.split(0, D[0], L[0], triangle[0], triangle[1], 1);
+	small.split(children.first, D[1], L[1], triangle[1], triangle[2], 2);
+	small.prune(0);
+	small.setStatus(0, Tree::VISIBLE);
+	small.finish(true);
+	TREE_CHECK(small.getStatistics().nodes == 1 && small.getStatistics().visible == 1);
+	Tree::Fragments whole;
+	small.queryFromPoint(MathVector3d(0, 0, 0), whole);
+	TREE_CHECK(whole.visible.size() == 1 && std::fabs(MathLineForms::getArea(whole.visible[0]) - sourceArea) < 1e-12);
+	return true;
+#undef TREE_CHECK
 }

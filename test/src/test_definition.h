@@ -32,6 +32,7 @@ bool MathLazyRationalTest(std::string&);
 bool MathOccluderOrderingTest(std::string&);
 bool MathLargeOccluderTest(std::string&);
 bool MathLineMeasureTest(std::string&);
+bool MathSplitTreeTest(std::string&);
 bool MathExactToleranceTest(std::string&);
 bool SolverOrderingTest(std::string&);
 bool SolverMinimumApertureTest(std::string&);

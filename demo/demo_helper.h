@@ -63,6 +63,9 @@ namespace visilibDemo
         bool isShown(const visilib::ShadowDiscontinuityTrace& aTrace) const { return isShown(aTrace.mEvent, aTrace.mContainment); }
         bool apertures = false;               /* the minimum aperture size, around each source, while it is on */
         bool cullSourceBackFaces = false;     /* draw the query polygons from their front side only */
+        /* The ray-traced image of the shadow mode, lit through the split tree of the query (see DemoRayTracer). */
+        int softShadowWidth = 480;            /* its width in pixels, the height from the aspect of the view */
+        int softShadowShading = 0;            /* 0: irradiance, 1: visibility ratio (DemoRayTracer::Shading) */
     };
 
     struct DemoConfiguration
@@ -314,7 +317,8 @@ namespace visilibDemo
             SECTION_QUERY_LIGHT,
             SECTION_DISPLAY,
             SECTION_SOLVER_TRACES,
-            SECTION_ADVANCED
+            SECTION_ADVANCED,
+            SECTION_SOFT_SHADOW
         };
         void resetSection(Section section);
 

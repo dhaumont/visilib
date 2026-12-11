@@ -242,6 +242,17 @@ namespace visilib
             mSplitPlanes.push_back(aPlane);
         }
 
+        /** @brief The node of the cell in the split tree of the query (see VisibilitySplitTree), -1 when none.*/
+        int getHistoryNode() const
+        {
+            return mHistoryNode;
+        }
+
+        void setHistoryNode(int aNode)
+        {
+            mHistoryNode = aNode;
+        }
+
         /** @brief Add a silhouette to the polyptope */
         void addSilhouette(Silhouette* silhouette)
         {
@@ -319,6 +330,7 @@ namespace visilib
         bool mCachedRepresentativeOptimised = false;
         unsigned long long mCachedRepresentativeVersion = 0;
 
+        int mHistoryNode = -1;                                           /** < @brief The node of the cell in the split tree (see getHistoryNode)*/
         std::vector<size_t> mSplitPlanes;                                /** < @brief The hyperplanes of the splits of the ancestors (see getSplitPlanes)*/
         std::set<std::pair<size_t, size_t> > mEdges;                      /** < @brief The edges of the polytope, each edge is defined by the indices of the two vertices supporting it*/
         std::set<std::pair<size_t, size_t> > mEdgesProcessed;

@@ -39,6 +39,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <string>
 #include <array>
 #include <map>
+#include <memory>
 #include <set>
 #include <atomic>
 #include <chrono>
@@ -63,6 +64,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "demo_viewer_glut.h"
 #include "demo_debug_visualisation_gl.h"
 #include "demo_helper.h"
+#include "demo_raytracer.h"
+#include "visibility_split_tree.h"
 #include "math_gmp_float.h"
 #include "math_mpfr.h"
 #include "math_arithmetic.h"
@@ -92,6 +95,7 @@ namespace visilibDemo
         ~VisilibDemoMain()
         {
             stopQuery(true);
+            stopRender();
         }
         bool init()
         {
@@ -132,6 +136,8 @@ namespace visilibDemo
 
             delete occluderSet;
             occluderSet = DemoHelper::createOccluderSet(meshContainer);
+            // the split tree was of the old scene (a render in progress keeps its own copy)
+            mSplitTree = nullptr;
 
             return true;
         }
@@ -147,6 +153,9 @@ namespace visilibDemo
             VisibilityResult result = UNKNOWN;
             std::vector<visilib::ShadowDiscontinuityArc> arcs;
             std::vector<float> receiver;
+            /* The history of the splits of the exact shadow query, kept for the soft shadow image (see
+            VisibilitySplitTree): shared, so that a render can go on reading the tree of a query once another starts. */
+            std::shared_ptr<visilib::VisibilitySplitTree> splitTree;
         };
 
         VisibilityExactQueryConfiguration makeQueryConfiguration() const
@@ -227,8 +236,15 @@ namespace visilibDemo
             const bool shadowMode = mDemoConfiguration.isShadowDiscontinuity();
             if (shadowMode)
                 visilib::computeShadowReceiver(occluderSet, &mJob.v0[0], mJob.v0.size() / 3, &mJob.v1[0], mJob.v1.size() / 3, mJob.receiver, mJob.config);
+            // the exact shadow query records its splits, for the soft shadow image
+            if (mJob.shadowDiscontinuities)
+            {
+                mJob.splitTree = std::make_shared<visilib::VisibilitySplitTree>();
+                mJob.config.splitTree = mJob.splitTree.get();
+            }
 
             result = UNKNOWN;
+            mSplitTree = nullptr;
             mFormFactorHistory.clear();
             mProofTime = -1.0f;
             mProofVisible = false;
@@ -286,6 +302,8 @@ namespace visilibDemo
                 mShadowTraces.push_back(visilib::ShadowDiscontinuityTrace(arc));
             mDisplayedReceiver = mJob.receiver;
             mInterrupted = debugger->getTimeout().isStopRequested();
+            // the tree of a complete query replaces that of the last one (an interrupted query has none)
+            mSplitTree = mJob.splitTree != nullptr && mJob.splitTree->isValid() ? mJob.splitTree : nullptr;
             captureQueryCounts();
             if (mJob.shadowDiscontinuities)
                 std::cout << "Shadow discontinuities: " << mJob.arcs.size() << " arcs" << std::endl;
@@ -311,6 +329,169 @@ namespace visilibDemo
         bool isQueryRunning() const
         {
             return mWorker.joinable();
+        }
+
+        /* The soft shadow image: traced in a thread of its own from the split tree of the last complete exact shadow
+        query, through the view as it was drawn last. The renderer holds copies of what it reads (the occluder
+        triangles, the tree, the camera), so that the scene and the query can change while it runs. */
+        void startRender()
+        {
+            if (isRendering() || mSplitTree == nullptr || !mHasCamera || meshContainer == nullptr)
+                return;
+            std::vector<MathVector3d> triangles;
+            for (size_t id : meshContainer->getGeometryIds())
+            {
+                GeometryDiscreteMeshDescription* mesh = meshContainer->createTriangleMeshDescription(id);
+                GeometryTriangleMeshDescription* description = dynamic_cast<GeometryTriangleMeshDescription*>(mesh);
+                if (description != nullptr)
+                {
+                    for (size_t f = 0; f < description->faceCount; f++)
+                    {
+                        for (int k = 0; k < 3; k++)
+                        {
+                            const size_t i = description->indexArray[3 * f + k];
+                            triangles.push_back(MathVector3d(description->vertexArray[3 * i], description->vertexArray[3 * i + 1], description->vertexArray[3 * i + 2]));
+                        }
+                    }
+                }
+                delete mesh;
+            }
+            mRenderer = std::make_unique<DemoRayTracer>();
+            mRenderer->setTriangles(std::move(triangles));
+            mRenderer->setTree(mSplitTree);
+            mRenderStop = false;
+            mRenderProgress = 0.0f;
+            mRenderRunning = true;
+            mRenderStart = std::chrono::steady_clock::now();
+            const DemoRayTracer::Camera camera = mCamera;
+            const int width = std::max(16, mDemoConfiguration.display.softShadowWidth);
+            DemoRayTracer* renderer = mRenderer.get();
+            mRenderThread = std::thread([this, renderer, camera, width]()
+            {
+                renderer->render(camera, width, mRenderProgress, mRenderStop);
+                mRenderRunning = false;
+            });
+            mShowImage = true;
+        }
+
+        /* Stop the render in progress and wait for it (its image is then incomplete). */
+        void stopRender()
+        {
+            if (!mRenderThread.joinable())
+                return;
+            mRenderStop = true;
+            mRenderThread.join();
+            mRenderRunning = false;
+            mImageDirty = true;
+        }
+
+        bool isRendering() const
+        {
+            return mRenderThread.joinable();
+        }
+
+        /* Join a finished render, and compose its image into the texture when it is new or the shading changed (in
+        the thread of the GL context). */
+        void updateRenderImage()
+        {
+            if (mRenderThread.joinable() && !mRenderRunning)
+            {
+                mRenderThread.join();
+                mImageDirty = true;
+                const DemoRayTracer::Statistics& statistics = mRenderer->getStatistics();
+                std::cout << "Soft shadow image: " << mRenderer->getWidth() << "x" << mRenderer->getHeight() << " in " << statistics.seconds
+                    << " s, " << statistics.receiverPixels << " receiver pixels, " << statistics.meanVisited << " nodes visited per pixel" << std::endl;
+            }
+            if (!mImageDirty || mRenderer == nullptr || isRendering() || mRenderer->getWidth() <= 0)
+                return;
+            mImageDirty = false;
+            std::vector<unsigned char> rgba;
+            mRenderer->compose(DemoRayTracer::Shading(mDemoConfiguration.display.softShadowShading), rgba);
+#ifdef USE_GLUT
+            if (mImageTexture == 0)
+                glGenTextures(1, &mImageTexture);
+            glBindTexture(GL_TEXTURE_2D, mImageTexture);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mRenderer->getWidth(), mRenderer->getHeight(), 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+            glBindTexture(GL_TEXTURE_2D, 0);
+#endif
+            mImageWidth = mRenderer->getWidth();
+            mImageHeight = mRenderer->getHeight();
+        }
+
+        /* The settings of the soft shadow image, its progress and the split tree it is lit with. */
+        void drawSoftShadowSection()
+        {
+            DemoDisplayOptions& d = mDemoConfiguration.display;
+            if (!sectionHeader("Soft shadow image", DemoConfiguration::SECTION_SOFT_SHADOW, false))
+                return;
+            ImGui::TextDisabled("the receiver lit through the split tree of the exact query (lazy visibility, Mora et al. 2012)");
+            if (ImGui::InputInt("Width", &d.softShadowWidth, 32, 128))
+                d.softShadowWidth = std::max(16, std::min(4096, d.softShadowWidth));
+            const char* shadings[] = { "Irradiance", "Visibility ratio" };
+            if (ImGui::Combo("Shading", &d.softShadowShading, shadings, IM_ARRAYSIZE(shadings)))
+                mImageDirty = true;
+
+            const bool treeReady = mSplitTree != nullptr && !isQueryRunning();
+            if (isRendering())
+            {
+                if (ImGui::Button("Stop"))
+                    stopRender();
+                ImGui::SameLine();
+                char text[64];
+                snprintf(text, sizeof(text), "%.0f%%, %.1f s", 100.0f * mRenderProgress.load(),
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - mRenderStart).count());
+                ImGui::ProgressBar(mRenderProgress.load(), ImVec2(-FLT_MIN, 0), text);
+            }
+            else
+            {
+                ImGui::BeginDisabled(!treeReady);
+                if (ImGui::Button("Render"))
+                    startRender();
+                ImGui::EndDisabled();
+                if (mRenderer != nullptr)
+                {
+                    ImGui::SameLine();
+                    ImGui::Checkbox("show image", &mShowImage);
+                }
+                if (!treeReady)
+                {
+                    ImGui::SameLine();
+                    ImGui::TextDisabled(isQueryRunning() ? "(the query runs)"
+                        : mDemoConfiguration.monteCarlo ? "(an exact solver is needed)" : "(compute a complete query first)");
+                }
+            }
+            if (mSplitTree != nullptr)
+            {
+                const visilib::VisibilitySplitTree::Statistics t = mSplitTree->getStatistics();
+                ImGui::Text("Split tree: %zu nodes, depth %d", t.nodes, t.depth);
+                ImGui::Text("leaves: %zu visible, %zu hidden, %zu undecided", t.visible, t.hidden, t.undecided);
+            }
+            if (mRenderer != nullptr && !isRendering())
+            {
+                const DemoRayTracer::Statistics& r = mRenderer->getStatistics();
+                ImGui::Text("Image %dx%d in %.2f s, %.1f nodes visited per receiver pixel", mRenderer->getWidth(), mRenderer->getHeight(), r.seconds, r.meanVisited);
+                if (r.undecidedPixels > 0)
+                    ImGui::Text("%zu of %zu receiver pixels with undecided light", r.undecidedPixels, r.receiverPixels);
+            }
+        }
+
+        /* The soft shadow image, in a window of its own, scaled to the window width. */
+        void drawSoftShadowWindow()
+        {
+            if (!mShowImage || mImageTexture == 0 || mImageWidth <= 0)
+                return;
+            ImGui::SetNextWindowSize(ImVec2(float(mImageWidth) + 16.0f, float(mImageHeight) + 40.0f), ImGuiCond_FirstUseEver);
+            if (ImGui::Begin("Soft shadow image", &mShowImage))
+            {
+                const float available = std::max(16.0f, ImGui::GetContentRegionAvail().x);
+                const float aspect = float(mImageHeight) / float(mImageWidth);
+                ImGui::Image((ImTextureID)(intptr_t)mImageTexture, ImVec2(available, available * aspect));
+            }
+            ImGui::End();
         }
 
         double getQueryElapsed() const
@@ -361,6 +542,7 @@ namespace visilibDemo
         {
             debugger->clear();
             result = UNKNOWN;
+            mSplitTree = nullptr;
             mShadowTraces.clear();
             mDisplayedReceiver = computeDisplayedReceiver();
             mInterrupted = false;
@@ -1353,6 +1535,8 @@ namespace visilibDemo
         
         void showGUI()
         {
+            updateRenderImage();
+            drawSoftShadowWindow();
            if (show_demo_window)
             {
                 ImGui::ShowDemoWindow(&show_demo_window);
@@ -1391,6 +1575,8 @@ namespace visilibDemo
                 else
                     drawQueryPolygons();
                 drawDisplaySection();
+                if (mDemoConfiguration.isShadowDiscontinuity())
+                    drawSoftShadowSection();
                 drawAdvancedSection();
 
                 ImGui::Separator();
@@ -1459,6 +1645,13 @@ namespace visilibDemo
                     source[i % 3] += v0[i] / float(count);
                 }
             }
+#ifdef USE_GLUT
+            // the view the soft shadow image is traced from: that of the last frame
+            glGetDoublev(GL_MODELVIEW_MATRIX, mCamera.modelview);
+            glGetDoublev(GL_PROJECTION_MATRIX, mCamera.projection);
+            glGetIntegerv(GL_VIEWPORT, mCamera.viewport);
+            mHasCamera = mCamera.viewport[2] > 0 && mCamera.viewport[3] > 0;
+#endif
             // the worker adds to the debug data as it goes: it is read under its lock
             std::lock_guard<std::mutex> myLock(debugger->getMutex());
             DemoDebugVisualisationGl::display(debugger, *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces);
@@ -1679,6 +1872,20 @@ namespace visilibDemo
         bool mStale = false;                  // the settings changed since the last query: its results are withdrawn
         float mComputePaneHeight = 95.0f;     // the height of the top pane, set by its splitter
         float mEtaAnimation = 0.0f;           // the phase of the tilt of the polygons in the region animation
+
+        std::shared_ptr<visilib::VisibilitySplitTree> mSplitTree; // the split tree of the last complete exact shadow query
+        DemoRayTracer::Camera mCamera;        // the view of the last frame (see display)
+        bool mHasCamera = false;
+        std::unique_ptr<DemoRayTracer> mRenderer; // the soft shadow image: in progress, or the last one
+        std::thread mRenderThread;            // the thread of the render in progress, joinable until updateRenderImage
+        std::atomic<bool> mRenderRunning{ false };
+        std::atomic<bool> mRenderStop{ false };
+        std::atomic<float> mRenderProgress{ 0.0f };
+        std::chrono::steady_clock::time_point mRenderStart;
+        GLuint mImageTexture = 0;             // the image, composed in the current shading
+        int mImageWidth = 0, mImageHeight = 0; // the size of the texture
+        bool mImageDirty = false;             // the texture is to be composed again
+        bool mShowImage = false;              // the image window is open
 
         DemoConfiguration mDemoConfiguration;
         bool forceDisplay = true;

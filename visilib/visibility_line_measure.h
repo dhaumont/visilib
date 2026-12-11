@@ -26,6 +26,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include "math_vector_3.h"
 #include "geometry_convex_polygon.h"
+#include "math_line_halfspace.h"
 
 namespace visilib
 {
@@ -178,10 +179,7 @@ namespace visilib
                 std::vector<HalfSpace> halfSpaces;
                 for (const Facet& facet : someFacets)
                 {
-                    const double sign = facet.sign != 0.0 ? facet.sign : 1.0;
-                    HalfSpace h;
-                    h.constant = sign * mAxis.dot(facet.location);
-                    h.gradient = MathVector3d::cross(mAxis, facet.direction) * sign;
+                    const HalfSpace h = MathLineForms::alongDirection(facet.direction, facet.location, facet.sign != 0.0 ? facet.sign : 1.0, mAxis);
                     if (!addHalfSpace(facet.sign, h, mPolygons[1], halfSpaces))
                     {
                         return 0.0;
@@ -219,62 +217,26 @@ namespace visilib
         void setTotal(double aTotal) { mTotal = aTotal; }
         size_t getSampleCount() const { return mSamples.size(); }
 
-        /** @brief The form factor from a point q of normal n to a polygon: the share of the cosine weighted hemisphere
-        of q it covers (Lambert's contour formula).*/
+        /** @brief The form factor from a point q of normal n to a polygon (see MathLineForms::getFormFactor).*/
         static double getFormFactor(const MathVector3d& q, const MathVector3d& n, const std::vector<MathVector3d>& aPolygon)
         {
-            double sum = 0.0;
-            for (size_t i = 0; i < aPolygon.size(); i++)
-            {
-                const MathVector3d a = aPolygon[i] - q;
-                const MathVector3d b = aPolygon[(i + 1) % aPolygon.size()] - q;
-                const MathVector3d c = MathVector3d::cross(a, b);
-                const double length = c.getNorm();
-                if (!(length > 0.0))
-                {
-                    continue;
-                }
-                const double angle = std::atan2(length, a.dot(b));
-                sum += angle * n.dot(c) / length;
-            }
-            return std::fabs(sum) / (2.0 * M_PI);
+            return MathLineForms::getFormFactor(q, n, aPolygon);
         }
 
-        /** @brief The solid angle of a polygon seen from a point (Van Oosterom and Strackee, over a fan of triangles).*/
+        /** @brief The solid angle of a polygon seen from a point (see MathLineForms::getSolidAngle).*/
         static double getSolidAngle(const MathVector3d& o, const std::vector<MathVector3d>& aPolygon)
         {
-            double sum = 0.0;
-            for (size_t i = 1; i + 1 < aPolygon.size(); i++)
-            {
-                const MathVector3d a = aPolygon[0] - o;
-                const MathVector3d b = aPolygon[i] - o;
-                const MathVector3d c = aPolygon[i + 1] - o;
-                const double la = a.getNorm(), lb = b.getNorm(), lc = c.getNorm();
-                const double numerator = a.dot(MathVector3d::cross(b, c));
-                const double denominator = la * lb * lc + a.dot(b) * lc + a.dot(c) * lb + b.dot(c) * la;
-                sum += 2.0 * std::atan2(numerator, denominator);
-            }
-            return std::fabs(sum);
+            return MathLineForms::getSolidAngle(o, aPolygon);
         }
 
         /** @brief The area of a planar polygon.*/
         static double getArea(const std::vector<MathVector3d>& aPolygon)
         {
-            MathVector3d sum(0, 0, 0);
-            for (size_t i = 0; i < aPolygon.size(); i++)
-            {
-                sum += MathVector3d::cross(aPolygon[i], aPolygon[(i + 1) % aPolygon.size()]);
-            }
-            return 0.5 * sum.getNorm();
+            return MathLineForms::getArea(aPolygon);
         }
 
     private:
-        /* The points x where constant + gradient.x <= 0 */
-        struct HalfSpace
-        {
-            double constant = 0.0;
-            MathVector3d gradient = MathVector3d(0, 0, 0);
-        };
+        typedef MathLineHalfSpace HalfSpace;
 
         struct Sample
         {
@@ -315,55 +277,19 @@ namespace visilib
             return true;
         }
 
-        /* The facet for the lines from the source point p to x1: (x1 - p).L + (p x x1).D = -p.L + x1.(L + D x p).*/
         static HalfSpace throughSourcePoint(const Facet& aFacet, const MathVector3d& p)
         {
-            HalfSpace h;
-            h.constant = -aFacet.sign * p.dot(aFacet.location);
-            h.gradient = (aFacet.location + MathVector3d::cross(aFacet.direction, p)) * aFacet.sign;
-            return h;
+            return MathLineForms::throughSourcePoint(aFacet.direction, aFacet.location, aFacet.sign, p);
         }
 
-        /* The facet for the lines from x0 to the receiver point q: (q - x0).L + (x0 x q).D = q.L + x0.(q x D - L).*/
         static HalfSpace throughReceiverPoint(const Facet& aFacet, const MathVector3d& q)
         {
-            HalfSpace h;
-            h.constant = aFacet.sign * q.dot(aFacet.location);
-            h.gradient = (MathVector3d::cross(q, aFacet.direction) - aFacet.location) * aFacet.sign;
-            return h;
+            return MathLineForms::throughReceiverPoint(aFacet.direction, aFacet.location, aFacet.sign, q);
         }
 
-        /* Clip a convex polygon by half spaces (Sutherland and Hodgman): false when nothing is left.*/
         static bool clip(const std::vector<MathVector3d>& aPolygon, const std::vector<HalfSpace>& someHalfSpaces, std::vector<MathVector3d>& aResult)
         {
-            aResult = aPolygon;
-            std::vector<MathVector3d> next;
-            for (const HalfSpace& h : someHalfSpaces)
-            {
-                next.clear();
-                const size_t count = aResult.size();
-                for (size_t i = 0; i < count; i++)
-                {
-                    const MathVector3d& a = aResult[i];
-                    const MathVector3d& b = aResult[(i + 1) % count];
-                    const double fa = h.constant + h.gradient.dot(a);
-                    const double fb = h.constant + h.gradient.dot(b);
-                    if (fa <= 0.0)
-                    {
-                        next.push_back(a);
-                    }
-                    if ((fa < 0.0 && fb > 0.0) || (fa > 0.0 && fb < 0.0))
-                    {
-                        next.push_back(a + (b - a) * (fa / (fa - fb)));
-                    }
-                }
-                aResult.swap(next);
-                if (aResult.size() < 3)
-                {
-                    return false;
-                }
-            }
-            return true;
+            return MathLineForms::clip(aPolygon, someHalfSpaces, aResult);
         }
 
         /* A quadrature of a convex polygon: each triangle of its fan cut in k^2 equal triangles, a point at the center of

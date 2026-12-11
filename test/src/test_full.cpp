@@ -78,6 +78,7 @@ const TestDefinition cTests[] =
     { "MathOccluderOrderingTest", &MathOccluderOrderingTest },
     { "MathLargeOccluderTest", &MathLargeOccluderTest },
     { "MathLineMeasureTest", &MathLineMeasureTest },
+    { "MathSplitTreeTest", &MathSplitTreeTest },
     { "MathExactToleranceTest", &MathExactToleranceTest },
     { "VisibilityTest", &VisibilityTest },
     { "DirectionalVisibilityTest", &DirectionalVisibilityTest },

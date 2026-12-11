@@ -35,6 +35,7 @@ namespace visilib
 
     class VisibilityOccluderOrdering;
     class ShadowDiscontinuityMonitor;
+    class VisibilitySplitTree;
 
     struct VisibilityExactQueryConfiguration
     {
@@ -120,6 +121,7 @@ namespace visilib
             largeOccluderMinimumHidden = 2;
             largeOccluderMaximumCount = 64;
             shadowMonitor = nullptr;
+            splitTree = nullptr;
         }
 
         VisibilityExactQueryConfiguration(const VisibilityExactQueryConfiguration& other)
@@ -154,6 +156,7 @@ namespace visilib
             largeOccluderMinimumHidden = other.largeOccluderMinimumHidden;
             largeOccluderMaximumCount = other.largeOccluderMaximumCount;
             shadowMonitor = other.shadowMonitor;
+            splitTree = other.splitTree;
         }
 
         bool silhouetteOptimization;                  /**< @brief Use silhouette optimization*/
@@ -191,6 +194,7 @@ namespace visilib
         bool exactMinimumAperture;                        /**< @brief Both exact solvers: a cell smaller than the minimum aperture (minimumNormalizedApertureSize, the square of the aperture over the size of the query polygons) is not searched any further (an optimization: a hole found by a ray of a larger cell still answers visible, and the sequential solver drops the cell as blocked): its diameter, or failing that twice its inradius, is below sqrt(minimumNormalizedApertureSize) times the diameter of the initial cell (see MathGeometry::cellDiameter). Off by default: the exact answer*/
         size_t largeOccluderMinimumHidden;                /**< @brief The fewest silhouette edges a patch must hide to be taken as a large occluder*/
         size_t largeOccluderMaximumCount;                 /**< @brief The most large occluders taken*/
+        VisibilitySplitTree* splitTree;                   /**< @brief Both exact solvers, without early stop: the history of the splits of the query is written there, each leaf with its verdict, to light any point of the receiver afterwards (see VisibilitySplitTree); the caller keeps it alive during the query. Nothing is recorded when null (the default)*/
         ShadowDiscontinuityMonitor* shadowMonitor;        /**< @brief computeShadowDiscontinuities: a view of the discontinuities, whose traces another thread may read while the query runs (see ShadowDiscontinuityMonitor); the caller keeps it alive during the query*/
     };
 

@@ -22,6 +22,8 @@ set(Src
    demo_helper.h
    demo_helper.cpp
    demo_main.cpp
+   demo_raytracer.h
+   demo_raytracer.cpp
    demo_viewer_glut.h
 
    external/imgui/imgui_demo.cpp

@@ -495,6 +495,7 @@ namespace visilib
                 if (myResult == ON_BOTH_SIDES)
                 {
                     V_ASSERT(myPolytopeLeft && myPolytopeRight);
+                    VisibilitySolver<P, S>::mQuery->onCellSplit(aPolytope, myPolytopeLeft, myPolytopeRight, myPolyhedron, myPolyhedronFace, a, b);
 #ifdef OUTPUT_DEBUG_FILE
                     V_LOG(debugOutput, "SPLIT SUCCESS ->recurse on Left and right childs", occlusionTreeNodeSymbol);
 #endif

@@ -48,6 +48,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "silhouette_container_embree.h"
 #include "shadow_discontinuity_extractor.h"
 #include "visibility_line_measure.h"
+#include "visibility_split_tree.h"
 #include "visibility_event.h"
 #include "visibility_event_registry.h"
 
@@ -160,6 +161,7 @@ namespace visilib
         void addVisibleCell(PluckerPolyhedron<P>* aPolyhedron, PluckerPolytope<P>* aPolytope)
         {
             onVisibilityProven();
+            setHistoryStatus(aPolytope, VisibilitySplitTree::VISIBLE);
             if (mShadowExtractor == nullptr || aPolytope->hasShadowTraces())
             {
                 return;
@@ -306,6 +308,39 @@ namespace visilib
         void onCellHidden(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron)
         {
             subtractCellMeasure(polytope, polyhedron, false);
+            setHistoryStatus(polytope, VisibilitySplitTree::HIDDEN);
+        }
+
+        /**@brief A cell split in two by the hyperplane aPlane of the polyhedron, the hyperplane of the occluder edge from
+        aBegin to anEnd: its children aLeft (the negative side) and aRight join the split tree, when one is recorded.*/
+        void onCellSplit(PluckerPolytope<P>* aParent, PluckerPolytope<P>* aLeft, PluckerPolytope<P>* aRight, PluckerPolyhedron<P>* polyhedron, size_t aPlane, const MathVector3d& aBegin, const MathVector3d& anEnd)
+        {
+            if (!mRecording || aParent == nullptr || aParent->getHistoryNode() < 0)
+            {
+                return;
+            }
+            // the hyperplane as the cells read it (see PluckerPolytope::getCellFacets): of unit norm
+            const P& plane = polyhedron->get(aPlane);
+            MathVector3d direction = convert<MathVector3d>(plane.getDirection());
+            MathVector3d location = convert<MathVector3d>(plane.getLocation());
+            const double norm = std::sqrt(direction.dot(direction) + location.dot(location));
+            if (norm > 0.0)
+            {
+                direction = direction * (1.0 / norm);
+                location = location * (1.0 / norm);
+            }
+            const std::pair<int, int> children = mConfiguration.splitTree->split(aParent->getHistoryNode(), direction, location, aBegin, anEnd, aPlane);
+            aLeft->setHistoryNode(children.first);
+            aRight->setHistoryNode(children.second);
+        }
+
+        /**@brief The split of aPolytope taken back (its pieces are gone, the cell is whole again): its subtree goes.*/
+        void onSplitReverted(PluckerPolytope<P>* aPolytope)
+        {
+            if (mRecording && aPolytope != nullptr)
+            {
+                mConfiguration.splitTree->prune(aPolytope->getHistoryNode());
+            }
         }
 
         /**@brief A leaf no line certified visible or hidden (validateLeafPolytope answered -1): its lines leave the
@@ -313,6 +348,7 @@ namespace visilib
         void onCellUndecided(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron)
         {
             subtractCellMeasure(polytope, polyhedron, true);
+            setHistoryStatus(polytope, VisibilitySplitTree::UNDECIDED);
         }
 
         /**@brief Attach a debugger to the query for visual inspection */
@@ -432,6 +468,7 @@ namespace visilib
         ShadowDiscontinuityExtractor<P, S>* mShadowExtractor;            /**< @brief The gathering of the shadow discontinuities, during a query that computes them*/
         VisibilityLineMeasure mLineMeasure;                              /**< @brief The visibility measure (see onCellHidden)*/
         bool mMeasuring = false;                                         /**< @brief Whether the query measures the visibility*/
+        bool mRecording = false;                                         /**< @brief Whether the query records its split tree (VisibilityExactQueryConfiguration::splitTree)*/
         std::vector<size_t> mInitialFacets;                              /**< @brief The facets of the initial cell (see getMeasuredFacets)*/
         std::vector<size_t> mMeasureCandidates;                          /**< @brief The hyperplanes a cell is measured with (see getMeasuredFacets)*/
 
@@ -461,6 +498,15 @@ namespace visilib
                 measured[i].sign = facets[i].sign;
             }
             return measured;
+        }
+
+        /**@brief The verdict on a cell, written on its leaf of the split tree when one is recorded.*/
+        void setHistoryStatus(PluckerPolytope<P>* aPolytope, VisibilitySplitTree::Status aStatus)
+        {
+            if (mRecording && aPolytope != nullptr)
+            {
+                mConfiguration.splitTree->setStatus(aPolytope->getHistoryNode(), aStatus);
+            }
         }
 
         /**@brief Take the measure of a cell off the visible lines, and tell the debugger the shares now.*/
@@ -768,6 +814,14 @@ namespace visilib
                 mShadowExtractor = new ShadowDiscontinuityExtractor<P, S>(&mEventRegistry, *mQueryPolygon[0], *mQueryPolygon[1], mSourceAxis);
             }
         }
+        /* The split tree is recorded by the exact solvers that search the whole beam: with an early stop, some cells are
+        never decided.*/
+        mRecording = false;
+        if (mConfiguration.splitTree != nullptr)
+        {
+            mConfiguration.splitTree->clear();
+            mRecording = mConfiguration.solverType != VisibilityExactQueryConfiguration::MONTE_CARLO && !mConfiguration.detectApertureOnly;
+        }
         /* The visibility measure starts from every line through both polygons, and loses the cells found hidden as the
         solver finds them: only a complete exact search finds them all. */
         mMeasuring = false;
@@ -841,6 +895,33 @@ namespace visilib
                 /* The measure of all the lines is that of the initial cell: the beam through both polygons, which the
                 polygons alone do not give when a light is not an area one (the lines of a directional light through the
                 receiver need not cross the light polygon).*/
+                if (mRecording)
+                {
+                    // the root of the split tree is the initial cell
+                    VisibilitySplitTree::Kind kind = VisibilitySplitTree::AREA;
+                    if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT)
+                    {
+                        kind = VisibilitySplitTree::POINT;
+                    }
+                    else if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
+                    {
+                        kind = VisibilitySplitTree::DIRECTIONAL;
+                    }
+                    else if (mQueryPolygon[0]->getVertexCount() < 3)
+                    {
+                        kind = VisibilitySplitTree::NONE; // a segment light
+                    }
+                    std::vector<MathVector3d> source, receiver;
+                    for (size_t i = 0; i < mQueryPolygon[0]->getVertexCount(); i++)
+                    {
+                        source.push_back(mQueryPolygon[0]->getVertex(i));
+                    }
+                    for (size_t i = 0; i < mQueryPolygon[1]->getVertexCount(); i++)
+                    {
+                        receiver.push_back(mQueryPolygon[1]->getVertex(i));
+                    }
+                    myPolytope->setHistoryNode(mConfiguration.splitTree->reset(kind, source, receiver, mSourceAxis));
+                }
                 if (mMeasuring)
                 {
                     std::set<size_t> initial;
@@ -901,6 +982,11 @@ namespace visilib
             result = solver->resolve();
           
             delete solver;
+        }
+        if (mRecording)
+        {
+            // a search given up leaves cells unsplit: no point can be lit from its tree
+            mConfiguration.splitTree->finish(result != FAILURE && !(mDebugger != nullptr && mDebugger->getTimeout().isOver()));
         }
 
         if (mShadowExtractor != nullptr)
@@ -1181,7 +1267,7 @@ namespace visilib
     bool VisibilityExactQuery_<P, S>::isOccluded(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron, const std::vector <Silhouette*> & aSilhouettes, const std::vector<P> & polytopeLines)
     {
         // the strict reading keeps every visible cell: the shadow discontinuities and the visibility measure need them all
-        return SilhouetteContainer::isOccluded(polytope, polyhedron, aSilhouettes, polytopeLines, mTolerance, mConfiguration.computeShadowDiscontinuities || mMeasuring);
+        return SilhouetteContainer::isOccluded(polytope, polyhedron, aSilhouettes, polytopeLines, mTolerance, mConfiguration.computeShadowDiscontinuities || mMeasuring || mRecording);
     }
 
     template<class P, class S>
