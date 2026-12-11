@@ -25,13 +25,16 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <vector>
 
 #include "math_vector_3.h"
+#include "visibility_light_geometry.h"
 #include "visibility_split_tree.h"
 
 namespace visilibDemo
 {
-    /* A ray tracer of the demo view, lighting the receiver with the split tree of a shadow query (see
-    visilib::VisibilitySplitTree): each pixel whose camera ray first meets the receiver is lit by the exact visible part
-    of the light seen from the hit point, which makes noise-free soft shadows. The other surfaces get a flat shading.
+    /* A ray tracer of the demo view, lighting the receiver of a shadow query: each pixel whose camera ray first meets
+    the receiver is lit by the part of the light seen from the hit point. The other surfaces get a flat shading.
+    - SPLIT_TREE: the exact visible part, from the split tree of the query (see visilib::VisibilitySplitTree): noise-free
+      soft shadows, once the query has ended.
+    - MONTE_CARLO: shadow rays from the point to samples of the light, without a query: the reference, noisy.
 
     The renderer owns everything it reads (the triangles, the tree, the camera), so that the scene can change while it
     runs; it keeps per pixel the lighting it found, and the image is composed from it in either shading without
@@ -43,6 +46,12 @@ namespace visilibDemo
         {
             IRRADIANCE,        /* the visible form factor, over the largest unoccluded one of the image's receiver */
             VISIBILITY_RATIO   /* the visible form factor over the unoccluded one, at each point */
+        };
+
+        enum Method
+        {
+            SPLIT_TREE,
+            MONTE_CARLO
         };
 
         /* The view the image is traced from: the matrices and the viewport of the 3D view (OpenGL conventions). */
@@ -57,14 +66,23 @@ namespace visilibDemo
         {
             size_t receiverPixels = 0;
             size_t undecidedPixels = 0;     /* receiver pixels some of whose light was left undecided */
-            double meanVisited = 0.0;       /* tree nodes per receiver pixel */
+            double meanVisited = 0.0;       /* tree nodes per receiver pixel (split tree) */
+            size_t shadowRays = 0;          /* the rays cast to the light (Monte Carlo) */
             double seconds = 0.0;
         };
 
         /* The scene: triangles as consecutive triples of points. */
         void setTriangles(std::vector<visilib::MathVector3d> someTriangles);
 
-        void setTree(std::shared_ptr<const visilib::VisibilitySplitTree> aTree) { mTree = aTree; }
+        /* The split tree method: the tree, and its light and receiver. */
+        void setTree(std::shared_ptr<const visilib::VisibilitySplitTree> aTree);
+
+        /* The Monte Carlo method: the light and the receiver, sampled with aSamples points of the light per receiver
+        point (a point or a directional light casts a single ray). */
+        void setLight(const visilib::VisibilityLightGeometry& aLight, int aSamples);
+
+        Method getMethod() const { return mMethod; }
+        int getSamples() const { return mSamples; }
 
         /* Trace a width x height image of aCamera (height from the aspect of the viewport); progress goes from 0 to 1,
         and stop ends the work early (the image is then incomplete). Several threads share the rows. */
@@ -72,6 +90,10 @@ namespace visilibDemo
 
         /* The image in RGBA, composed in aShading from the last render. */
         void compose(Shading aShading, std::vector<unsigned char>& someRGBA) const;
+
+        /* The visible share of the light at each pixel (row by row, top first), negative off the receiver: to compare
+        two renders of one view. */
+        void getVisibilityRatios(std::vector<float>& someRatios) const;
 
         int getWidth() const { return mWidth; }
         int getHeight() const { return mHeight; }
@@ -102,12 +124,19 @@ namespace visilibDemo
         int buildNode(int aFirst, int aCount, int aDepth);
         /* The closest hit along origin + t direction, t in (0, aMaximum): the triangle (-1 for none, -2 for the receiver) */
         int intersect(const visilib::MathVector3d& anOrigin, const visilib::MathVector3d& aDirection, double& t) const;
-        void tracePixel(const Camera& aCamera, int x, int y, Pixel& aPixel, size_t& aVisited) const;
+        /* Whether an occluder triangle cuts the segment from anOrigin to anOrigin + aDirection (its ends excluded). */
+        bool isOccluded(const visilib::MathVector3d& anOrigin, const visilib::MathVector3d& aDirection) const;
+        /* Monte Carlo: the visible form factor at x of normal n (see Pixel), and the rays cast. */
+        double sampleLight(const visilib::MathVector3d& x, const visilib::MathVector3d& n, double anUnoccluded, unsigned aSeed, size_t& aRays) const;
+        void tracePixel(const Camera& aCamera, int x, int y, Pixel& aPixel, size_t& aVisited, size_t& aRays) const;
 
         std::vector<visilib::MathVector3d> mTriangles;
         std::vector<int> mOrder;          /* the triangles in the order of the leaves */
         std::vector<BvhNode> mNodes;
+        Method mMethod = SPLIT_TREE;
         std::shared_ptr<const visilib::VisibilitySplitTree> mTree;
+        visilib::VisibilityLightGeometry mLight;  /* the light and the receiver, of the tree or as given */
+        int mSamples = 64;
         std::vector<Pixel> mPixels;
         int mWidth = 0, mHeight = 0;
         Statistics mStatistics;

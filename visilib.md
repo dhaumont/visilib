@@ -263,6 +263,48 @@ Pipeline: the solver runs without early stop; every certified visible cell goes 
   Cost: occlusion fusion AF 0.36 → 0.81 s, hand SEQ 7.4 → 9.9 s, hand AF 19.6 → 23 s.
 - The Monte Carlo solver's sampling-line ratio is not the same measure for a directional light (96% vs 53% on the
   triangle, where brute force gives 53.5%).
+- The half-space algebra (the forms with one endpoint fixed, Sutherland–Hodgman clip and split, Lambert's form
+  factor) is in `math_line_halfspace.h`, `MathLineForms`, shared with the split tree.
+
+### 7.2 Split tree and exact soft shadows (`splitTree`, Mora et al. 2012, lazyvisibility.pdf)
+
+- `VisibilityExactQueryConfiguration::splitTree` (caller-owned `VisibilitySplitTree*`, default null): the query
+  records the history of its splits. Root = the initial polytope; each ON_BOTH_SIDES split of the aperture finder or
+  the sequential solver (`VisibilityExactQuery::onCellSplit`) makes the parent INTERNAL with its splitter (the unit
+  hyperplane, as in `getCellFacets`, and the occluder edge) and two children: left = negative side (form < 0).
+  Leaves get VISIBLE (`addVisibleCell`), HIDDEN (`onCellHidden`), UNDECIDED (`onCellUndecided`); `finish` turns the
+  leaves dropped without a verdict into HIDDEN. Polytopes carry their node (`PluckerPolytope::getHistoryNode`).
+- The sequential solver's revert (no new cell blocked by a face: the pieces go, the parent stays) calls
+  `onSplitReverted` → `prune`: the subtree is removed and the node is a leaf again.
+- Recorded only by the exact solvers without `detectApertureOnly`; `isOccluded` is strict while recording (as for
+  the measure). The tree is invalid when the query failed or timed out.
+- From-point query (`queryFromPoint`): for a receiver point x the line s→x is affine in s
+  (`MathLineForms::throughReceiverPoint`), so each node cuts the source polygon by a half-plane; the fragments that
+  reach VISIBLE leaves are the part of the light seen from x. Iterative stack; ε = 1e-12·scale goes to the side the
+  rest of the polygon is on. Point light: one line, one path. Directional: the line (axis, x×axis), only inside the
+  beam (`isInBeam`).
+- `light(x, n)`: visible / undecided / unoccluded form factor (area), cosθ/r² (point), cosθ (directional).
+- Checks (scratch replay against brute-force ray casting at receiver points): triangle exact, hand max 0.59% (mean
+  0.03%), occlusion fusion max 0.16% (200k samples); the integral over the receiver matches the analytical measure
+  (hand 67.29 vs 67.27). ~0.5–2 µs per point. Unit test `MathSplitTreeTest`. Trees: triangle 93 nodes, occlusion
+  fusion AF 4653 / SEQ 229, hand AF 11201 / SEQ 5315.
+- Cost of recording (measure on in both): occlusion fusion AF 0.81 → 0.89 s, SEQ 0.059 → 0.065 s; hand SEQ 9.1 →
+  10.4 s, hand AF 26.9 → 25.1 s (noise). Same arcs and measure with and without.
+- Demo (shadow mode, "Soft shadow image" section): `demo/demo_raytracer.h` traces the current view (matrices captured
+  in `display()`, `gluUnProject`) through a median-split BVH of the occluders plus the receiver polygon, lighting
+  receiver hits with the tree; shadings irradiance (over the brightest unoccluded pixel) or visibility ratio. It runs
+  in its own thread on copies (triangles, `shared_ptr` tree, camera). 400×400 in ~20 ms on the hand.
+- The light and the receiver (kind, polygons, normals, light point, axis, `isInBeam`, unoccluded lighting) are
+  `VisibilityLightGeometry` (`visibility_light_geometry.h`), held by the tree (`getLight()`) and shared with the
+  Monte Carlo renderer.
+- Monte Carlo method of the image ("Method" combo, "Samples per point"; no query needed): at each receiver hit, N
+  stratified points of the source (√N×√N jittered strata; u picks the fan triangle by area), shadow rays through the
+  BVH (any hit, occluders only); visible = exact unoccluded form factor × kernel-weighted free share (ratio estimator,
+  kernel cosθx·cosθs/r²). Point / directional: one ray. Per-pixel `mt19937` seeded by the pixel (deterministic).
+  ~10–30 M rays/s; 256 samples at 400×400: 0.2–0.7 s.
+- Exact vs Monte Carlo, visibility ratio per receiver pixel (`DemoRayTracer::getVisibilityRatios`, scratch
+  render_check): triangle mean |diff| 0.0033 / 0.0012 / 0.00045 at 16 / 64 / 256 samples (1/√N), hand 0.014 /
+  0.0053 / 0.0020, occlusion fusion SEQ tree 0.012 / 0.0045 / 0.0017 (max 0.032, means 0.23256 vs 0.23255).
 
 ## 8. Demo, tests, case files
 
@@ -294,6 +336,11 @@ Pipeline: the solver runs without early stop; every certified visible cell goes 
 
 ## 10. Known issues and open questions
 
+- Split tree of the aperture finder on occlusion fusion (`shadow__degenerate_occlusion_fusion__oc0_0_0_1_135__...`):
+  a thin streak near the receiver edge gets too little light (tree 0.88, Monte Carlo and an independent brute force
+  over every triangle 1.0; image mean 0.2248 vs 0.2325). The sequential solver's tree is right there. Not
+  investigated: a visible cell of the AF ending as HIDDEN (dropped without a verdict, then `finish`) or a split the
+  tree does not see. The random-point checks of 7.2 missed it (the streak is thin); the Monte Carlo image finds it.
 - SINGLE_TRIANGLE_03/04 planar checks (silhouettes on) report missing arcs since the Fig. 3 rejection (accepted;
   still failing after d1d6314: 36 lines of ShadowDiscontinuityTest).
 - Cracked cubes symmetry, wide light (0.631), sequential with GEOMETRY_ID: since the patch candidates, one EEE arc

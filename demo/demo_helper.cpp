@@ -1156,6 +1156,8 @@ void DemoConfiguration::resetSection(Section section)
     case SECTION_SOFT_SHADOW:
         display.softShadowWidth = d.display.softShadowWidth;
         display.softShadowShading = d.display.softShadowShading;
+        display.softShadowMethod = d.display.softShadowMethod;
+        display.softShadowSamples = d.display.softShadowSamples;
         break;
     case SECTION_ADVANCED:
         // the occluder ordering is read by both exact solvers; the solver and the large occluders are of the shadow mode
@@ -1504,7 +1506,8 @@ std::string DemoConfiguration::jsonString() const
     nlohmann::json flags;
     forEachDisplayFlag(display, [&flags](const char* key, const bool& value) { flags[key] = value; });
     view["display"] = flags;
-    view["softShadow"] = { { "width", display.softShadowWidth }, { "shading", display.softShadowShading } };
+    view["softShadow"] = { { "width", display.softShadowWidth }, { "shading", display.softShadowShading },
+        { "method", display.softShadowMethod }, { "samples", display.softShadowSamples } };
     if (hasViewMatrix)
     {
         view["matrix"] = viewMatrix;
@@ -1829,6 +1832,10 @@ void DemoConfiguration::readConfig(const std::string& filename)
             const nlohmann::json& image = view["softShadow"];
             readNumber(image, "width", display.softShadowWidth);
             readNumber(image, "shading", display.softShadowShading);
+            readNumber(image, "method", display.softShadowMethod);
+            readNumber(image, "samples", display.softShadowSamples);
+            display.softShadowMethod = std::max(0, std::min(1, display.softShadowMethod));
+            display.softShadowSamples = std::max(1, std::min(4096, display.softShadowSamples));
             display.softShadowWidth = std::max(16, std::min(4096, display.softShadowWidth));
             display.softShadowShading = std::max(0, std::min(1, display.softShadowShading));
         }

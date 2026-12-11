@@ -336,7 +336,9 @@ namespace visilibDemo
         triangles, the tree, the camera), so that the scene and the query can change while it runs. */
         void startRender()
         {
-            if (isRendering() || mSplitTree == nullptr || !mHasCamera || meshContainer == nullptr)
+            const bool monteCarlo = mDemoConfiguration.display.softShadowMethod == DemoRayTracer::MONTE_CARLO;
+            visilib::VisibilityLightGeometry light;
+            if (isRendering() || !mHasCamera || meshContainer == nullptr || (monteCarlo ? !getLightGeometry(light) : mSplitTree == nullptr))
                 return;
             std::vector<MathVector3d> triangles;
             for (size_t id : meshContainer->getGeometryIds())
@@ -358,7 +360,10 @@ namespace visilibDemo
             }
             mRenderer = std::make_unique<DemoRayTracer>();
             mRenderer->setTriangles(std::move(triangles));
-            mRenderer->setTree(mSplitTree);
+            if (monteCarlo)
+                mRenderer->setLight(light, mDemoConfiguration.display.softShadowSamples);
+            else
+                mRenderer->setTree(mSplitTree);
             mRenderStop = false;
             mRenderProgress = 0.0f;
             mRenderRunning = true;
@@ -431,11 +436,17 @@ namespace visilibDemo
             ImGui::TextDisabled("the receiver lit through the split tree of the exact query (lazy visibility, Mora et al. 2012)");
             if (ImGui::InputInt("Width", &d.softShadowWidth, 32, 128))
                 d.softShadowWidth = std::max(16, std::min(4096, d.softShadowWidth));
+            const char* methods[] = { "Split tree (exact)", "Monte Carlo" };
+            ImGui::Combo("Method", &d.softShadowMethod, methods, IM_ARRAYSIZE(methods));
+            const bool monteCarlo = d.softShadowMethod == DemoRayTracer::MONTE_CARLO;
+            if (monteCarlo && ImGui::InputInt("Samples per point", &d.softShadowSamples, 16, 64))
+                d.softShadowSamples = std::max(1, std::min(4096, d.softShadowSamples));
             const char* shadings[] = { "Irradiance", "Visibility ratio" };
             if (ImGui::Combo("Shading", &d.softShadowShading, shadings, IM_ARRAYSIZE(shadings)))
                 mImageDirty = true;
 
-            const bool treeReady = mSplitTree != nullptr && !isQueryRunning();
+            // Monte Carlo needs no query: only the light, the receiver and the occluders
+            const bool canRender = !isQueryRunning() && (monteCarlo || mSplitTree != nullptr);
             if (isRendering())
             {
                 if (ImGui::Button("Stop"))
@@ -448,7 +459,7 @@ namespace visilibDemo
             }
             else
             {
-                ImGui::BeginDisabled(!treeReady);
+                ImGui::BeginDisabled(!canRender);
                 if (ImGui::Button("Render"))
                     startRender();
                 ImGui::EndDisabled();
@@ -457,7 +468,7 @@ namespace visilibDemo
                     ImGui::SameLine();
                     ImGui::Checkbox("show image", &mShowImage);
                 }
-                if (!treeReady)
+                if (!canRender)
                 {
                     ImGui::SameLine();
                     ImGui::TextDisabled(isQueryRunning() ? "(the query runs)"
@@ -473,7 +484,11 @@ namespace visilibDemo
             if (mRenderer != nullptr && !isRendering())
             {
                 const DemoRayTracer::Statistics& r = mRenderer->getStatistics();
-                ImGui::Text("Image %dx%d in %.2f s, %.1f nodes visited per receiver pixel", mRenderer->getWidth(), mRenderer->getHeight(), r.seconds, r.meanVisited);
+                if (mRenderer->getMethod() == DemoRayTracer::MONTE_CARLO)
+                    ImGui::Text("Image %dx%d (Monte Carlo, %d samples) in %.2f s, %zu shadow rays (%.1f M/s)", mRenderer->getWidth(), mRenderer->getHeight(),
+                        mRenderer->getSamples(), r.seconds, r.shadowRays, r.seconds > 0.0 ? 1e-6 * double(r.shadowRays) / r.seconds : 0.0);
+                else
+                    ImGui::Text("Image %dx%d (split tree) in %.2f s, %.1f nodes visited per receiver pixel", mRenderer->getWidth(), mRenderer->getHeight(), r.seconds, r.meanVisited);
                 if (r.undecidedPixels > 0)
                     ImGui::Text("%zu of %zu receiver pixels with undecided light", r.undecidedPixels, r.receiverPixels);
             }
@@ -555,12 +570,46 @@ namespace visilibDemo
         {
             if (!mDemoConfiguration.isShadowDiscontinuity() || occluderSet == nullptr || v0.empty() || v1.empty())
                 return v1;
-            std::vector<float> source = v0, receiver = v1;
-            if (mDemoConfiguration.isSourceSwapped())
-                std::swap(source, receiver);
-            std::vector<float> displayed;
-            visilib::computeShadowReceiver(occluderSet, &source[0], source.size() / 3, &receiver[0], receiver.size() / 3, displayed, makeQueryConfiguration());
+            std::vector<float> source, displayed;
+            getShadowPolygons(source, displayed);
             return displayed;
+        }
+
+        /* The light and the receiver of the shadow query of the current settings, as startQuery hands them: the
+        polygons in the order of the query, the receiver enlarged when asked (computeShadowReceiver). */
+        void getShadowPolygons(std::vector<float>& aSource, std::vector<float>& aReceiver)
+        {
+            aSource = v0;
+            std::vector<float> receiver = v1;
+            if (mDemoConfiguration.isSourceSwapped())
+                std::swap(aSource, receiver);
+            visilib::computeShadowReceiver(occluderSet, &aSource[0], aSource.size() / 3, &receiver[0], receiver.size() / 3, aReceiver, makeQueryConfiguration());
+        }
+
+        /* The light of the current settings for the Monte Carlo image, as the query takes it (see VisibilityExactQuery:
+        the point light at the center of the source, the directional one along the axis between the centers). */
+        bool getLightGeometry(visilib::VisibilityLightGeometry& aLight)
+        {
+            if (occluderSet == nullptr || v0.empty() || v1.empty())
+                return false;
+            std::vector<float> source, receiver;
+            getShadowPolygons(source, receiver);
+            auto toPoints = [](const std::vector<float>& someCoordinates)
+            {
+                std::vector<MathVector3d> points;
+                for (size_t i = 0; i + 2 < someCoordinates.size(); i += 3)
+                    points.push_back(MathVector3d(someCoordinates[i], someCoordinates[i + 1], someCoordinates[i + 2]));
+                return points;
+            };
+            const std::vector<MathVector3d> sourcePoints = toPoints(source), receiverPoints = toPoints(receiver);
+            if (sourcePoints.size() < 3 || receiverPoints.size() < 3)
+                return false;
+            const VisibilityExactQueryConfiguration::LightType type = mDemoConfiguration.getLightType();
+            const visilib::VisibilityLightGeometry::Kind kind = type == VisibilityExactQueryConfiguration::POINT_LIGHT ? visilib::VisibilityLightGeometry::POINT
+                : type == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT ? visilib::VisibilityLightGeometry::DIRECTIONAL
+                : visilib::VisibilityLightGeometry::AREA;
+            aLight.reset(kind, sourcePoints, receiverPoints, visilib::VisibilityLightGeometry::getAxis(sourcePoints, receiverPoints));
+            return true;
         }
 
         /* Compute the current settings: at the next frame, once the polygons are up to date. */

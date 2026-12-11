@@ -23,6 +23,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <random>
 #include <thread>
 
 #ifdef _WIN32
@@ -80,6 +81,21 @@ namespace visilibDemo
             }
             return true;
         }
+    }
+
+    void DemoRayTracer::setTree(std::shared_ptr<const VisibilitySplitTree> aTree)
+    {
+        mMethod = SPLIT_TREE;
+        mTree = aTree;
+        mLight = aTree != nullptr ? aTree->getLight() : VisibilityLightGeometry();
+    }
+
+    void DemoRayTracer::setLight(const VisibilityLightGeometry& aLight, int aSamples)
+    {
+        mMethod = MONTE_CARLO;
+        mTree = nullptr;
+        mLight = aLight;
+        mSamples = std::max(1, aSamples);
     }
 
     void DemoRayTracer::setTriangles(std::vector<MathVector3d> someTriangles)
@@ -146,10 +162,9 @@ namespace visilibDemo
     int DemoRayTracer::intersect(const MathVector3d& o, const MathVector3d& d, double& t) const
     {
         int closest = -1;
-        // the receiver, a convex polygon of the tree
-        if (mTree != nullptr)
+        // the receiver, a convex polygon
         {
-            const std::vector<MathVector3d>& receiver = mTree->getReceiver();
+            const std::vector<MathVector3d>& receiver = mLight.getReceiver();
             for (size_t i = 1; i + 1 < receiver.size(); i++)
             {
                 const double h = hitTriangle(o, d, receiver[0], receiver[i], receiver[i + 1]);
@@ -194,7 +209,118 @@ namespace visilibDemo
         return closest;
     }
 
-    void DemoRayTracer::tracePixel(const Camera& aCamera, int x, int y, Pixel& aPixel, size_t& aVisited) const
+    bool DemoRayTracer::isOccluded(const MathVector3d& o, const MathVector3d& d) const
+    {
+        if (mNodes.empty())
+            return false;
+        const MathVector3d inverse(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+        int stack[128];
+        int top = 0;
+        stack[top++] = 0;
+        while (top > 0)
+        {
+            const BvhNode& node = mNodes[stack[--top]];
+            if (!hitBox(o, inverse, node.box.lower, node.box.upper, 1.0))
+                continue;
+            if (node.left < 0)
+            {
+                for (int i = node.first; i < node.first + node.count; i++)
+                {
+                    const int triangle = mOrder[i];
+                    const double h = hitTriangle(o, d, mTriangles[3 * triangle], mTriangles[3 * triangle + 1], mTriangles[3 * triangle + 2]);
+                    if (h > cEpsilon && h < 1.0 - cEpsilon)
+                        return true;
+                }
+            }
+            else if (top + 2 <= 128)
+            {
+                stack[top++] = node.left;
+                stack[top++] = node.right;
+            }
+        }
+        return false;
+    }
+
+    double DemoRayTracer::sampleLight(const MathVector3d& x, const MathVector3d& n, double anUnoccluded, unsigned aSeed, size_t& aRays) const
+    {
+        if (anUnoccluded <= 0.0)
+            return 0.0;
+        switch (mLight.getKind())
+        {
+        case VisibilityLightGeometry::POINT:
+            aRays++;
+            return isOccluded(x, mLight.getPoint() - x) ? 0.0 : anUnoccluded;
+        case VisibilityLightGeometry::DIRECTIONAL:
+        {
+            // the ray through x back to the plane of the light (anUnoccluded > 0: x is in the beam)
+            const MathVector3d& axis = mLight.getAxis();
+            const MathVector3d& normal = mLight.getSourceNormal();
+            const double along = axis.dot(normal);
+            if (along == 0.0)
+                return 0.0;
+            aRays++;
+            const MathVector3d toLight = axis * ((mLight.getSource()[0] - x).dot(normal) / along);
+            return isOccluded(x, toLight) ? 0.0 : anUnoccluded;
+        }
+        case VisibilityLightGeometry::AREA:
+            break;
+        default:
+            return 0.0;
+        }
+
+        /* N points on the source, stratified: sqrt(N) x sqrt(N) jittered strata of the unit square, u picking the
+        triangle of the fan by its share of the area (and rescaled within it), the pair mapped uniformly on it. The
+        visible form factor is the unoccluded one (exact) times the kernel-weighted share of the free rays: a ratio
+        estimator, exact without occluders. */
+        const std::vector<MathVector3d>& source = mLight.getSource();
+        const MathVector3d& sourceNormal = mLight.getSourceNormal();
+        std::vector<double> cumulative;
+        double total = 0.0;
+        for (size_t i = 1; i + 1 < source.size(); i++)
+        {
+            total += MathVector3d::cross(source[i] - source[0], source[i + 1] - source[0]).getNorm();
+            cumulative.push_back(total);
+        }
+        if (total <= 0.0)
+            return 0.0;
+        std::mt19937 generator(aSeed);
+        std::uniform_real_distribution<double> uniform(0.0, 1.0);
+        const int side = std::max(1, int(std::lround(std::sqrt(double(mSamples)))));
+        double weights = 0.0, free = 0.0;
+        for (int i = 0; i < side; i++)
+        {
+            for (int j = 0; j < side; j++)
+            {
+                double u = (i + uniform(generator)) / side * total;
+                double v = (j + uniform(generator)) / side;
+                size_t t = 0;
+                while (t + 1 < cumulative.size() && cumulative[t] < u)
+                    t++;
+                const double begin = t == 0 ? 0.0 : cumulative[t - 1];
+                u = (u - begin) / (cumulative[t] - begin);
+                // the unit square onto the triangle (source[0], source[t + 1], source[t + 2])
+                if (u + v > 1.0)
+                {
+                    u = 1.0 - u;
+                    v = 1.0 - v;
+                }
+                const MathVector3d s = source[0] + (source[t + 1] - source[0]) * u + (source[t + 2] - source[0]) * v;
+                const MathVector3d d = s - x;
+                const double r2 = d.dot(d);
+                const double cosine = n.dot(d);
+                if (r2 <= 0.0 || cosine <= 0.0)
+                    continue;
+                const double k = cosine * std::fabs(sourceNormal.dot(d)) / (r2 * r2);
+                weights += k;
+                aRays++;
+                if (!isOccluded(x, d))
+                    free += k;
+            }
+        }
+        return weights > 0.0 ? anUnoccluded * free / weights : 0.0;
+    }
+
+    void DemoRayTracer::tracePixel(const Camera& aCamera, int x, int y, Pixel& aPixel, size_t& aVisited, size_t& aRays) const
     {
         // the ray of the pixel center, from the near plane to the far plane of the view
         const double wx = aCamera.viewport[0] + (x + 0.5) * aCamera.viewport[2] / double(mWidth);
@@ -216,11 +342,24 @@ namespace visilibDemo
         if (hit == -2)
         {
             aPixel.kind = RECEIVER;
-            const VisibilitySplitTree::Lighting lighting = mTree->light(point, mTree->getReceiverNormal());
-            aPixel.visible = float(lighting.visible);
-            aPixel.undecided = float(lighting.undecided);
-            aPixel.unoccluded = float(lighting.unoccluded);
-            aVisited += lighting.visited;
+            if (mMethod == SPLIT_TREE)
+            {
+                const VisibilitySplitTree::Lighting lighting = mTree->light(point, mLight.getReceiverNormal());
+                aPixel.visible = float(lighting.visible);
+                aPixel.undecided = float(lighting.undecided);
+                aPixel.unoccluded = float(lighting.unoccluded);
+                aVisited += lighting.visited;
+            }
+            else
+            {
+                // the side of the receiver the light is on
+                MathVector3d normal = mLight.getReceiverNormal();
+                if (normal.dot(mLight.getPoint() - point) < 0.0)
+                    normal = normal * -1.0;
+                const double unoccluded = mLight.getUnoccluded(point, normal);
+                aPixel.unoccluded = float(unoccluded);
+                aPixel.visible = float(sampleLight(point, normal, unoccluded, unsigned(y) * unsigned(mWidth) + unsigned(x) + 1u, aRays));
+            }
             return;
         }
         // a surface of the scene: lit by a light at the eye
@@ -243,7 +382,7 @@ namespace visilibDemo
         // the rows are shared by the threads, interleaved
         const int threads = std::max(1, int(std::thread::hardware_concurrency()));
         std::atomic<int> rowsDone(0);
-        std::vector<size_t> visited(threads, 0);
+        std::vector<size_t> visited(threads, 0), rays(threads, 0);
         std::vector<std::thread> workers;
         for (int w = 0; w < threads; w++)
         {
@@ -252,7 +391,7 @@ namespace visilibDemo
                 for (int y = w; y < mHeight && !aStop; y += threads)
                 {
                     for (int x = 0; x < mWidth; x++)
-                        tracePixel(aCamera, x, y, mPixels[size_t(y) * mWidth + x], visited[w]);
+                        tracePixel(aCamera, x, y, mPixels[size_t(y) * mWidth + x], visited[w], rays[w]);
                     aProgress = float(++rowsDone) / float(mHeight);
                 }
             });
@@ -263,6 +402,8 @@ namespace visilibDemo
         size_t total = 0;
         for (size_t v : visited)
             total += v;
+        for (size_t r : rays)
+            mStatistics.shadowRays += r;
         for (const Pixel& pixel : mPixels)
         {
             if (pixel.kind != RECEIVER)
@@ -273,6 +414,16 @@ namespace visilibDemo
         }
         mStatistics.meanVisited = mStatistics.receiverPixels > 0 ? double(total) / mStatistics.receiverPixels : 0.0;
         mStatistics.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    }
+
+    void DemoRayTracer::getVisibilityRatios(std::vector<float>& someRatios) const
+    {
+        someRatios.resize(mPixels.size());
+        for (size_t i = 0; i < mPixels.size(); i++)
+        {
+            const Pixel& pixel = mPixels[i];
+            someRatios[i] = pixel.kind != RECEIVER ? -1.0f : (pixel.unoccluded > 0.0f ? pixel.visible / pixel.unoccluded : 0.0f);
+        }
     }
 
     void DemoRayTracer::compose(Shading aShading, std::vector<unsigned char>& someRGBA) const

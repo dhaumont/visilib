@@ -27,6 +27,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include "math_vector_3.h"
 #include "math_line_halfspace.h"
+#include "visibility_light_geometry.h"
 
 namespace visilib
 {
@@ -50,13 +51,12 @@ namespace visilib
     class VisibilitySplitTree
     {
     public:
-        enum Kind
-        {
-            NONE,         /**< @brief No tree*/
-            AREA,         /**< @brief A polygon light*/
-            POINT,        /**< @brief A point light, at the center of the source*/
-            DIRECTIONAL   /**< @brief A directional light, along the axis*/
-        };
+        /** @brief The kind of light (see VisibilityLightGeometry): NONE for no tree.*/
+        typedef VisibilityLightGeometry::Kind Kind;
+        static constexpr Kind NONE = VisibilityLightGeometry::NONE;
+        static constexpr Kind AREA = VisibilityLightGeometry::AREA;
+        static constexpr Kind POINT = VisibilityLightGeometry::POINT;
+        static constexpr Kind DIRECTIONAL = VisibilityLightGeometry::DIRECTIONAL;
 
         enum Status
         {
@@ -117,22 +117,8 @@ namespace visilib
         {
             mNodes.clear();
             mNodes.push_back(Node());
-            mKind = aKind;
             mValid = false;
-            mSource = aSource;
-            mReceiver = aReceiver;
-            mAxis = anAxis;
-            mPoint = MathVector3d(0, 0, 0);
-            for (const MathVector3d& v : mSource)
-            {
-                mPoint += v;
-            }
-            if (!mSource.empty())
-            {
-                mPoint *= 1.0 / double(mSource.size());
-            }
-            mSourceNormal = getNormal(mSource);
-            mReceiverNormal = getNormal(mReceiver);
+            mLight.reset(aKind, aSource, aReceiver, anAxis);
             return 0;
         }
 
@@ -140,7 +126,7 @@ namespace visilib
         void clear()
         {
             mNodes.clear();
-            mKind = NONE;
+            mLight = VisibilityLightGeometry();
             mValid = false;
         }
 
@@ -216,15 +202,17 @@ namespace visilib
                     node.status = HIDDEN;
                 }
             }
-            mValid = aValid && !mNodes.empty() && mKind != NONE;
+            mValid = aValid && !mNodes.empty() && getKind() != NONE;
         }
 
         bool isValid() const { return mValid; }
-        Kind getKind() const { return mKind; }
+        Kind getKind() const { return mLight.getKind(); }
         const std::vector<Node>& getNodes() const { return mNodes; }
-        const std::vector<MathVector3d>& getSource() const { return mSource; }
-        const std::vector<MathVector3d>& getReceiver() const { return mReceiver; }
-        const MathVector3d& getReceiverNormal() const { return mReceiverNormal; }
+        /** @brief The light and the receiver of the tree.*/
+        const VisibilityLightGeometry& getLight() const { return mLight; }
+        const std::vector<MathVector3d>& getSource() const { return mLight.getSource(); }
+        const std::vector<MathVector3d>& getReceiver() const { return mLight.getReceiver(); }
+        const MathVector3d& getReceiverNormal() const { return mLight.getReceiverNormal(); }
 
         Statistics getStatistics() const
         {
@@ -257,15 +245,16 @@ namespace visilib
             someFragments.hidden.clear();
             someFragments.undecided.clear();
             someFragments.visited = 0;
-            if (mNodes.empty() || mKind == NONE)
+            const Kind kind = getKind();
+            if (mNodes.empty() || kind == NONE)
             {
                 return;
             }
-            if (mKind == DIRECTIONAL && !isInBeam(x))
+            if (kind == DIRECTIONAL && !isInBeam(x))
             {
                 return; // the ray through x misses the light: no line of the tree
             }
-            if (mKind != AREA)
+            if (kind != AREA)
             {
                 // the single line: down one path
                 int n = 0;
@@ -273,19 +262,19 @@ namespace visilib
                 {
                     someFragments.visited++;
                     const Node& node = mNodes[n];
-                    const double form = mKind == POINT
-                        ? MathLineForms::throughReceiverPoint(node.direction, node.location, 1.0, x).evaluate(mPoint)
-                        : MathLineForms::alongDirection(node.direction, node.location, 1.0, mAxis).evaluate(x);
+                    const double form = kind == POINT
+                        ? MathLineForms::throughReceiverPoint(node.direction, node.location, 1.0, x).evaluate(mLight.getPoint())
+                        : MathLineForms::alongDirection(node.direction, node.location, 1.0, mLight.getAxis()).evaluate(x);
                     n = form <= 0.0 ? node.left : node.right;
                 }
                 someFragments.visited++;
-                const std::vector<MathVector3d> line{ mKind == POINT ? mPoint : x };
+                const std::vector<MathVector3d> line{ kind == POINT ? mLight.getPoint() : x };
                 addFragment(mNodes[n].status, line, someFragments, aAll);
                 return;
             }
 
             std::vector<std::pair<int, std::vector<MathVector3d>>> stack;
-            stack.emplace_back(0, mSource);
+            stack.emplace_back(0, mLight.getSource());
             std::vector<MathVector3d> negative, positive;
             while (!stack.empty())
             {
@@ -341,11 +330,9 @@ namespace visilib
             Fragments fragments;
             queryFromPoint(x, fragments);
             lighting.visited = fragments.visited;
-            switch (mKind)
+            lighting.unoccluded = mLight.getUnoccluded(x, n);
+            if (getKind() == AREA)
             {
-            case AREA:
-            {
-                lighting.unoccluded = MathLineForms::getFormFactor(x, n, mSource);
                 for (const std::vector<MathVector3d>& fragment : fragments.visible)
                 {
                     lighting.visible += MathLineForms::getFormFactor(x, n, fragment);
@@ -354,71 +341,22 @@ namespace visilib
                 {
                     lighting.undecided += MathLineForms::getFormFactor(x, n, fragment);
                 }
-                break;
             }
-            case POINT:
+            else
             {
-                const MathVector3d d = mPoint - x;
-                const double r = d.getNorm();
-                lighting.unoccluded = r > 0.0 ? std::fabs(n.dot(d)) / (r * r * r) : 0.0;
+                // the single line: all or nothing
                 lighting.visible = fragments.visible.empty() ? 0.0 : lighting.unoccluded;
-                break;
-            }
-            case DIRECTIONAL:
-            {
-                const double length = mAxis.getNorm();
-                lighting.unoccluded = length > 0.0 && isInBeam(x) ? std::fabs(n.dot(mAxis)) / length : 0.0;
-                lighting.visible = fragments.visible.empty() ? 0.0 : lighting.unoccluded;
-                break;
-            }
-            default:
-                break;
             }
             return lighting;
         }
 
         /** @brief Whether the point x lies in the receiver the tree was built for (in its plane, within aTolerance).*/
-        bool isOnReceiver(const MathVector3d& x, double aTolerance = 1e-6) const
-        {
-            if (mReceiver.size() < 3 || std::fabs(mReceiverNormal.dot(x - mReceiver[0])) > aTolerance)
-            {
-                return false;
-            }
-            return isInPolygon(mReceiver, mReceiverNormal, x, aTolerance);
-        }
+        bool isOnReceiver(const MathVector3d& x, double aTolerance = 1e-6) const { return mLight.isOnReceiver(x, aTolerance); }
 
         /** @brief Directional light: whether the ray through x crosses the light polygon (the lines of the tree).*/
-        bool isInBeam(const MathVector3d& x) const
-        {
-            const double along = mAxis.dot(mSourceNormal);
-            if (mSource.size() < 3 || along == 0.0)
-            {
-                return false;
-            }
-            const MathVector3d s = x + mAxis * ((mSource[0] - x).dot(mSourceNormal) / along);
-            return isInPolygon(mSource, mSourceNormal, s, 0.0);
-        }
+        bool isInBeam(const MathVector3d& x) const { return mLight.isInBeam(x); }
 
     private:
-        static bool isInPolygon(const std::vector<MathVector3d>& aPolygon, const MathVector3d& aNormal, const MathVector3d& x, double aTolerance)
-        {
-            int side = 0;
-            for (size_t i = 0; i < aPolygon.size(); i++)
-            {
-                const double e = MathVector3d::cross(aPolygon[(i + 1) % aPolygon.size()] - aPolygon[i], x - aPolygon[i]).dot(aNormal);
-                const int s = e > aTolerance ? 1 : (e < -aTolerance ? -1 : 0);
-                if (s != 0)
-                {
-                    if (side != 0 && s != side)
-                    {
-                        return false;
-                    }
-                    side = s;
-                }
-            }
-            return true;
-        }
-
         void addFragment(Status aStatus, const std::vector<MathVector3d>& aFragment, Fragments& someFragments, bool aAll) const
         {
             if (aStatus == VISIBLE)
@@ -431,25 +369,8 @@ namespace visilib
             }
         }
 
-        static MathVector3d getNormal(const std::vector<MathVector3d>& aPolygon)
-        {
-            MathVector3d n(0, 0, 0);
-            for (size_t i = 1; i + 1 < aPolygon.size(); i++)
-            {
-                n += MathVector3d::cross(aPolygon[i] - aPolygon[0], aPolygon[i + 1] - aPolygon[0]);
-            }
-            const double length = n.getNorm();
-            return length > 0.0 ? n * (1.0 / length) : n;
-        }
-
         std::vector<Node> mNodes;
-        Kind mKind = NONE;
         bool mValid = false;
-        std::vector<MathVector3d> mSource;
-        std::vector<MathVector3d> mReceiver;
-        MathVector3d mSourceNormal = MathVector3d(0, 0, 0);
-        MathVector3d mReceiverNormal = MathVector3d(0, 0, 0);
-        MathVector3d mPoint = MathVector3d(0, 0, 0);   /**< @brief The point light*/
-        MathVector3d mAxis = MathVector3d(0, 0, 0);    /**< @brief The rays of the directional light*/
+        VisibilityLightGeometry mLight;   /**< @brief The light and the receiver*/
     };
 }

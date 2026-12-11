@@ -1,0 +1,169 @@
+/*
+Visilib, an open source library for exact visibility computation.
+Copyright(C) 2021 by Denis Haumont
+
+This file is part of Visilib.
+
+Visilib is free software : you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Visilib is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Visilib. If not, see <http://www.gnu.org/licenses/>
+*/
+
+#pragma once
+
+#include <cmath>
+#include <vector>
+
+#include "math_vector_3.h"
+#include "math_line_halfspace.h"
+
+namespace visilib
+{
+    /** @brief The light of a shadow query and the receiver it lights, in doubles: the source polygon (an area light),
+    its center (a point light) or the axis of its rays (a directional light, from the center of the source to the center
+    of the receiver, as the query takes it), and what a point of the receiver gets from it without occluders.
+
+    Shared by the split tree (VisibilitySplitTree), which tells which part of this light a point sees, and by the
+    renderers that sample it.*/
+    class VisibilityLightGeometry
+    {
+    public:
+        enum Kind
+        {
+            NONE,         /**< @brief No light*/
+            AREA,         /**< @brief A polygon light*/
+            POINT,        /**< @brief A point light, at the center of the source*/
+            DIRECTIONAL   /**< @brief A directional light, along the axis*/
+        };
+
+        /** @brief The light aSource of kind aKind over aReceiver; a directional light runs along anAxis.*/
+        void reset(Kind aKind, const std::vector<MathVector3d>& aSource, const std::vector<MathVector3d>& aReceiver, const MathVector3d& anAxis)
+        {
+            mKind = aKind;
+            mSource = aSource;
+            mReceiver = aReceiver;
+            mAxis = anAxis;
+            mPoint = getCenter(mSource);
+            mSourceNormal = getNormal(mSource);
+            mReceiverNormal = getNormal(mReceiver);
+        }
+
+        /** @brief The query's axis: from the center of the source to the center of the receiver.*/
+        static MathVector3d getAxis(const std::vector<MathVector3d>& aSource, const std::vector<MathVector3d>& aReceiver)
+        {
+            return getCenter(aReceiver) - getCenter(aSource);
+        }
+
+        Kind getKind() const { return mKind; }
+        const std::vector<MathVector3d>& getSource() const { return mSource; }
+        const std::vector<MathVector3d>& getReceiver() const { return mReceiver; }
+        const MathVector3d& getSourceNormal() const { return mSourceNormal; }
+        const MathVector3d& getReceiverNormal() const { return mReceiverNormal; }
+        const MathVector3d& getPoint() const { return mPoint; }
+        const MathVector3d& getAxis() const { return mAxis; }
+
+        /** @brief What the point x of normal n receives without occluders: the form factor of the source (area light),
+        cos / r^2 (point light), the cosine inside the beam (directional light).*/
+        double getUnoccluded(const MathVector3d& x, const MathVector3d& n) const
+        {
+            switch (mKind)
+            {
+            case AREA:
+                return MathLineForms::getFormFactor(x, n, mSource);
+            case POINT:
+            {
+                const MathVector3d d = mPoint - x;
+                const double r = d.getNorm();
+                return r > 0.0 ? std::fabs(n.dot(d)) / (r * r * r) : 0.0;
+            }
+            case DIRECTIONAL:
+            {
+                const double length = mAxis.getNorm();
+                return length > 0.0 && isInBeam(x) ? std::fabs(n.dot(mAxis)) / length : 0.0;
+            }
+            default:
+                return 0.0;
+            }
+        }
+
+        /** @brief Whether the point x lies in the receiver (in its plane, within aTolerance).*/
+        bool isOnReceiver(const MathVector3d& x, double aTolerance = 1e-6) const
+        {
+            if (mReceiver.size() < 3 || std::fabs(mReceiverNormal.dot(x - mReceiver[0])) > aTolerance)
+            {
+                return false;
+            }
+            return isInPolygon(mReceiver, mReceiverNormal, x, aTolerance);
+        }
+
+        /** @brief Directional light: whether the ray through x crosses the light polygon.*/
+        bool isInBeam(const MathVector3d& x) const
+        {
+            const double along = mAxis.dot(mSourceNormal);
+            if (mSource.size() < 3 || along == 0.0)
+            {
+                return false;
+            }
+            const MathVector3d s = x + mAxis * ((mSource[0] - x).dot(mSourceNormal) / along);
+            return isInPolygon(mSource, mSourceNormal, s, 0.0);
+        }
+
+        static MathVector3d getCenter(const std::vector<MathVector3d>& aPolygon)
+        {
+            MathVector3d c(0, 0, 0);
+            for (const MathVector3d& v : aPolygon)
+            {
+                c += v;
+            }
+            return aPolygon.empty() ? c : c * (1.0 / double(aPolygon.size()));
+        }
+
+        static MathVector3d getNormal(const std::vector<MathVector3d>& aPolygon)
+        {
+            MathVector3d n(0, 0, 0);
+            for (size_t i = 1; i + 1 < aPolygon.size(); i++)
+            {
+                n += MathVector3d::cross(aPolygon[i] - aPolygon[0], aPolygon[i + 1] - aPolygon[0]);
+            }
+            const double length = n.getNorm();
+            return length > 0.0 ? n * (1.0 / length) : n;
+        }
+
+    private:
+        static bool isInPolygon(const std::vector<MathVector3d>& aPolygon, const MathVector3d& aNormal, const MathVector3d& x, double aTolerance)
+        {
+            int side = 0;
+            for (size_t i = 0; i < aPolygon.size(); i++)
+            {
+                const double e = MathVector3d::cross(aPolygon[(i + 1) % aPolygon.size()] - aPolygon[i], x - aPolygon[i]).dot(aNormal);
+                const int s = e > aTolerance ? 1 : (e < -aTolerance ? -1 : 0);
+                if (s != 0)
+                {
+                    if (side != 0 && s != side)
+                    {
+                        return false;
+                    }
+                    side = s;
+                }
+            }
+            return true;
+        }
+
+        Kind mKind = NONE;
+        std::vector<MathVector3d> mSource;
+        std::vector<MathVector3d> mReceiver;
+        MathVector3d mSourceNormal = MathVector3d(0, 0, 0);
+        MathVector3d mReceiverNormal = MathVector3d(0, 0, 0);
+        MathVector3d mPoint = MathVector3d(0, 0, 0);   /**< @brief The point light*/
+        MathVector3d mAxis = MathVector3d(0, 0, 0);    /**< @brief The rays of the directional light*/
+    };
+}
