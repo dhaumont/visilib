@@ -64,9 +64,10 @@ namespace visilibDemo
 
         struct Statistics
         {
-            size_t receiverPixels = 0;
+            size_t receiverPixels = 0;      /* pixels some view ray of which meets the receiver */
             size_t undecidedPixels = 0;     /* receiver pixels some of whose light was left undecided */
-            double meanVisited = 0.0;       /* tree nodes per receiver pixel (split tree) */
+            size_t viewRays = 0;
+            double meanVisited = 0.0;       /* tree nodes per view ray meeting the receiver (split tree) */
             size_t shadowRays = 0;          /* the rays cast to the light (Monte Carlo) */
             double seconds = 0.0;
         };
@@ -81,8 +82,12 @@ namespace visilibDemo
         point (a point or a directional light casts a single ray). */
         void setLight(const visilib::VisibilityLightGeometry& aLight, int aSamples);
 
+        /* Supersampling: aSide x aSide view rays per pixel, on a regular grid of the pixel, averaged. */
+        void setSupersampling(int aSide) { mSupersampling = std::max(1, aSide); }
+
         Method getMethod() const { return mMethod; }
         int getSamples() const { return mSamples; }
+        int getSupersampling() const { return mSupersampling; }
 
         /* Trace a width x height image of aCamera (height from the aspect of the viewport); progress goes from 0 to 1,
         and stop ends the work early (the image is then incomplete). Several threads share the rows. */
@@ -110,14 +115,27 @@ namespace visilibDemo
             int left = -1, right = -1;    /* children, -1 for a leaf */
             int first = 0, count = 0;     /* triangles of a leaf */
         };
-        enum PixelKind : unsigned char { BACKGROUND, SURFACE, RECEIVER };
-        struct Pixel
+        enum SampleKind : unsigned char { BACKGROUND, SURFACE, RECEIVER };
+        /* What one view ray meets. */
+        struct Sample
         {
-            PixelKind kind = BACKGROUND;
+            SampleKind kind = BACKGROUND;
             float shade = 0.0f;           /* the flat shading of a surface */
             float visible = 0.0f;         /* the receiver: form factors (see VisibilitySplitTree::Lighting) */
             float undecided = 0.0f;
             float unoccluded = 0.0f;
+        };
+        /* The view rays of a pixel, summed by what they met: the image is composed from these in either shading. */
+        struct Pixel
+        {
+            unsigned short samples = 0;
+            unsigned short surface = 0;   /* the rays meeting a surface of the scene */
+            unsigned short receiver = 0;  /* the rays meeting the receiver */
+            float shade = 0.0f;           /* the sum of the shading of the surfaces met */
+            float visible = 0.0f;         /* sums over the receiver rays */
+            float ratio = 0.0f;           /* visible / unoccluded */
+            float undecided = 0.0f;
+            float unoccluded = 0.0f;      /* the largest */
         };
 
         void build();
@@ -128,6 +146,8 @@ namespace visilibDemo
         bool isOccluded(const visilib::MathVector3d& anOrigin, const visilib::MathVector3d& aDirection) const;
         /* Monte Carlo: the visible form factor at x of normal n (see Pixel), and the rays cast. */
         double sampleLight(const visilib::MathVector3d& x, const visilib::MathVector3d& n, double anUnoccluded, unsigned aSeed, size_t& aRays) const;
+        /* The view ray through the window point (wx, wy). */
+        void traceSample(const Camera& aCamera, double wx, double wy, unsigned aSeed, Sample& aSample, size_t& aVisited, size_t& aRays) const;
         void tracePixel(const Camera& aCamera, int x, int y, Pixel& aPixel, size_t& aVisited, size_t& aRays) const;
 
         std::vector<visilib::MathVector3d> mTriangles;
@@ -137,6 +157,7 @@ namespace visilibDemo
         std::shared_ptr<const visilib::VisibilitySplitTree> mTree;
         visilib::VisibilityLightGeometry mLight;  /* the light and the receiver, of the tree or as given */
         int mSamples = 64;
+        int mSupersampling = 1;
         std::vector<Pixel> mPixels;
         int mWidth = 0, mHeight = 0;
         Statistics mStatistics;

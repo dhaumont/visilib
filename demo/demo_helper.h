@@ -68,6 +68,7 @@ namespace visilibDemo
         int softShadowShading = 0;            /* 0: irradiance, 1: visibility ratio (DemoRayTracer::Shading) */
         int softShadowMethod = 0;             /* 0: the split tree of the query (exact), 1: Monte Carlo (DemoRayTracer::Method) */
         int softShadowSamples = 64;           /* Monte Carlo: the points of the light per receiver point */
+        int softShadowSupersampling = 1;      /* the view rays per pixel: this many squared, on a grid (1 to 8) */
     };
 
     struct DemoConfiguration

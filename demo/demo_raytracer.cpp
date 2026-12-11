@@ -320,11 +320,9 @@ namespace visilibDemo
         return weights > 0.0 ? anUnoccluded * free / weights : 0.0;
     }
 
-    void DemoRayTracer::tracePixel(const Camera& aCamera, int x, int y, Pixel& aPixel, size_t& aVisited, size_t& aRays) const
+    void DemoRayTracer::traceSample(const Camera& aCamera, double wx, double wy, unsigned aSeed, Sample& aSample, size_t& aVisited, size_t& aRays) const
     {
-        // the ray of the pixel center, from the near plane to the far plane of the view
-        const double wx = aCamera.viewport[0] + (x + 0.5) * aCamera.viewport[2] / double(mWidth);
-        const double wy = aCamera.viewport[1] + (mHeight - 1 - y + 0.5) * aCamera.viewport[3] / double(mHeight);
+        // the ray from the near plane to the far plane of the view
         double nx, ny, nz, fx, fy, fz;
         if (gluUnProject(wx, wy, 0.0, aCamera.modelview, aCamera.projection, aCamera.viewport, &nx, &ny, &nz) != GL_TRUE
             || gluUnProject(wx, wy, 1.0, aCamera.modelview, aCamera.projection, aCamera.viewport, &fx, &fy, &fz) != GL_TRUE)
@@ -341,13 +339,13 @@ namespace visilibDemo
         const MathVector3d unit = direction * (1.0 / direction.getNorm());
         if (hit == -2)
         {
-            aPixel.kind = RECEIVER;
+            aSample.kind = RECEIVER;
             if (mMethod == SPLIT_TREE)
             {
                 const VisibilitySplitTree::Lighting lighting = mTree->light(point, mLight.getReceiverNormal());
-                aPixel.visible = float(lighting.visible);
-                aPixel.undecided = float(lighting.undecided);
-                aPixel.unoccluded = float(lighting.unoccluded);
+                aSample.visible = float(lighting.visible);
+                aSample.undecided = float(lighting.undecided);
+                aSample.unoccluded = float(lighting.unoccluded);
                 aVisited += lighting.visited;
             }
             else
@@ -357,8 +355,8 @@ namespace visilibDemo
                 if (normal.dot(mLight.getPoint() - point) < 0.0)
                     normal = normal * -1.0;
                 const double unoccluded = mLight.getUnoccluded(point, normal);
-                aPixel.unoccluded = float(unoccluded);
-                aPixel.visible = float(sampleLight(point, normal, unoccluded, unsigned(y) * unsigned(mWidth) + unsigned(x) + 1u, aRays));
+                aSample.unoccluded = float(unoccluded);
+                aSample.visible = float(sampleLight(point, normal, unoccluded, aSeed, aRays));
             }
             return;
         }
@@ -366,8 +364,42 @@ namespace visilibDemo
         const MathVector3d& a = mTriangles[3 * hit];
         MathVector3d normal = MathVector3d::cross(mTriangles[3 * hit + 1] - a, mTriangles[3 * hit + 2] - a);
         const double length = normal.getNorm();
-        aPixel.kind = SURFACE;
-        aPixel.shade = float(0.2 + 0.6 * (length > 0.0 ? std::fabs(normal.dot(unit)) / length : 0.0));
+        aSample.kind = SURFACE;
+        aSample.shade = float(0.2 + 0.6 * (length > 0.0 ? std::fabs(normal.dot(unit)) / length : 0.0));
+    }
+
+    void DemoRayTracer::tracePixel(const Camera& aCamera, int x, int y, Pixel& aPixel, size_t& aVisited, size_t& aRays) const
+    {
+        // a regular grid of side x side rays in the pixel (its center for one)
+        const int side = mSupersampling;
+        const double pixelWidth = aCamera.viewport[2] / double(mWidth);
+        const double pixelHeight = aCamera.viewport[3] / double(mHeight);
+        for (int j = 0; j < side; j++)
+        {
+            for (int i = 0; i < side; i++)
+            {
+                const double wx = aCamera.viewport[0] + (x + (i + 0.5) / side) * pixelWidth;
+                const double wy = aCamera.viewport[1] + (mHeight - 1 - y + (j + 0.5) / side) * pixelHeight;
+                // a seed per ray: the light samples differ from one ray of the pixel to the next
+                const unsigned seed = ((unsigned(y) * unsigned(mWidth) + unsigned(x)) * unsigned(side * side) + unsigned(j * side + i)) * 2654435761u + 1u;
+                Sample sample;
+                traceSample(aCamera, wx, wy, seed, sample, aVisited, aRays);
+                aPixel.samples++;
+                if (sample.kind == SURFACE)
+                {
+                    aPixel.surface++;
+                    aPixel.shade += sample.shade;
+                }
+                else if (sample.kind == RECEIVER)
+                {
+                    aPixel.receiver++;
+                    aPixel.visible += sample.visible;
+                    aPixel.undecided += sample.undecided;
+                    aPixel.ratio += sample.unoccluded > 0.0f ? sample.visible / sample.unoccluded : 0.0f;
+                    aPixel.unoccluded = std::max(aPixel.unoccluded, sample.unoccluded);
+                }
+            }
+        }
     }
 
     void DemoRayTracer::render(const Camera& aCamera, int aWidth, std::atomic<float>& aProgress, const std::atomic<bool>& aStop)
@@ -399,20 +431,22 @@ namespace visilibDemo
         for (std::thread& worker : workers)
             worker.join();
 
-        size_t total = 0;
+        size_t total = 0, receiverRays = 0;
         for (size_t v : visited)
             total += v;
         for (size_t r : rays)
             mStatistics.shadowRays += r;
         for (const Pixel& pixel : mPixels)
         {
-            if (pixel.kind != RECEIVER)
+            mStatistics.viewRays += pixel.samples;
+            if (pixel.receiver == 0)
                 continue;
+            receiverRays += pixel.receiver;
             mStatistics.receiverPixels++;
             if (pixel.undecided > 0.0f)
                 mStatistics.undecidedPixels++;
         }
-        mStatistics.meanVisited = mStatistics.receiverPixels > 0 ? double(total) / mStatistics.receiverPixels : 0.0;
+        mStatistics.meanVisited = receiverRays > 0 ? double(total) / receiverRays : 0.0;
         mStatistics.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     }
 
@@ -422,7 +456,7 @@ namespace visilibDemo
         for (size_t i = 0; i < mPixels.size(); i++)
         {
             const Pixel& pixel = mPixels[i];
-            someRatios[i] = pixel.kind != RECEIVER ? -1.0f : (pixel.unoccluded > 0.0f ? pixel.visible / pixel.unoccluded : 0.0f);
+            someRatios[i] = pixel.receiver == 0 ? -1.0f : pixel.ratio / pixel.receiver;
         }
     }
 
@@ -431,30 +465,28 @@ namespace visilibDemo
         someRGBA.assign(size_t(mWidth) * mHeight * 4, 255);
         float brightest = 0.0f;
         for (const Pixel& pixel : mPixels)
-        {
-            if (pixel.kind == RECEIVER)
-                brightest = std::max(brightest, pixel.unoccluded);
-        }
+            brightest = std::max(brightest, pixel.unoccluded);
+        const float background[3] = { 0.12f, 0.12f, 0.14f };
+        const float tint[3] = { 1.0f, 0.97f, 0.9f };
         for (size_t i = 0; i < mPixels.size(); i++)
         {
             const Pixel& pixel = mPixels[i];
-            float r = 0.12f, g = 0.12f, b = 0.14f;
-            if (pixel.kind == SURFACE)
+            float r = background[0], g = background[1], b = background[2];
+            if (pixel.samples > 0)
             {
-                r = g = b = pixel.shade;
-            }
-            else if (pixel.kind == RECEIVER)
-            {
+                // the receiver: the mean of its rays, then the display gamma
                 float value = 0.0f;
-                if (aShading == IRRADIANCE)
-                    value = brightest > 0.0f ? pixel.visible / brightest : 0.0f;
-                else
-                    value = pixel.unoccluded > 0.0f ? pixel.visible / pixel.unoccluded : 0.0f;
-                // the display gamma
-                value = std::pow(std::min(1.0f, std::max(0.0f, value)), 1.0f / 2.2f);
-                r = value;
-                g = 0.97f * value;
-                b = 0.9f * value;
+                if (pixel.receiver > 0)
+                {
+                    value = aShading == IRRADIANCE ? (brightest > 0.0f ? pixel.visible / pixel.receiver / brightest : 0.0f) : pixel.ratio / pixel.receiver;
+                    value = std::pow(std::min(1.0f, std::max(0.0f, value)), 1.0f / 2.2f);
+                }
+                // the colors of the rays, by their share of the pixel: surfaces, receiver, and background for the others
+                const float backgroundRays = float(pixel.samples - pixel.surface - pixel.receiver);
+                const float inverse = 1.0f / float(pixel.samples);
+                float* channels[3] = { &r, &g, &b };
+                for (int c = 0; c < 3; c++)
+                    *channels[c] = (pixel.shade + float(pixel.receiver) * value * tint[c] + backgroundRays * background[c]) * inverse;
             }
             someRGBA[4 * i] = (unsigned char)std::lround(255.0f * r);
             someRGBA[4 * i + 1] = (unsigned char)std::lround(255.0f * g);

@@ -360,6 +360,7 @@ namespace visilibDemo
             }
             mRenderer = std::make_unique<DemoRayTracer>();
             mRenderer->setTriangles(std::move(triangles));
+            mRenderer->setSupersampling(std::max(1, std::min(8, mDemoConfiguration.display.softShadowSupersampling)));
             if (monteCarlo)
                 mRenderer->setLight(light, mDemoConfiguration.display.softShadowSamples);
             else
@@ -441,6 +442,11 @@ namespace visilibDemo
             const bool monteCarlo = d.softShadowMethod == DemoRayTracer::MONTE_CARLO;
             if (monteCarlo && ImGui::InputInt("Samples per point", &d.softShadowSamples, 16, 64))
                 d.softShadowSamples = std::max(1, std::min(4096, d.softShadowSamples));
+            // the view rays per pixel, on a grid: n x n
+            const char* supersampling[] = { "1", "4 (2x2)", "9 (3x3)", "16 (4x4)", "25 (5x5)", "36 (6x6)", "49 (7x7)", "64 (8x8)" };
+            int side = std::max(1, std::min(8, d.softShadowSupersampling)) - 1;
+            if (ImGui::Combo("Rays per pixel", &side, supersampling, IM_ARRAYSIZE(supersampling)))
+                d.softShadowSupersampling = side + 1;
             const char* shadings[] = { "Irradiance", "Visibility ratio" };
             if (ImGui::Combo("Shading", &d.softShadowShading, shadings, IM_ARRAYSIZE(shadings)))
                 mImageDirty = true;
@@ -485,10 +491,12 @@ namespace visilibDemo
             {
                 const DemoRayTracer::Statistics& r = mRenderer->getStatistics();
                 if (mRenderer->getMethod() == DemoRayTracer::MONTE_CARLO)
-                    ImGui::Text("Image %dx%d (Monte Carlo, %d samples) in %.2f s, %zu shadow rays (%.1f M/s)", mRenderer->getWidth(), mRenderer->getHeight(),
-                        mRenderer->getSamples(), r.seconds, r.shadowRays, r.seconds > 0.0 ? 1e-6 * double(r.shadowRays) / r.seconds : 0.0);
+                    ImGui::Text("Image %dx%d, %d rays per pixel (Monte Carlo, %d samples) in %.2f s, %zu shadow rays (%.1f M/s)", mRenderer->getWidth(), mRenderer->getHeight(),
+                        mRenderer->getSupersampling() * mRenderer->getSupersampling(), mRenderer->getSamples(), r.seconds, r.shadowRays,
+                        r.seconds > 0.0 ? 1e-6 * double(r.shadowRays) / r.seconds : 0.0);
                 else
-                    ImGui::Text("Image %dx%d (split tree) in %.2f s, %.1f nodes visited per receiver pixel", mRenderer->getWidth(), mRenderer->getHeight(), r.seconds, r.meanVisited);
+                    ImGui::Text("Image %dx%d, %d rays per pixel (split tree) in %.2f s, %.1f nodes visited per receiver ray", mRenderer->getWidth(), mRenderer->getHeight(),
+                        mRenderer->getSupersampling() * mRenderer->getSupersampling(), r.seconds, r.meanVisited);
                 if (r.undecidedPixels > 0)
                     ImGui::Text("%zu of %zu receiver pixels with undecided light", r.undecidedPixels, r.receiverPixels);
             }

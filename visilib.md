@@ -302,6 +302,10 @@ Pipeline: the solver runs without early stop; every certified visible cell goes 
   BVH (any hit, occluders only); visible = exact unoccluded form factor × kernel-weighted free share (ratio estimator,
   kernel cosθx·cosθs/r²). Point / directional: one ray. Per-pixel `mt19937` seeded by the pixel (deterministic).
   ~10–30 M rays/s; 256 samples at 400×400: 0.2–0.7 s.
+- Supersampling ("Rays per pixel", n×n on a regular grid of the pixel, both methods): a pixel sums its rays by what
+  they met (surface shading, receiver visible / ratio / undecided, largest unoccluded); compose blends background,
+  surfaces and receiver by coverage, the receiver gamma after its mean. Monte Carlo seeds each ray apart, so 16 rays
+  per pixel also cut its noise ~4× (hand, 16 light samples: mean |diff| 0.0139 → 0.0039). Cost ∝ n².
 - Exact vs Monte Carlo, visibility ratio per receiver pixel (`DemoRayTracer::getVisibilityRatios`, scratch
   render_check): triangle mean |diff| 0.0033 / 0.0012 / 0.00045 at 16 / 64 / 256 samples (1/√N), hand 0.014 /
   0.0053 / 0.0020, occlusion fusion SEQ tree 0.012 / 0.0045 / 0.0017 (max 0.032, means 0.23256 vs 0.23255).
