@@ -64,7 +64,7 @@ namespace visilibDemo
         bool apertures = false;               /* the minimum aperture size, around each source, while it is on */
         bool cullSourceBackFaces = false;     /* draw the query polygons from their front side only */
         /* The ray-traced image of the shadow mode, lit through the split tree of the query (see DemoRayTracer). */
-        int softShadowWidth = 480;            /* its width in pixels, the height from the aspect of the view */
+        int softShadowWidth = 1024;           /* its width in pixels, the height from the aspect of the view */
         int softShadowShading = 0;            /* 0: irradiance, 1: visibility ratio (DemoRayTracer::Shading) */
         int softShadowMethod = 0;             /* 0: the split tree of the query (exact), 1: Monte Carlo (DemoRayTracer::Method) */
         int softShadowSamples = 64;           /* Monte Carlo: the points of the light per receiver point */

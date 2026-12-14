@@ -540,17 +540,15 @@ namespace visilibDemo
             }
         }
 
-        /* The soft shadow image, in a window of its own, scaled to the window width. */
+        /* The soft shadow image, in a window of its own, at the size of its texture (one pixel per texel): the window
+        fits the image and cannot be resized. */
         void drawSoftShadowWindow()
         {
             if (!mShowImage || mImageTexture == 0 || mImageWidth <= 0)
                 return;
-            ImGui::SetNextWindowSize(ImVec2(float(mImageWidth) + 16.0f, float(mImageHeight) + 40.0f), ImGuiCond_FirstUseEver);
-            if (ImGui::Begin("Soft shadow image", &mShowImage))
+            if (ImGui::Begin("Soft shadow image", &mShowImage, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize))
             {
-                const float available = std::max(16.0f, ImGui::GetContentRegionAvail().x);
-                const float aspect = float(mImageHeight) / float(mImageWidth);
-                ImGui::Image((ImTextureID)(intptr_t)mImageTexture, ImVec2(available, available * aspect));
+                ImGui::Image((ImTextureID)(intptr_t)mImageTexture, ImVec2(float(mImageWidth), float(mImageHeight)));
             }
             ImGui::End();
         }
