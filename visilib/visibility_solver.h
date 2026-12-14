@@ -53,7 +53,7 @@ namespace visilib
 
         bool isTimedOut() const
         {
-            return mDebugger != nullptr && mDebugger->getTimeout().isOver();
+            return mQuery->isTimedOut();
         }
 
         VisibilityResult conclude(VisibilityResult aResult) const

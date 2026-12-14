@@ -36,6 +36,7 @@ namespace visilib
     class VisibilityOccluderOrdering;
     class ShadowDiscontinuityMonitor;
     class VisibilitySplitTree;
+    class VisibilityQueryResult;
 
     struct VisibilityExactQueryConfiguration
     {
@@ -122,6 +123,7 @@ namespace visilib
             largeOccluderMaximumCount = 64;
             shadowMonitor = nullptr;
             splitTree = nullptr;
+            postProcessing = NO_POST_PROCESSING;
         }
 
         VisibilityExactQueryConfiguration(const VisibilityExactQueryConfiguration& other)
@@ -157,6 +159,37 @@ namespace visilib
             largeOccluderMaximumCount = other.largeOccluderMaximumCount;
             shadowMonitor = other.shadowMonitor;
             splitTree = other.splitTree;
+            postProcessing = other.postProcessing;
+        }
+
+        /** @brief The post-processings a query can be asked for (Phase 2, see VisibilityQueryResult): each one makes the
+        query keep in its result what it reads. They need an exact solver without early stop (detectApertureOnly off):
+        otherwise the result is not complete, and they are refused.*/
+        enum PostProcessing
+        {
+            NO_POST_PROCESSING = 0,
+            SHADOW_DISCONTINUITIES = 1 << 0,  /**< @brief The shadow discontinuities on the receiver (VisibilityQueryResult::computeShadowDiscontinuities): the visible cells, as the extraction reads them, and the edges of the hyperplanes*/
+            FORM_FACTOR = 1 << 1,             /**< @brief The visibility measure (VisibilityQueryResult::computeFormFactor): the visible and undecided cells*/
+            LIGHTING = 1 << 2,                /**< @brief The from-point lighting of the receiver (VisibilityQueryResult::getSplitTree): the history of the splits*/
+            DISCONTINUITY_MESH = 1 << 3,      /**< @brief Reserved, not computed yet: the visible cells and the edges of the hyperplanes are kept*/
+            AMBIENT_OCCLUSION = 1 << 4        /**< @brief Reserved, not computed yet: the visible and undecided cells are kept*/
+        };
+
+        /** @brief Whether aPostProcessing is asked for: by postProcessing, or by the deprecated fields that stand for it
+        (computeShadowDiscontinuities, computeVisibilityMeasure, splitTree).*/
+        bool isRequested(PostProcessing aPostProcessing) const
+        {
+            if ((postProcessing & aPostProcessing) != 0)
+            {
+                return true;
+            }
+            switch (aPostProcessing)
+            {
+            case SHADOW_DISCONTINUITIES: return computeShadowDiscontinuities;
+            case FORM_FACTOR: return computeVisibilityMeasure;
+            case LIGHTING: return splitTree != nullptr;
+            default: return false;
+            }
         }
 
         bool silhouetteOptimization;                  /**< @brief Use silhouette optimization*/
@@ -179,9 +212,10 @@ namespace visilib
             return lightType == AREA_LIGHT && directionalLight ? DIRECTIONAL_LIGHT : lightType;
         }
         int maximumRecursionDepth;                        /**< @brief Recursion depth beyond which the aperture finder reports an overflow and fails the query*/
-        bool computeShadowDiscontinuities;                /**< @brief Trace the shadow discontinuities of the light (polygon 0) on the receiver (polygon 1): needs an exact solver with detectApertureOnly off (see computeShadowDiscontinuities)*/
+        unsigned int postProcessing;                      /**< @brief The post-processings the result is kept for: a combination of PostProcessing (none by default)*/
+        bool computeShadowDiscontinuities;                /**< @brief Deprecated, see postProcessing (SHADOW_DISCONTINUITIES). Trace the shadow discontinuities of the light (polygon 0) on the receiver (polygon 1): needs an exact solver with detectApertureOnly off (see computeShadowDiscontinuities)*/
         bool enlargedReceiver;                            /**< @brief Trace the shadows on an enlarged receiver: a polygon of the receiver plane holding every shadow of the occluders, in place of the receiver polygon (see computeShadowDiscontinuities, computeShadowReceiver)*/
-        bool computeVisibilityMeasure;                    /**< @brief Measure the share of the lines from the source to the receiver left visible, in percent: the measure of all of them less that of each cell found hidden (see VisibilityLineMeasure), given to the debugger as the query runs. Exact solvers without early stop only; a segment light has none*/
+        bool computeVisibilityMeasure;                    /**< @brief Deprecated, see postProcessing (FORM_FACTOR). Measure the share of the lines from the source to the receiver left visible, in percent: the measure of all of them less that of each cell found hidden (see VisibilityLineMeasure), given to the debugger as the query runs. Exact solvers without early stop only; a segment light has none*/
         size_t visibilityMeasureSamples;                  /**< @brief The points of the quadrature of the visibility measure (two polygons only)*/
         bool integerPredicates;                           /**< @brief Snap the occluders and the query polygons to an integer grid (MathIntegerGrid), so that the predicates between the input lines are exact: the geometry moves by at most half a step of the grid, about 2^-24 of the size of the scene*/
         bool simulationOfSimplicity;                      /**< @brief With an exact arithmetic (GMP_RATIONAL, LAZY_RATIONAL), decide the predicates of the CSG exactly and break their ties by Simulation of Simplicity (see MathSoS); off, the exact arithmetic still compares with the tolerance. Ignored by the other precisions and by a directional light*/
@@ -194,7 +228,7 @@ namespace visilib
         bool exactMinimumAperture;                        /**< @brief Both exact solvers: a cell smaller than the minimum aperture (minimumNormalizedApertureSize, the square of the aperture over the size of the query polygons) is not searched any further (an optimization: a hole found by a ray of a larger cell still answers visible, and the sequential solver drops the cell as blocked): its diameter, or failing that twice its inradius, is below sqrt(minimumNormalizedApertureSize) times the diameter of the initial cell (see MathGeometry::cellDiameter). Off by default: the exact answer*/
         size_t largeOccluderMinimumHidden;                /**< @brief The fewest silhouette edges a patch must hide to be taken as a large occluder*/
         size_t largeOccluderMaximumCount;                 /**< @brief The most large occluders taken*/
-        VisibilitySplitTree* splitTree;                   /**< @brief Both exact solvers, without early stop: the history of the splits of the query is written there, each leaf with its verdict, to light any point of the receiver afterwards (see VisibilitySplitTree); the caller keeps it alive during the query. Nothing is recorded when null (the default)*/
+        VisibilitySplitTree* splitTree;                   /**< @brief Deprecated, see postProcessing (LIGHTING) and VisibilityQueryResult::getSplitTree: a copy of the tree of the result is written there at the end. Both exact solvers, without early stop: the history of the splits of the query is written there, each leaf with its verdict, to light any point of the receiver afterwards (see VisibilitySplitTree); the caller keeps it alive during the query. Nothing is recorded when null (the default)*/
         ShadowDiscontinuityMonitor* shadowMonitor;        /**< @brief computeShadowDiscontinuities: a view of the discontinuities, whose traces another thread may read while the query runs (see ShadowDiscontinuityMonitor); the caller keeps it alive during the query*/
     };
 
@@ -227,6 +261,26 @@ namespace visilib
                                 const float* vertices0, size_t numVertices0, const float* vertices1, size_t numVertices1,
                                 const VisibilityExactQueryConfiguration& configuration = VisibilityExactQueryConfiguration(),
                                 HelperVisualDebugger* debugger = nullptr);
+
+    /**< @brief Phase 1 of an exact query: compute the visibility between two convex source primitives through the occluders
+    of a scene, into result (see VisibilityQueryResult): the verdict, the light and the receiver it used, and what the
+    post-processings asked for in configuration.postProcessing read (the visible and undecided cells, the split tree).
+    Phase 2 then runs on the result, as many times as needed: VisibilityQueryResult::computeShadowDiscontinuities,
+    computeFormFactor, getSplitTree for the lighting. The debugging information goes to the debugger of the result, and
+    its timeout stops the query.
+    @param scene: a scene containing the occluders
+    @param vertices0: a pointer to the vertices of the first convex primitive source (the light)
+    @param numVertices0: the number of vertices of the first convex primitive source
+    @param vertices1: a pointer to the vertices of the second convex primitive source (the receiver)
+    @param numVertices1: the number of vertices of the second convex primitive source
+    @param configuration: configuration parameters of the query
+    @param result: what the query computes, replaced
+    @return: the mutual visibility of the two source primitives
+    */
+    VisibilityResult computeVisibility(GeometryOccluderSet* scene,
+                                const float* vertices0, size_t numVertices0, const float* vertices1, size_t numVertices1,
+                                const VisibilityExactQueryConfiguration& configuration,
+                                VisibilityQueryResult& result);
 
     struct ShadowDiscontinuityArc;
 

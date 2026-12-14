@@ -65,6 +65,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "demo_debug_visualisation_gl.h"
 #include "demo_helper.h"
 #include "demo_raytracer.h"
+#include "visibility_query_result.h"
 #include "visibility_split_tree.h"
 #include "math_gmp_float.h"
 #include "math_mpfr.h"
@@ -121,13 +122,12 @@ namespace visilibDemo
         }
         bool initScene(DemoConfiguration::SCENE_TYPE)
         {
-            /* The query in progress reads the occluder set and writes to the debugger, both rebuilt here: it is
-            stopped first, and waited for (it ends at the next check of its solver). */
+            /* The query in progress reads the occluder set and writes to the debugger of its result, both rebuilt
+            here: it is stopped first, and waited for (it ends at the next check of its solver). */
             stopQuery(true);
             srand(0);
 
-            delete debugger;
-            debugger = new HelperVisualDebugger();
+            newQueryResult();
 
             delete meshContainer;
             meshContainer = mDemoConfiguration.isLightingLayout()
@@ -151,12 +151,29 @@ namespace visilibDemo
             VisibilityExactQueryConfiguration config;
             bool shadowDiscontinuities = false;
             VisibilityResult result = UNKNOWN;
+            /* What the query computes (Phase 1), and its debug data, read live by the interface: the cells, the split
+            tree for the soft shadow image (shared, so that a render can go on reading the tree of a query once another
+            starts). */
+            std::shared_ptr<visilib::VisibilityQueryResult> queryResult;
+            // Phase 2, run by the worker once the query is done (see runQuery)
             std::vector<visilib::ShadowDiscontinuityArc> arcs;
+            double formFactor = -1.0;
+            double formFactorUndecided = -1.0;
             std::vector<float> receiver;
-            /* The history of the splits of the exact shadow query, kept for the soft shadow image (see
-            VisibilitySplitTree): shared, so that a render can go on reading the tree of a query once another starts. */
-            std::shared_ptr<visilib::VisibilitySplitTree> splitTree;
         };
+
+        /* A new result, with its debugger, for the next query (the last one is dropped with its debug data). */
+        void newQueryResult()
+        {
+            mQueryResult = std::make_shared<visilib::VisibilityQueryResult>();
+            mQueryResult->enableDebugger();
+        }
+
+        /* The debugger of the result shown: the debug data of the last query, or of the query in progress. */
+        HelperVisualDebugger* getDebugger() const
+        {
+            return mQueryResult != nullptr ? mQueryResult->getDebugger() : nullptr;
+        }
 
         VisibilityExactQueryConfiguration makeQueryConfiguration() const
         {
@@ -185,8 +202,8 @@ namespace visilibDemo
             return config;
         }
 
-        /* The body of the worker thread. */
-        static void runQuery(QueryJob& job, GeometryOccluderSet* occluderSet, HelperVisualDebugger* debugger)
+        /* The body of the worker thread: the query (Phase 1), then what is drawn of its result (Phase 2). */
+        static void runQuery(QueryJob& job, GeometryOccluderSet* occluderSet)
         {
             // the default precisions are set in the thread that computes (that of MPFR is per thread)
 #if ENABLE_MPFR
@@ -196,20 +213,41 @@ namespace visilibDemo
             MathGmpFloat::set_default_precision(MathArithmetic<MathGmpFloat>::bitsCount());
 #endif
             const std::vector<float>& v0 = job.v0;
-            const std::vector<float>& v1 = job.v1;
+            visilib::VisibilityQueryResult& queryResult = *job.queryResult;
+            VisibilityExactQueryConfiguration config(job.config);
             if (job.shadowDiscontinuities)
             {
-                // the receiver the shadows are traced on was computed by startQuery, before the worker started
-                job.result = visilib::computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, job.arcs, job.config, debugger);
+                /* Every visible cell holds a part of the discontinuities: the exact solvers without early stop (the
+                aperture finder, unless the sequential solver is asked for). The receiver they are traced on was computed
+                by startQuery, before the worker started. */
+                config.detectApertureOnly = false;
+                if (config.solverType != VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER)
+                    config.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
+                config.postProcessing = VisibilityExactQueryConfiguration::SHADOW_DISCONTINUITIES
+                    | VisibilityExactQueryConfiguration::FORM_FACTOR | VisibilityExactQueryConfiguration::LIGHTING;
+                if (config.shadowMonitor != nullptr)
+                    config.shadowMonitor->clear();
             }
             else
             {
-                job.arcs.clear();
-                // the receiver of the shadow mode (enlarged or not) when startQuery computed it, else the polygon as given
-                if (job.receiver.empty())
-                    job.receiver = v1;
-                const std::vector<float>& receiver = job.receiver;
-                job.result = visilib::areVisible(occluderSet, &v0[0], v0.size() / 3, &receiver[0], receiver.size() / 3, job.config, debugger);
+                // the from-region query is answered by the aperture finder (or sampled by Monte Carlo)
+                if (config.solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER)
+                    config.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
+                config.shadowMonitor = nullptr;
+            }
+            // the receiver of the shadow mode (enlarged or not) when startQuery computed it, else the polygon as given
+            if (job.receiver.empty())
+                job.receiver = job.v1;
+            const std::vector<float>& receiver = job.receiver;
+            job.result = visilib::computeVisibility(occluderSet, &v0[0], v0.size() / 3, &receiver[0], receiver.size() / 3, config, queryResult);
+
+            job.arcs.clear();
+            if (job.shadowDiscontinuities)
+            {
+                // the arcs of the visible cells (those found so far, when the query was stopped), drawn in the debugger too
+                queryResult.computeShadowDiscontinuities(job.arcs);
+                queryResult.addToDebugger(job.arcs);
+                queryResult.computeFormFactor(job.formFactor, job.formFactorUndecided);
             }
         }
 
@@ -237,11 +275,8 @@ namespace visilibDemo
             if (shadowMode)
                 visilib::computeShadowReceiver(occluderSet, &mJob.v0[0], mJob.v0.size() / 3, &mJob.v1[0], mJob.v1.size() / 3, mJob.receiver, mJob.config);
             // the exact shadow query records its splits, for the soft shadow image
-            if (mJob.shadowDiscontinuities)
-            {
-                mJob.splitTree = std::make_shared<visilib::VisibilitySplitTree>();
-                mJob.config.splitTree = mJob.splitTree.get();
-            }
+            newQueryResult();
+            mJob.queryResult = mQueryResult;
 
             result = UNKNOWN;
             mSplitTree = nullptr;
@@ -249,20 +284,19 @@ namespace visilibDemo
             mProofTime = -1.0f;
             mProofVisible = false;
             mFormFactorExact = !mDemoConfiguration.monteCarlo;
-            // the traces and counts of the previous query go: those shown are of this one (see captureQueryCounts)
-            debugger->clear();
+            // the traces and counts of the previous query went with its result: those shown are of this one (see captureQueryCounts)
             mShadowTraces.clear();
+            mFormFactor = -1.0;
+            mFormFactorUndecided = -1.0;
             mDisplayedReceiver = shadowMode ? mJob.receiver : v1;
             mInterrupted = false;
 
-            debugger->getTimeout().clearStopRequest();
             mQueryStart = std::chrono::steady_clock::now();
             mRunning = true;
             GeometryOccluderSet* occluders = occluderSet;
-            HelperVisualDebugger* myDebugger = debugger;
-            mWorker = std::thread([this, occluders, myDebugger]()
+            mWorker = std::thread([this, occluders]()
             {
-                runQuery(mJob, occluders, myDebugger);
+                runQuery(mJob, occluders);
                 mRunning = false;
             });
         }
@@ -273,10 +307,10 @@ namespace visilibDemo
         each edge its id, and counts the times it was touched). */
         void captureQueryCounts()
         {
-            std::map<std::string, int>& counts = debugger->getCounters();
+            std::map<std::string, int>& counts = getDebugger()->getCounters();
             mLastSplitCount = counts.count("Splits") ? counts["Splits"] : 0;
             mLastOccluderCount = counts.count("Occluders") ? counts["Occluders"] : 0;
-            mLastEdgeCount = debugger->getRemovedEdgeTouchCounts().size();
+            mLastEdgeCount = getDebugger()->getRemovedEdgeTouchCounts().size();
             mLastSmallCellCount = (counts.count("Small cells (diameter)") ? counts["Small cells (diameter)"] : 0)
                 + (counts.count("Small cells (inradius)") ? counts["Small cells (inradius)"] : 0);
         }
@@ -301,9 +335,13 @@ namespace visilibDemo
             for (const visilib::ShadowDiscontinuityArc& arc : mJob.arcs)
                 mShadowTraces.push_back(visilib::ShadowDiscontinuityTrace(arc));
             mDisplayedReceiver = mJob.receiver;
-            mInterrupted = debugger->getTimeout().isStopRequested();
+            mInterrupted = mJob.queryResult->getTimeout().isStopRequested();
             // the tree of a complete query replaces that of the last one (an interrupted query has none)
-            mSplitTree = mJob.splitTree != nullptr && mJob.splitTree->isValid() ? mJob.splitTree : nullptr;
+            std::shared_ptr<const visilib::VisibilitySplitTree> tree = mJob.queryResult->getSplitTree();
+            mSplitTree = tree != nullptr && tree->isValid() ? tree : nullptr;
+            // the form factor of the cells of the result, once the query is done (the debugger had the running one)
+            mFormFactor = mJob.formFactor;
+            mFormFactorUndecided = mJob.formFactorUndecided;
             captureQueryCounts();
             if (mJob.shadowDiscontinuities)
                 std::cout << "Shadow discontinuities: " << mJob.arcs.size() << " arcs" << std::endl;
@@ -317,7 +355,7 @@ namespace visilibDemo
         {
             if (!mWorker.joinable())
                 return;
-            debugger->getTimeout().requestStop();
+            mJob.queryResult->getTimeout().requestStop();
             if (wait)
             {
                 while (mRunning)
@@ -563,8 +601,10 @@ namespace visilibDemo
         /* Withdraw the answer and the debug data of the last query (no query runs meanwhile). */
         void clearResults()
         {
-            debugger->clear();
+            newQueryResult();
             result = UNKNOWN;
+            mFormFactor = -1.0;
+            mFormFactorUndecided = -1.0;
             mSplitTree = nullptr;
             mShadowTraces.clear();
             mDisplayedReceiver = computeDisplayedReceiver();
@@ -664,7 +704,7 @@ namespace visilibDemo
             {
                 if (isQueryRunning())
                 {
-                    debugger->getTimeout().requestStop();
+                    mJob.queryResult->getTimeout().requestStop();
                 }
                 else
                 {
@@ -782,7 +822,7 @@ namespace visilibDemo
             if (isQueryRunning())
             {
                 // Monte Carlo knows how many of its lines it has cast; the exact search does not tell
-                const double progress = debugger->getProgress();
+                const double progress = getDebugger()->getProgress();
                 if (progress >= 0.0)
                 {
                     char text[64];
@@ -818,15 +858,15 @@ namespace visilibDemo
         cells (see VisibilityExactQueryConfiguration::computeVisibilityMeasure), updated during the query. */
         void drawFormFactor()
         {
-            if (debugger == nullptr)
+            if (getDebugger() == nullptr)
             {
                 return;
             }
             recordProof();
             if (mDemoConfiguration.monteCarlo)
             {
-                const size_t freeLines = debugger->getSamplingLines().vertexCount / 2;
-                const size_t blocked = debugger->getBlockedSamplingLines().vertexCount / 2;
+                const size_t freeLines = getDebugger()->getSamplingLines().vertexCount / 2;
+                const size_t blocked = getDebugger()->getBlockedSamplingLines().vertexCount / 2;
                 if (freeLines + blocked > 0)
                 {
                     const double ratio = 100.0 * double(freeLines) / double(freeLines + blocked);
@@ -835,11 +875,13 @@ namespace visilibDemo
                 }
                 return;
             }
-            const double measured = debugger->getVisibleMeasure();
+            // the running measure while the query runs (debug), that of the cells of the result once it is done
+            const bool done = !isQueryRunning() && mFormFactor >= 0.0;
+            const double measured = done ? mFormFactor : getDebugger()->getVisibleMeasure();
             if (mDemoConfiguration.isShadowDiscontinuity() && measured >= 0.0)
             {
                 recordFormFactor(measured);
-                const double undecided = debugger->getUndecidedMeasure();
+                const double undecided = done ? mFormFactorUndecided : getDebugger()->getUndecidedMeasure();
                 if (undecided > 0.0005)
                     ImGui::Text("analytical form-factor %.1f%% (undecided %.1f%%)", measured, undecided);
                 else
@@ -880,7 +922,7 @@ namespace visilibDemo
                 return;
             }
             const bool running = isQueryRunning();
-            if (running && (debugger->isVisibilityProven() || debugger->getSamplingLines().vertexCount > 0))
+            if (running && (getDebugger()->isVisibilityProven() || getDebugger()->getSamplingLines().vertexCount > 0))
             {
                 mProofTime = float(getQueryElapsed());
                 mProofVisible = true;
@@ -1312,7 +1354,7 @@ namespace visilibDemo
             auto label = [](const char* aName, size_t aCount) { return std::string(aName) + " (" + std::to_string(aCount) + ")"; };
             auto count = [this](const GeometryTriangleMeshDescription& (HelperVisualDebugger::*aGetter)() const, size_t aVertices)
             {
-                return debugger != nullptr ? (debugger->*aGetter)().vertexCount / aVertices : size_t(0);
+                return getDebugger() != nullptr ? (getDebugger()->*aGetter)().vertexCount / aVertices : size_t(0);
             };
             const size_t edges = count(&HelperVisualDebugger::getRemovedEdges, 2);
             const size_t triangles = count(&HelperVisualDebugger::getRemovedTriangles, 3);
@@ -1664,9 +1706,9 @@ namespace visilibDemo
             }
 
             { 
-                std::map<std::string, double> timings = debugger->getTimings();
-                std::map<std::string, int> counters = debugger->getCounters();
-                std::map<std::string, double> measures = debugger->getMeasures();
+                std::map<std::string, double> timings = getDebugger()->getTimings();
+                std::map<std::string, int> counters = getDebugger()->getCounters();
+                std::map<std::string, double> measures = getDebugger()->getMeasures();
                 ImGui::Begin("Stats");                
                 for (const auto& timing : timings)
                 {
@@ -1710,8 +1752,8 @@ namespace visilibDemo
             mHasCamera = mCamera.viewport[2] > 0 && mCamera.viewport[3] > 0;
 #endif
             // the worker adds to the debug data as it goes: it is read under its lock
-            std::lock_guard<std::mutex> myLock(debugger->getMutex());
-            DemoDebugVisualisationGl::display(debugger, *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces);
+            std::lock_guard<std::mutex> myLock(getDebugger()->getMutex());
+            DemoDebugVisualisationGl::display(getDebugger(), *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces);
         }
 
         void displaySettings()
@@ -1903,7 +1945,7 @@ namespace visilibDemo
 
         GeometryOccluderSet* occluderSet = nullptr;
         HelperTriangleMeshContainer* meshContainer = nullptr;
-        HelperVisualDebugger* debugger = nullptr;
+        std::shared_ptr<visilib::VisibilityQueryResult> mQueryResult; // the result of the last query, or of the query in progress, with its debugger
         VisibilityResult result = UNKNOWN;
         std::vector<visilib::ShadowDiscontinuityTrace> mShadowTraces; // the traces of the shadow discontinuities drawn, by kind: those found so far, or the final arcs
         std::vector<float> mDisplayedReceiver; // the receiver of the last query: v1, or the enlarged receiver
@@ -1930,7 +1972,9 @@ namespace visilibDemo
         float mComputePaneHeight = 95.0f;     // the height of the top pane, set by its splitter
         float mEtaAnimation = 0.0f;           // the phase of the tilt of the polygons in the region animation
 
-        std::shared_ptr<visilib::VisibilitySplitTree> mSplitTree; // the split tree of the last complete exact shadow query
+        std::shared_ptr<const visilib::VisibilitySplitTree> mSplitTree; // the split tree of the last complete exact shadow query
+        double mFormFactor = -1.0;            // the form factor of the last exact shadow query, from the cells of its result (negative when none)
+        double mFormFactorUndecided = -1.0;   // the share of its undecided cells
         DemoRayTracer::Camera mCamera;        // the view of the last frame (see display)
         bool mHasCamera = false;
         std::unique_ptr<DemoRayTracer> mRenderer; // the soft shadow image: in progress, or the last one

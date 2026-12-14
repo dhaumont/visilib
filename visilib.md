@@ -10,6 +10,8 @@ line segment joins the two sources without crossing an occluder, and optionally 
 
 `visilib/visilib.h`:
 
+- `computeVisibility(scene, v0, n0, v1, n1, config, result)`: Phase 1 into a `VisibilityQueryResult` (section 1.1);
+  the post-processings then read the result.
 - `areVisible(scene, v0, n0, v1, n1, config, debugger)`: returns VISIBLE / HIDDEN / UNKNOWN / FAILURE.
 - `computeShadowDiscontinuities(scene, light, nl, receiver, nr, arcs, config, debugger)`: source 0 is the light,
   source 1 the receiver polygon; returns the discontinuity curves of the shadow on the receiver plane (section 7).
@@ -26,6 +28,67 @@ line segment joins the two sources without crossing an occluder, and optionally 
 4. the initial cell: `PluckerPolytopeBuilder::build` (section 2.3);
 5. the solver (section 4): `VisibilityApertureFinder`, `VisibilitySequentialSolver` or `VisibilityAggressiveSolver`
    (Monte Carlo).
+
+### 1.1 Two phases: the query and its result
+
+The query (Phase 1) computes visibility in Plücker space into a caller-owned, mandatory `VisibilityQueryResult`
+(`visilib/visibility_query_result.h`). The post-processings (Phase 2) read the result after the query, as many times as
+needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a local result, with the old behaviour.
+
+- **What the result holds:**
+  - the verdict, and `isComplete()`: false after an early stop (`detectApertureOnly`), Monte Carlo, a timeout or a
+    failure;
+  - the light and receiver used (`getLight()`, a `VisibilityLightGeometry`);
+  - the split tree (`getSplitTree()`, a `shared_ptr<const>`);
+  - the cells, in a `VisibilityCellComplex`.
+- **The cells:** `VisibilityCellComplex_<P, S>` (`visibility_cell_complex.h`) is created by the query when the run
+  starts, because the arithmetic and the Plücker family are only chosen inside `runExactQuery`. It owns:
+  - the query's `PluckerPolytopeComplex` (the polyhedron and the cells, not copies);
+  - the event registry;
+  - the line measure, and the shadow extraction's per-cell inputs.
+- **The debugger and the timeout:** the result owns its `HelperVisualDebugger` (`enableDebugger()`), or uses the
+  caller's (`attachDebugger`). `getTimeout()` is the debugger's when there is one, else the result's own, so a query
+  can be stopped without a debugger.
+- **Requests:** `VisibilityExactQueryConfiguration::postProcessing` is a combination of:
+  - `SHADOW_DISCONTINUITIES`;
+  - `FORM_FACTOR`;
+  - `LIGHTING`;
+  - `DISCONTINUITY_MESH` and `AMBIENT_OCCLUSION`: reserved, they only keep the cells.
+
+  `isRequested` also honours the deprecated fields `computeShadowDiscontinuities`, `computeVisibilityMeasure` and
+  `splitTree`; the last still gets a copy of the result's tree.
+- **Cells in the complex:** every cell alive in the query is in the complex, with a status (`PluckerPolytope::
+  getCellStatus`: WORKING, VISIBLE, UNDECIDED) and a slot (`getComplexIndex`).
+  - The aperture finder appends both children at each split. `releasePolytope` removes them once the recursion
+    returns, unless the cell was kept.
+  - `keepCell` (called from `addVisibleCell` and `onCellUndecided`, only when a post-processing needs cells) marks the
+    verdict.
+  - `finish()` at the end of the query deletes the WORKING cells. Without requests, the result holds no cell.
+- **Frozen readings:** the polyhedron's incidences keep changing after a cell's verdict (new hyperplanes, merged
+  ones), so the same cell read at the end can get facets it never had in the search. When a cell is kept, two
+  readings are frozen with it:
+  - the measured facets (`PluckerPolytope::getKeptFacets`);
+  - the extraction's input (`ShadowDiscontinuityExtractor::CellInput`, from the static `gatherCell`).
+
+  Without the frozen facets, one hand AF cell went from 17 to 19 facets and the form factor lost 1e-5.
+- **Phase 2:**
+  - (a) `computeShadowDiscontinuities(arcs)`: a new extractor replays the inputs in verdict order (`addCell`). It
+    returns whether the result is complete; after a timeout it returns the arcs of the cells found visible so far.
+    `addToDebugger(arcs)` draws them.
+  - (c) lighting through `getSplitTree()`.
+  - (e) `computeFormFactor(visible, undecided)`: the sum of the kept cells' measures over the total, in percent. It
+    is refused unless the result is complete.
+- **Debug only, during Phase 1:**
+  - the search history (removed edges and triangles, sampling lines, stabbing lines, touch counts, timings);
+  - the running measure: subtracted only when a debugger is attached; it feeds the convergence plot;
+  - the live arcs: an extractor exists only when `shadowMonitor` is set; it runs `addCell` on the same inputs.
+- **Checks:** scratch equivalence against c5bae2f. Arcs, measure, tree and lighting were bit-identical on the
+  triangle (3 light kinds), occlusion fusion (3 light kinds), the hand and cracked cubes, both solvers. One exception:
+  the triangle's AF arcs, whose endpoints moved by about 2e-8. Phase 2 replays against the final registry (pieces of
+  an edge registered after the cell joined its ranges); the AF arcs now equal the SEQ arcs.
+  - Kept cells = the tree's VISIBLE and UNDECIDED leaves, in every case.
+  - ASan clean, including timeouts; only the convex hull builder's existing leak remains.
+  - Phase 2 run twice on one result gives the same output.
 
 ## 2. Plücker space
 
@@ -202,9 +265,11 @@ fixed in d1d6314, which was another loss of arcs the rejection exposed).
 
 ## 7. Shadow discontinuities
 
-Pipeline: the solver runs without early stop; every certified visible cell goes to
-`VisibilityExactQuery_::addVisibleCell` → `ShadowDiscontinuityExtractor::addVisibleCell`
-(`shadow_discontinuity_extractor.h`); `getArcs` joins the ranges at the end.
+Pipeline: the solver runs without early stop. Every certified visible cell goes to
+`VisibilityExactQuery_::addVisibleCell` → `ShadowDiscontinuityExtractor::gatherCell`
+(`shadow_discontinuity_extractor.h`), which reads the live cell into a `CellInput` kept by the result. Phase 2
+(`VisibilityQueryResult::computeShadowDiscontinuities`) replays the inputs (`addCell`), and `getArcs` joins the
+ranges (section 1.1).
 
 - `visibility_event_registry.h`: maps hyperplane indices to **features** (3D edges: LIGHT_EDGE, RECEIVER_EDGE,
   OCCLUDER_EDGE, with flat flag and face normals); collinear edges grouped; for directional/point lights, grouped by
@@ -243,7 +308,9 @@ Pipeline: the solver runs without early stop; every certified visible cell goes 
 - `visibility_line_measure.h`, `VisibilityLineMeasure`. It starts from the measure of the initial cell and subtracts
   each cell when a solver drops it: `VisibilityExactQuery::onCellHidden` / `onCellUndecided`, called at every place
   the aperture finder and the sequential solver conclude HIDDEN or delete a blocked cell (and at the leaf validation:
-  0 hidden, -1 undecided). It is published to the debugger after each subtraction (live, decreasing).
+  0 hidden, -1 undecided). It is published to the debugger after each subtraction (live, decreasing). This running
+  value is debug only. The result's value is Phase 2 (`VisibilityQueryResult::computeFormFactor`): the sum of the
+  kept visible cells, measured with their frozen facets (section 1.1).
 - One cell: a line x0→x1 is (x1−x0, x0×x1), and a facet (D, L, sign) holds it when sign·((x1−x0)·L + (x0×x1)·D) < 0.
   With one endpoint fixed the constraint is affine in the other, so the slice of the cell through a quadrature point
   q is the other polygon clipped by half-planes (Sutherland–Hodgman), and its inner integral is exact (Lambert's
@@ -268,8 +335,8 @@ Pipeline: the solver runs without early stop; every certified visible cell goes 
 
 ### 7.2 Split tree and exact soft shadows (`splitTree`, Mora et al. 2012, lazyvisibility.pdf)
 
-- `VisibilityExactQueryConfiguration::splitTree` (caller-owned `VisibilitySplitTree*`, default null): the query
-  records the history of its splits. Root = the initial polytope; each ON_BOTH_SIDES split of the aperture finder or
+- `postProcessing` LIGHTING (or the deprecated `VisibilityExactQueryConfiguration::splitTree`, caller-owned, which
+  gets a copy): the query records the history of its splits in the result (`VisibilityQueryResult::getSplitTree`). Root = the initial polytope; each ON_BOTH_SIDES split of the aperture finder or
   the sequential solver (`VisibilityExactQuery::onCellSplit`) makes the parent INTERNAL with its splitter (the unit
   hyperplane, as in `getCellFacets`, and the occluder edge) and two children: left = negative side (form < 0).
   Leaves get VISIBLE (`addVisibleCell`), HIDDEN (`onCellHidden`), UNDECIDED (`onCellUndecided`); `finish` turns the
@@ -314,6 +381,11 @@ Pipeline: the solver runs without early stop; every certified visible cell goes 
 
 - Demo: `demo/demo_main.cpp` (ImGui/GLUT), scenes in `demo/demo_helper.cpp` (`createLightingScene`,
   `generateLightingQuery`, `DemoConfiguration` read from JSON).
+  - Each query gets a new `shared_ptr<VisibilityQueryResult>` with its own debugger (`newQueryResult`; drawing reads
+    `getDebugger()`).
+  - The worker runs `computeVisibility`; in shadow mode it also runs Phase 2 (the arcs, `addToDebugger`, the form
+    factor). `publishQuery` takes the arcs, the tree and the final form factor; the running measure is shown only
+    while the query runs.
 - Case files: `test/test_cases/*.json` (saved by the demo; **untracked** in git). The name encodes the settings
   (`oc` occluder orientation, `l` light kind/size, `st`, `rc`, `oh` height, solver...). `scaling0` is the light size.
 - Tests: `release/test/visilibTest <TestName>`; suites include SolverConsistencyTest, SolverDegenerateTests,
@@ -345,8 +417,12 @@ Pipeline: the solver runs without early stop; every certified visible cell goes 
   over every triangle 1.0; image mean 0.2248 vs 0.2325). The sequential solver's tree is right there. Not
   investigated: a visible cell of the AF ending as HIDDEN (dropped without a verdict, then `finish`) or a split the
   tree does not see. The random-point checks of 7.2 missed it (the streak is thin); the Monte Carlo image finds it.
-- SINGLE_TRIANGLE_03/04 planar checks (silhouettes on) report missing arcs since the Fig. 3 rejection (accepted;
-  still failing after d1d6314: 36 lines of ShadowDiscontinuityTest).
+- SINGLE_TRIANGLE_03/04 planar checks (silhouettes on) reported missing arcs from the Fig. 3 rejection until
+  the two-phase refactor (36 failing lines of ShadowDiscontinuityTest). They all pass since Phase 2 replays the
+  cells against the final registry (section 1.1): 0 missing and 0 spurious points. For example, SINGLE_TRIANGLE_04
+  at phi=0.3 went from 35 to 51 arcs (291/867 points missing before). The in-query extraction read each aperture
+  finder cell against the registry as it was at certification, before the later pieces of its edges were
+  registered.
 - Cracked cubes symmetry, wide light (0.631), sequential with GEOMETRY_ID: since the patch candidates, one EEE arc
   and a corner of one quadrant are lost (69 arcs instead of 74; ray sampling stays symmetric). Cause found: a cell
   of the crack split by a patch whose pieces are all UNDEFINED (representative line outside the piece) is reverted
@@ -366,5 +442,12 @@ Pipeline: the solver runs without early stop; every certified visible cell goes 
   consistent partition in double. Open.
 - The aperture finder in shadow mode on birch01 (point light) is not deterministic (split counts vary from run to run,
   pointer ordering?): it either times out or ends with 39.8% visible against 73.9% (sequential solver and brute force).
+- Form factor, Phase 2 against the running measure: equal to 1e-10 on the triangle and occlusion fusion. It is
+  lower on hand AF (4e-7 relative), hand SEQ (3.3e-5) and cracked cubes AF (1.1e-4).
+  - There, the measures of the visible, hidden and undecided cells do not add up to the total: −1.9e-5 and −1.3e-5
+    of it (instrumented sums).
+  - The running value (total − hidden − undecided) puts that missing measure in "visible"; Phase 2 does not.
+  - Which one is closer to brute force is not checked: the gap is the non-additivity of the measure on thin cells,
+    not a missing verdict (the tree has one on every leaf).
 - EE_COPLANAR keeps only the pencil through the crossing point; the other component (lines through the meeting
   point of the pair, at infinity for parallel edges) is ignored.

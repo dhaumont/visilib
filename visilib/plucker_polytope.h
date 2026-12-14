@@ -253,6 +253,50 @@ namespace visilib
             mHistoryNode = aNode;
         }
 
+        /** @brief What the query concluded on the cell: WORKING while it searches it (it goes when the search is done with
+        it), VISIBLE or UNDECIDED for a cell kept in the result (see PluckerPolytopeComplex::keepCell).*/
+        enum CellStatus
+        {
+            WORKING,
+            VISIBLE,
+            UNDECIDED
+        };
+
+        CellStatus getCellStatus() const
+        {
+            return mCellStatus;
+        }
+
+        void setCellStatus(CellStatus aStatus)
+        {
+            mCellStatus = aStatus;
+        }
+
+        /** @brief The slot of the cell in the complex holding it (see PluckerPolytopeComplex), -1 when none.*/
+        int getComplexIndex() const
+        {
+            return mComplexIndex;
+        }
+
+        void setComplexIndex(int anIndex)
+        {
+            mComplexIndex = anIndex;
+        }
+
+        /** @brief The facets the cell was measured with when it got its verdict (see VisibilityCellComplex_::keepMeasuredFacets),
+        null when none were kept. The incidences of the polyhedron keep changing after it (new hyperplanes, merged ones):
+        read later, the same cell could take facets it was never bounded by in the search.*/
+        const std::vector<CellFacet>* getKeptFacets() const
+        {
+            return mHasKeptFacets ? &mKeptFacets : nullptr;
+        }
+
+        void setKeptFacets(const std::vector<CellFacet>& someFacets)
+        {
+            mKeptFacets = someFacets;
+            mHasKeptFacets = true;
+        }
+
         /** @brief Add a silhouette to the polyptope */
         void addSilhouette(Silhouette* silhouette)
         {
@@ -331,6 +375,10 @@ namespace visilib
         unsigned long long mCachedRepresentativeVersion = 0;
 
         int mHistoryNode = -1;                                           /** < @brief The node of the cell in the split tree (see getHistoryNode)*/
+        CellStatus mCellStatus = WORKING;                                /** < @brief See getCellStatus*/
+        int mComplexIndex = -1;                                          /** < @brief See getComplexIndex*/
+        std::vector<CellFacet> mKeptFacets;                              /** < @brief See getKeptFacets*/
+        bool mHasKeptFacets = false;                                     /** < @brief See getKeptFacets*/
         std::vector<size_t> mSplitPlanes;                                /** < @brief The hyperplanes of the splits of the ancestors (see getSplitPlanes)*/
         std::set<std::pair<size_t, size_t> > mEdges;                      /** < @brief The edges of the polytope, each edge is defined by the indices of the two vertices supporting it*/
         std::set<std::pair<size_t, size_t> > mEdgesProcessed;

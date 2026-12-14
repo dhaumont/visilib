@@ -495,6 +495,9 @@ namespace visilib
                 if (myResult == ON_BOTH_SIDES)
                 {
                     V_ASSERT(myPolytopeLeft && myPolytopeRight);
+                    // the two cells join the complex while they are searched (see PluckerPolytopeComplex::releasePolytope)
+                    VisibilitySolver<P, S>::mQuery->getComplex()->appendPolytope(myPolytopeLeft);
+                    VisibilitySolver<P, S>::mQuery->getComplex()->appendPolytope(myPolytopeRight);
                     VisibilitySolver<P, S>::mQuery->onCellSplit(aPolytope, myPolytopeLeft, myPolytopeRight, myPolyhedron, myPolyhedronFace, a, b);
 #ifdef OUTPUT_DEBUG_FILE
                     V_LOG(debugOutput, "SPLIT SUCCESS ->recurse on Left and right childs", occlusionTreeNodeSymbol);
@@ -608,8 +611,8 @@ namespace visilib
 #ifdef OUTPUT_DEBUG_FILE
                             V_LOG(debugOutput, "EARLY STOP - aperture found");
 #endif
-                            delete myPolytopeLeft;  myPolytopeLeft = nullptr;
-                            delete myPolytopeRight; myPolytopeRight = nullptr;
+                            VisibilitySolver<P, S>::mQuery->getComplex()->releasePolytope(myPolytopeLeft);  myPolytopeLeft = nullptr;
+                            VisibilitySolver<P, S>::mQuery->getComplex()->releasePolytope(myPolytopeRight); myPolytopeRight = nullptr;
 
                             return VISIBLE;
                         }
@@ -618,8 +621,9 @@ namespace visilib
                         mySilhouette->popEdgeProcessed(mySilhouetteEdgeIndex);
 
                 }
-                delete myPolytopeLeft;  myPolytopeLeft = nullptr;
-                delete myPolytopeRight; myPolytopeRight = nullptr;
+                // the search of the two cells is done: they go, unless kept as results
+                VisibilitySolver<P, S>::mQuery->getComplex()->releasePolytope(myPolytopeLeft);  myPolytopeLeft = nullptr;
+                VisibilitySolver<P, S>::mQuery->getComplex()->releasePolytope(myPolytopeRight); myPolytopeRight = nullptr;
 
             }
             else

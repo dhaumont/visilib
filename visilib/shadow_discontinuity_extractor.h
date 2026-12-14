@@ -98,13 +98,30 @@ namespace visilib
             mFrame = MathFrame3d(receiverCenter, normal, axis);
         }
 
-        /** @brief Gather the free events of a visible cell, and append to someTraces the traces of the free ranges the cell
-        adds, one per range, for their visualisation (see ShadowDiscontinuityTrace). The cell must be alive: its vertices
-        and facets are read in place.*/
-        void addVisibleCell(PluckerPolyhedron<P>* aPolyhedron, PluckerPolytope<P>* aPolytope, const S& aTolerance, std::vector<ShadowDiscontinuityTrace>& someTraces)
+        /** @brief A hyperplane of an event, and the side of it the cell lies on (see PluckerPolytope::CellFacet).*/
+        struct EventPlane
         {
-            mVisibleCellCount++;
-            mCellRanges.clear();
+            MathPlucker6d mPlane;
+            double mSign;
+        };
+
+        /** @brief What the extraction reads of a visible cell, read once from the live cell (see gatherCell): the
+        incidences of the polyhedron keep changing as the query goes on, the events of the cell are those it had when it
+        was found visible. Kept with the result, it lets the extraction be run again after the query (see addCell).*/
+        struct CellInput
+        {
+            std::vector<ShadowCellFacet> mFacets;                 /**< @brief The facets of the cell, with the collinear group of their edge*/
+            MathPlucker6d mCenter = MathPlucker6d::Zero();        /**< @brief A line inside the cell (see addFreeRanges)*/
+            std::vector<std::vector<size_t>> mFeatures;          /**< @brief The candidate events whose hyperplanes all carry an edge: their feature ids*/
+            std::vector<std::vector<EventPlane>> mPlanes;        /**< @brief Their hyperplanes and sides (none for the directional family)*/
+            size_t mCandidateCount = 0;                           /**< @brief The candidate events, known or not*/
+        };
+
+        /** @brief Read what the extraction needs of a visible cell (see CellInput), its hyperplanes described by aRegistry.
+        The cell must be alive: its vertices and facets are read in place.*/
+        static void gatherCell(const VisibilityEventRegistry* aRegistry, PluckerPolyhedron<P>* aPolyhedron, PluckerPolytope<P>* aPolytope, const S& aTolerance, CellInput& anInput)
+        {
+            anInput = CellInput();
 
             /* The cell is bounded by every edge it lies behind, not only by the hyperplanes tight on its vertices: those
             are a part of the facets of the hull of the vertices, and lines that satisfy them alone can leave the cell
@@ -112,21 +129,19 @@ namespace visilib
             the splits from the root to the cell. */
             std::vector<typename PluckerPolytope<P>::CellFacet> cellFacets;
             bool flat = false;
-            aPolytope->getCellFacets(aPolyhedron, aTolerance, mRegistry->getHyperplanes(), cellFacets, flat);
+            aPolytope->getCellFacets(aPolyhedron, aTolerance, aRegistry->getHyperplanes(), cellFacets, flat);
 
-            std::vector<ShadowCellFacet> facets;
-            facets.reserve(cellFacets.size());
+            anInput.mFacets.reserve(cellFacets.size());
             std::map<size_t, double> sides; // the side of each hyperplane the cell lies on, for the containment of its events
             for (const auto& f : cellFacets)
             {
-                const size_t id = mRegistry->getFeatureId(f.index);
-                facets.push_back(ShadowCellFacet{ f.direction, f.location, f.sign, id == VisibilityEventRegistry::cNoFeature ? VisibilityEventRegistry::cNoFeature : mRegistry->getGroupId(id) });
+                const size_t id = aRegistry->getFeatureId(f.index);
+                anInput.mFacets.push_back(ShadowCellFacet{ f.direction, f.location, f.sign, id == VisibilityEventRegistry::cNoFeature ? VisibilityEventRegistry::cNoFeature : aRegistry->getGroupId(id) });
                 sides[f.index] = f.sign;
             }
 
             /* A line inside the cell: the sum of its vertices, each brought to a unit norm. Moving a line of an event a little
             towards it gives a free line of the cell next to the event (see addFreeRanges). */
-            mCellCenter = MathPlucker6d::Zero();
             if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
             {
                 for (size_t vertex : aPolytope->getVertices())
@@ -135,7 +150,7 @@ namespace visilib
                     const double norm = std::sqrt(x.scalarDot(x));
                     if (norm > 0.0)
                     {
-                        mCellCenter += x * (1.0 / norm);
+                        anInput.mCenter += x * (1.0 / norm);
                     }
                 }
             }
@@ -149,13 +164,13 @@ namespace visilib
 
             for (const std::vector<size_t>& candidate : candidates)
             {
-                mCandidateCount++;
+                anInput.mCandidateCount++;
                 std::vector<size_t> features;
                 std::vector<EventPlane> planes;
                 bool known = true;
                 for (size_t hyperplane : candidate)
                 {
-                    const size_t id = mRegistry->getFeatureId(hyperplane);
+                    const size_t id = aRegistry->getFeatureId(hyperplane);
                     if (id == VisibilityEventRegistry::cNoFeature)
                     {
                         known = false;
@@ -170,16 +185,32 @@ namespace visilib
                         planes.push_back(EventPlane{ convert<MathPlucker6d>(aPolyhedron->get(hyperplane)), side == sides.end() ? 0.0 : side->second });
                     }
                 }
-                if (!known)
+                if (known)
                 {
-                    continue;
+                    anInput.mFeatures.push_back(std::move(features));
+                    anInput.mPlanes.push_back(std::move(planes));
                 }
+            }
+        }
 
+        /** @brief Gather the free events of a visible cell, as read by gatherCell, and append to someTraces the traces of the
+        free ranges the cell adds, one per range, for their visualisation (see ShadowDiscontinuityTrace); no traces when
+        someTraces is null.*/
+        void addCell(const CellInput& anInput, std::vector<ShadowDiscontinuityTrace>* someTraces)
+        {
+            mVisibleCellCount++;
+            mCandidateCount += anInput.mCandidateCount;
+            mCellRanges.clear();
+            mCellCenter = anInput.mCenter;
+
+            for (size_t c = 0; c < anInput.mFeatures.size(); c++)
+            {
+                const std::vector<size_t>& features = anInput.mFeatures[c];
                 if constexpr (MathPluckerCellTraits<P>::cAllLinesReal)
                 {
                     const size_t group = mRegistry->getGroupId(features[0]);
                     std::vector<ShadowCellFacet> others;
-                    for (const ShadowCellFacet& facet : facets)
+                    for (const ShadowCellFacet& facet : anInput.mFacets)
                     {
                         if (facet.mGroup != group)
                         {
@@ -193,7 +224,7 @@ namespace visilib
                 }
                 else
                 {
-                    addEvent(features, planes, facets);
+                    addEvent(features, anInput.mPlanes[c], anInput.mFacets);
                 }
             }
 
@@ -201,12 +232,20 @@ namespace visilib
             for (const auto& range : mCellRanges)
             {
                 ShadowDiscontinuityArc arc;
-                if (traceArc(*range.first, range.second.first, range.second.second, arc))
+                if (someTraces != nullptr && traceArc(*range.first, range.second.first, range.second.second, arc))
                 {
-                    someTraces.push_back(ShadowDiscontinuityTrace(arc));
+                    someTraces->push_back(ShadowDiscontinuityTrace(arc));
                 }
             }
             mCellRanges.clear();
+        }
+
+        /** @brief Gather the free events of a visible cell (gatherCell, then addCell).*/
+        void addVisibleCell(PluckerPolyhedron<P>* aPolyhedron, PluckerPolytope<P>* aPolytope, const S& aTolerance, std::vector<ShadowDiscontinuityTrace>& someTraces)
+        {
+            CellInput input;
+            gatherCell(mRegistry, aPolyhedron, aPolytope, aTolerance, input);
+            addCell(input, &someTraces);
         }
 
         /** @brief Trace the gathered events on the receiver plane: append one arc per maximal free range.*/
@@ -249,12 +288,6 @@ namespace visilib
         size_t getEventCount() const { return mEvents.size(); }
 
     private:
-        /** @brief A hyperplane of an event, and the side of it the cell lies on (see PluckerPolytope::CellFacet).*/
-        struct EventPlane
-        {
-            MathPlucker6d mPlane;
-            double mSign;
-        };
 
         /** @brief An event and the free ranges of its family gathered over the cells.*/
         struct EventRecord
