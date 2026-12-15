@@ -175,7 +175,7 @@ namespace visilib
             if (mShadowExtractor != nullptr)
             {
                 // debug: the discontinuities found so far, shown while the query runs
-                mShadowExtractor->addCell(input, &traces);
+                mShadowExtractor->addCell(input, aPolyhedron, &traces);
                 mConfiguration.shadowMonitor->addTraces(traces);
             }
             mCellComplex->addShadowCell(std::move(input));

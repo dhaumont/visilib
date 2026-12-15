@@ -107,13 +107,16 @@ namespace visilib
 
         /** @brief What the extraction reads of a visible cell, read once from the live cell (see gatherCell): the
         incidences of the polyhedron keep changing as the query goes on, the events of the cell are those it had when it
-        was found visible. Kept with the result, it lets the extraction be run again after the query (see addCell).*/
+        was found visible. Kept with the result, it lets the extraction be run again after the query (see addCell).
+
+        Only indices and sides are kept: the hyperplanes themselves are those of the polyhedron, which never change once
+        added, and addCell reads them there.*/
         struct CellInput
         {
-            std::vector<ShadowCellFacet> mFacets;                 /**< @brief The facets of the cell, with the collinear group of their edge*/
+            std::vector<uint32_t> mFacets;                        /**< @brief The registered hyperplanes the cell lies on one side of (its facets), in the order of the registry*/
+            std::vector<int8_t> mFacetSigns;                      /**< @brief The side of each (see PluckerPolytope::CellFacet)*/
+            std::vector<uint32_t> mCandidates;                    /**< @brief The candidate events whose hyperplanes all carry an edge: cCommonFacetsForEdge hyperplanes each, one after the other*/
             MathPlucker6d mCenter = MathPlucker6d::Zero();        /**< @brief A line inside the cell (see addFreeRanges)*/
-            std::vector<std::vector<size_t>> mFeatures;          /**< @brief The candidate events whose hyperplanes all carry an edge: their feature ids*/
-            std::vector<std::vector<EventPlane>> mPlanes;        /**< @brief Their hyperplanes and sides (none for the directional family)*/
             size_t mCandidateCount = 0;                           /**< @brief The candidate events, known or not*/
         };
 
@@ -130,14 +133,12 @@ namespace visilib
             std::vector<typename PluckerPolytope<P>::CellFacet> cellFacets;
             bool flat = false;
             aPolytope->getCellFacets(aPolyhedron, aTolerance, aRegistry->getHyperplanes(), cellFacets, flat);
-
             anInput.mFacets.reserve(cellFacets.size());
-            std::map<size_t, double> sides; // the side of each hyperplane the cell lies on, for the containment of its events
+            anInput.mFacetSigns.reserve(cellFacets.size());
             for (const auto& f : cellFacets)
             {
-                const size_t id = aRegistry->getFeatureId(f.index);
-                anInput.mFacets.push_back(ShadowCellFacet{ f.direction, f.location, f.sign, id == VisibilityEventRegistry::cNoFeature ? VisibilityEventRegistry::cNoFeature : aRegistry->getGroupId(id) });
-                sides[f.index] = f.sign;
+                anInput.mFacets.push_back(uint32_t(f.index));
+                anInput.mFacetSigns.push_back(int8_t(f.sign));
             }
 
             /* A line inside the cell: the sum of its vertices, each brought to a unit norm. Moving a line of an event a little
@@ -165,52 +166,77 @@ namespace visilib
             for (const std::vector<size_t>& candidate : candidates)
             {
                 anInput.mCandidateCount++;
-                std::vector<size_t> features;
-                std::vector<EventPlane> planes;
                 bool known = true;
                 for (size_t hyperplane : candidate)
                 {
-                    const size_t id = aRegistry->getFeatureId(hyperplane);
-                    if (id == VisibilityEventRegistry::cNoFeature)
+                    if (aRegistry->getFeatureId(hyperplane) == VisibilityEventRegistry::cNoFeature)
                     {
                         known = false;
                         break;
                     }
-                    features.push_back(id);
-                    // the hyperplane as the cell was split with, and the side the cell lies on (0 when unknown); the
-                    // directional events are not classified
-                    if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
-                    {
-                        const auto side = sides.find(hyperplane);
-                        planes.push_back(EventPlane{ convert<MathPlucker6d>(aPolyhedron->get(hyperplane)), side == sides.end() ? 0.0 : side->second });
-                    }
                 }
                 if (known)
                 {
-                    anInput.mFeatures.push_back(std::move(features));
-                    anInput.mPlanes.push_back(std::move(planes));
+                    for (size_t hyperplane : candidate)
+                    {
+                        anInput.mCandidates.push_back(uint32_t(hyperplane));
+                    }
                 }
             }
         }
 
-        /** @brief Gather the free events of a visible cell, as read by gatherCell, and append to someTraces the traces of the
-        free ranges the cell adds, one per range, for their visualisation (see ShadowDiscontinuityTrace); no traces when
-        someTraces is null.*/
-        void addCell(const CellInput& anInput, std::vector<ShadowDiscontinuityTrace>* someTraces)
+        /** @brief Gather the free events of a visible cell, as read by gatherCell from aPolyhedron, and append to
+        someTraces the traces of the free ranges the cell adds, one per range, for their visualisation (see
+        ShadowDiscontinuityTrace); no traces when someTraces is null.*/
+        void addCell(const CellInput& anInput, const PluckerPolyhedron<P>* aPolyhedron, std::vector<ShadowDiscontinuityTrace>* someTraces)
         {
             mVisibleCellCount++;
             mCandidateCount += anInput.mCandidateCount;
             mCellRanges.clear();
             mCellCenter = anInput.mCenter;
 
-            for (size_t c = 0; c < anInput.mFeatures.size(); c++)
+            // the facets of the cell, rebuilt from the planes of the polyhedron (as PluckerPolytope::getCellFacets made them)
+            std::vector<ShadowCellFacet> facets;
+            facets.reserve(anInput.mFacets.size());
+            std::map<size_t, double> sides; // the side of each hyperplane the cell lies on, for the containment of its events
+            for (size_t i = 0; i < anInput.mFacets.size(); i++)
             {
-                const std::vector<size_t>& features = anInput.mFeatures[c];
+                const size_t index = anInput.mFacets[i];
+                const double sign = double(anInput.mFacetSigns[i]);
+                const PlaneCache& plane = getPlane(aPolyhedron, index);
+                if (!plane.mHasFacet)
+                {
+                    continue;
+                }
+                const size_t id = mRegistry->getFeatureId(index);
+                facets.push_back(ShadowCellFacet{ plane.mFacet.direction, plane.mFacet.location, sign, id == VisibilityEventRegistry::cNoFeature ? VisibilityEventRegistry::cNoFeature : mRegistry->getGroupId(id) });
+                sides[index] = sign;
+            }
+
+            const size_t width = MathPluckerCellTraits<P>::cCommonFacetsForEdge;
+            std::vector<size_t> features(width);
+            std::vector<EventPlane> planes;
+            for (size_t c = 0; c + width <= anInput.mCandidates.size(); c += width)
+            {
+                planes.clear();
+                for (size_t k = 0; k < width; k++)
+                {
+                    const size_t hyperplane = anInput.mCandidates[c + k];
+                    features[k] = mRegistry->getFeatureId(hyperplane);
+                    // the hyperplane as the cell was split with, and the side the cell lies on (0 when unknown); the
+                    // directional events are not classified
+                    if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
+                    {
+                        const auto side = sides.find(hyperplane);
+                        planes.push_back(EventPlane{ getPlane(aPolyhedron, hyperplane).mPlane, side == sides.end() ? 0.0 : side->second });
+                    }
+                }
+
                 if constexpr (MathPluckerCellTraits<P>::cAllLinesReal)
                 {
                     const size_t group = mRegistry->getGroupId(features[0]);
                     std::vector<ShadowCellFacet> others;
-                    for (const ShadowCellFacet& facet : anInput.mFacets)
+                    for (const ShadowCellFacet& facet : facets)
                     {
                         if (facet.mGroup != group)
                         {
@@ -224,7 +250,7 @@ namespace visilib
                 }
                 else
                 {
-                    addEvent(features, anInput.mPlanes[c], anInput.mFacets);
+                    addEvent(features, planes, facets);
                 }
             }
 
@@ -245,7 +271,7 @@ namespace visilib
         {
             CellInput input;
             gatherCell(mRegistry, aPolyhedron, aPolytope, aTolerance, input);
-            addCell(input, &someTraces);
+            addCell(input, aPolyhedron, &someTraces);
         }
 
         /** @brief Trace the gathered events on the receiver plane: append one arc per maximal free range.*/
@@ -288,6 +314,37 @@ namespace visilib
         size_t getEventCount() const { return mEvents.size(); }
 
     private:
+        /** @brief A hyperplane of the polyhedron in double, converted once per extractor: as an event plane, and as a
+        facet (see PluckerPolytope::makeCellFacet).*/
+        struct PlaneCache
+        {
+            bool mFilled = false;
+            bool mHasFacet = false;
+            MathPlucker6d mPlane;
+            typename PluckerPolytope<P>::CellFacet mFacet;
+        };
+
+        const PlaneCache& getPlane(const PluckerPolyhedron<P>* aPolyhedron, size_t anIndex)
+        {
+            if (anIndex >= mPlanes.size())
+            {
+                mPlanes.resize(std::max(anIndex + 1, aPolyhedron->getLinesCount()));
+            }
+            PlaneCache& entry = mPlanes[anIndex];
+            if (!entry.mFilled)
+            {
+                const P& plane = aPolyhedron->get(anIndex);
+                if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
+                {
+                    // the event planes of the general family only (see addCell)
+                    entry.mPlane = convert<MathPlucker6d>(plane);
+                }
+                entry.mHasFacet = PluckerPolytope<P>::makeCellFacet(plane, anIndex, 1.0, entry.mFacet);
+                entry.mFilled = true;
+            }
+            return entry;
+        }
+
 
         /** @brief An event and the free ranges of its family gathered over the cells.*/
         struct EventRecord
@@ -872,6 +929,7 @@ namespace visilib
         size_t mCandidateCount;
         size_t mDegenerateCount;
         MathPlucker6d mCellCenter;   /**< @brief A line inside the current cell (see addVisibleCell)*/
+        std::vector<PlaneCache> mPlanes; /**< @brief The hyperplanes read so far, by index in the polyhedron (see getPlane)*/
         std::vector<std::pair<const EventRecord*, std::pair<double, double>>> mCellRanges; /**< @brief The free ranges the current cell added, with their event (see addVisibleCell)*/
     };
 }

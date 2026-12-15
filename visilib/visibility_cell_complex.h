@@ -134,8 +134,17 @@ namespace visilib
         {
             if (aPolytope->getKeptFacets() != nullptr)
             {
-                // a kept cell is read as it was when it got its verdict
-                someFacets = *aPolytope->getKeptFacets();
+                // a kept cell is read as it was when it got its verdict: its planes and sides, the planes from the polyhedron
+                someFacets.clear();
+                someFacets.reserve(aPolytope->getKeptFacets()->size());
+                for (const typename PluckerPolytope<P>::KeptFacet& kept : *aPolytope->getKeptFacets())
+                {
+                    typename PluckerPolytope<P>::CellFacet facet;
+                    if (PluckerPolytope<P>::makeCellFacet(mComplex.getPolyhedron()->get(kept.index), kept.index, double(kept.sign), facet))
+                    {
+                        someFacets.push_back(facet);
+                    }
+                }
                 return;
             }
             std::set<size_t> candidates(mInitialFacets.begin(), mInitialFacets.end());
@@ -161,7 +170,7 @@ namespace visilib
             std::unique_ptr<ShadowDiscontinuityExtractor<P, S>> extractor(createShadowExtractor());
             for (const typename ShadowDiscontinuityExtractor<P, S>::CellInput& input : mShadowCells)
             {
-                extractor->addCell(input, nullptr);
+                extractor->addCell(input, mComplex.getPolyhedron(), nullptr);
             }
             extractor->getArcs(someArcs);
             return true;

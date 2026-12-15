@@ -20,6 +20,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <map>
 #include <type_traits>
@@ -211,6 +212,28 @@ namespace visilib
             size_t index;             /**< @brief The index of the plane in the polyhedron*/
         };
 
+        /** @brief The facet of the plane anIndex of the polyhedron (aPlane), with the side aSign of the cell: the plane
+        divided by its norm (see CellFacet). False when the plane has no norm. A facet is rebuilt from its index and its
+        sign exactly as getCellFacets made it: the planes of the polyhedron never change once added.*/
+        static bool makeCellFacet(const P& aPlane, size_t anIndex, double aSign, CellFacet& aFacet)
+        {
+            /* The plane read in its own coordinates: the conversion to MathPlucker6d
+            carried the same parts through, and its scalar product with itself is the
+            six dimensional norm they make, whichever space holds them. */
+            const MathVector3d planeDirection = convert<MathVector3d>(aPlane.getDirection());
+            const MathVector3d planeLocation = convert<MathVector3d>(aPlane.getLocation());
+            const double norm = MathArithmetic<double>::getSqrt(planeDirection.dot(planeDirection) + planeLocation.dot(planeLocation));
+            if (!(norm > 0.0))
+            {
+                return false;
+            }
+            aFacet.index = anIndex;
+            aFacet.sign = aSign;
+            aFacet.direction = MathVector3d(planeDirection.x / norm, planeDirection.y / norm, planeDirection.z / norm);
+            aFacet.location = MathVector3d(planeLocation.x / norm, planeLocation.y / norm, planeLocation.z / norm);
+            return true;
+        }
+
         /** @brief  Collect the facets of the polytope, that is the planes tight on one of its vertices
 
         Every facet of the convex hull of the vertices carries one of these planes, so they describe the cell
@@ -283,17 +306,31 @@ namespace visilib
             mComplexIndex = anIndex;
         }
 
+        /** @brief A facet as it is kept: the index of its plane in the polyhedron and the side of the cell (see
+        makeCellFacet, which rebuilds it).*/
+        struct KeptFacet
+        {
+            uint32_t index;
+            int8_t sign;
+        };
+
         /** @brief The facets the cell was measured with when it got its verdict (see VisibilityCellComplex_::keepMeasuredFacets),
         null when none were kept. The incidences of the polyhedron keep changing after it (new hyperplanes, merged ones):
-        read later, the same cell could take facets it was never bounded by in the search.*/
-        const std::vector<CellFacet>* getKeptFacets() const
+        read later, the same cell could take facets it was never bounded by in the search. Only the planes and the sides
+        are kept: the planes themselves are those of the polyhedron.*/
+        const std::vector<KeptFacet>* getKeptFacets() const
         {
             return mHasKeptFacets ? &mKeptFacets : nullptr;
         }
 
         void setKeptFacets(const std::vector<CellFacet>& someFacets)
         {
-            mKeptFacets = someFacets;
+            mKeptFacets.clear();
+            mKeptFacets.reserve(someFacets.size());
+            for (const CellFacet& facet : someFacets)
+            {
+                mKeptFacets.push_back(KeptFacet{ uint32_t(facet.index), int8_t(facet.sign) });
+            }
             mHasKeptFacets = true;
         }
 
@@ -356,6 +393,18 @@ namespace visilib
             mCachedRepresentativeVersion = polyhedron->getDescriptionVersion();
         }
 
+        /** @brief The search is done with the cell, kept as a result (see PluckerPolytopeComplex::finish): what only the
+        search read goes (the cached facets and representative line, the silhouettes, the edges processed, the traces of
+        the live view). The skeleton, the split planes, the history node and the kept facets stay.*/
+        void releaseSearchData()
+        {
+            invalidateCaches();
+            std::vector<CellFacet>().swap(mCachedFacets);
+            std::unordered_set<Silhouette*>().swap(mSilhouettes);
+            std::set<std::pair<size_t, size_t>>().swap(mEdgesProcessed);
+            std::vector<ShadowDiscontinuityTrace>().swap(mShadowTraces);
+        }
+
     private:
         /** @brief Forget what was derived from the skeleton: it has changed.*/
         void invalidateCaches()
@@ -377,7 +426,7 @@ namespace visilib
         int mHistoryNode = -1;                                           /** < @brief The node of the cell in the split tree (see getHistoryNode)*/
         CellStatus mCellStatus = WORKING;                                /** < @brief See getCellStatus*/
         int mComplexIndex = -1;                                          /** < @brief See getComplexIndex*/
-        std::vector<CellFacet> mKeptFacets;                              /** < @brief See getKeptFacets*/
+        std::vector<KeptFacet> mKeptFacets;                              /** < @brief See getKeptFacets*/
         bool mHasKeptFacets = false;                                     /** < @brief See getKeptFacets*/
         std::vector<size_t> mSplitPlanes;                                /** < @brief The hyperplanes of the splits of the ancestors (see getSplitPlanes)*/
         std::set<std::pair<size_t, size_t> > mEdges;                      /** < @brief The edges of the polytope, each edge is defined by the indices of the two vertices supporting it*/
@@ -945,30 +994,10 @@ namespace visilib
             satisfies the rest. A plane with vertices on both sides is not a facet of the hull and is left out. */
             if (position == ON_BOTH_SIDES) continue;
 
-            /* The plane read in its own coordinates: the conversion to MathPlucker6d
-            carried the same parts through, and its scalar product with itself is the
-            six dimensional norm they make, whichever space holds them. */
-            const MathVector3d planeDirection = convert<MathVector3d>(plane.getDirection());
-            const MathVector3d planeLocation = convert<MathVector3d>(plane.getLocation());
-            const double norm = MathArithmetic<double>::getSqrt(planeDirection.dot(planeDirection) + planeLocation.dot(planeLocation));
-
-            if (!(norm > 0.0)) continue;
-
+            const double sign = position == ON_BOUNDARY ? 0.0 : (position == ON_NEGATIVE_SIDE ? 1.0 : -1.0);
             CellFacet facet;
-            facet.index = *index;
-
-            if (position == ON_BOUNDARY)
-            {
-                facet.sign = 0.0;
-                flat = true;
-            }
-            else
-            {
-                facet.sign = position == ON_NEGATIVE_SIDE ? 1.0 : -1.0;
-            }
-            facet.direction = MathVector3d(planeDirection.x / norm, planeDirection.y / norm, planeDirection.z / norm);
-            facet.location = MathVector3d(planeLocation.x / norm, planeLocation.y / norm, planeLocation.z / norm);
-
+            if (!makeCellFacet(plane, size_t(*index), sign, facet)) continue;
+            flat = flat || position == ON_BOUNDARY;
             facets.push_back(facet);
         }
 

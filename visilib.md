@@ -71,6 +71,17 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
   - the extraction's input (`ShadowDiscontinuityExtractor::CellInput`, from the static `gatherCell`).
 
   Without the frozen facets, one hand AF cell went from 17 to 19 facets and the form factor lost 1e-5.
+
+  Only **indices and sides** are frozen. The planes are read back from the polyhedron, which never changes a
+  hyperplane once added: `movePoint` moves vertices only, and `resize` is unused.
+  - `PluckerPolytope::KeptFacet` holds an index and a sign; `makeCellFacet` rebuilds the facet bit for bit.
+  - `CellInput` holds the facet indices and signs, in registry order, and the candidates as flat hyperplane
+    indices. `addCell` rebuilds the facets and event planes through a per-extractor cache (`getPlane`).
+  - `finish()` releases what only the search read from the kept cells (`releaseSearchData`): cached facets and
+    representative line, silhouettes, processed edges, live traces.
+  - Hand, `eq_check` configuration (measure, shadows, tree, both solvers): the copies were about 60% of the heap at
+    the end of the query (copied facets 41–50 MB, hyperplanes copied per candidate 9–11 MB). Peak memory went from
+    169 MB at `e08b47d` to 72 MB, against 57 MB before the refactor; the time is unchanged (33–35 s).
 - **Phase 2:**
   - (a) `computeShadowDiscontinuities(arcs)`: a new extractor replays the inputs in verdict order (`addCell`). It
     returns whether the result is complete; after a timeout it returns the arcs of the cells found visible so far.

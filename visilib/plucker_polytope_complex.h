@@ -143,16 +143,25 @@ namespace visilib
             }
         }
 
-        /** @brief The query has ended: the cells still WORKING go, the kept ones stay (packed).*/
+        /** @brief The query has ended: the cells still WORKING go, the kept ones stay (packed), without what only the
+        search read (see PluckerPolytope::releaseSearchData).*/
         void finish()
         {
             for (PluckerPolytope<P>*& polytope : mPolytopes)
             {
-                if (polytope != NULL && polytope->getCellStatus() == PluckerPolytope<P>::WORKING)
+                if (polytope == NULL)
+                {
+                    continue;
+                }
+                if (polytope->getCellStatus() == PluckerPolytope<P>::WORKING)
                 {
                     delete polytope;
                     polytope = NULL;
                     mNeedRepack = true;
+                }
+                else
+                {
+                    polytope->releaseSearchData();
                 }
             }
             repack();
