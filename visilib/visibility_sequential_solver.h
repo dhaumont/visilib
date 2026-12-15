@@ -279,7 +279,7 @@ namespace visilib
                 // the edge the hyperplane carries, for the shadow discontinuities of the cells kept at the end
                 if (VisibilitySolver<P, S>::mQuery->isComputingShadowDiscontinuities())
                 {
-                    VisibilitySolver<P, S>::registerOccluderEdge(myPolyhedronFace, a, b, face, myVisibilitySilhouetteEdge.mEdgeIndex);
+                    VisibilitySolver<P, S>::registerOccluderEdge(myPolyhedronFace, a, b, myVisibilitySilhouetteEdge);
                 }
             }
         }
@@ -518,7 +518,7 @@ namespace visilib
         (its potential silhouette edges and its border edges; the others lie outside the shaft), so the lines of a cell
         split by all of them all meet the patch, or all miss it, and one line answers for the cell. Another patch of
         the same geometry is not cut into the cell yet: the cell may straddle it, and its faces would answer wrongly. */
-        const std::vector<SilhouetteMeshFace> &allFaces = aSilhouette->getMeshFaces();
+        const SilhouetteFaceTable &allFaces = aSilhouette->getMeshFaces();
 
         for (size_t faceIndex : aSilhouette->getSilhouetteFaces())
         {

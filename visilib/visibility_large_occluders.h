@@ -131,8 +131,21 @@ namespace visilib
 
         const char* getName() const override { return "large occluders"; }
 
+        /** @brief Whether the face i is left out of the query by the clip (see SilhouetteFaceTable::skip)*/
+        static bool isSkipped(const SilhouetteFaceTable& someFaces, size_t i)
+        {
+            return someFaces.isSkipped(i);
+        }
+
+        /** @brief Plain faces: none is left out*/
+        static bool isSkipped(const std::vector<SilhouetteMeshFace>&, size_t)
+        {
+            return false;
+        }
+
         /** @brief The convex patches of the faces of one occluder.*/
-        static std::vector<VisibilityOccluderPatch> buildPatches(const std::vector<SilhouetteMeshFace>& someFaces, size_t aGeometryId)
+        template <class Faces>
+        static std::vector<VisibilityOccluderPatch> buildPatches(const Faces& someFaces, size_t aGeometryId)
         {
             std::vector<VisibilityOccluderPatch> patches;
             std::vector<char> taken(someFaces.size(), 0);
@@ -140,7 +153,7 @@ namespace visilib
             {
                 MathVector3d normal;
                 double offset = 0.0;
-                if (taken[seed] || someFaces[seed].isExcluded() || someFaces[seed].getVertexCount() < 3 || !getPlane(someFaces[seed], normal, offset))
+                if (taken[seed] || someFaces[seed].isExcluded() || isSkipped(someFaces, seed) || someFaces[seed].getVertexCount() < 3 || !getPlane(someFaces[seed], normal, offset))
                 {
                     continue;
                 }
@@ -154,7 +167,7 @@ namespace visilib
                     for (size_t e = 0; e < someFaces[f].getVertexCount(); e++)
                     {
                         const int n = someFaces[f].getNeighbours(e);
-                        if (n < 0 || size_t(n) >= someFaces.size() || taken[n])
+                        if (n < 0 || size_t(n) >= someFaces.size() || taken[n] || isSkipped(someFaces, size_t(n)))
                         {
                             continue;
                         }
@@ -266,7 +279,8 @@ namespace visilib
 
         /** @brief The convex hull of the vertices of the faces, in the plane, counterclockwise around aNormal (Andrew's
         monotone chain), as 3D points.*/
-        static std::vector<MathVector3d> getHull(const std::vector<SilhouetteMeshFace>& someFaces, const std::vector<size_t>& someMembers, const MathVector3d& aNormal)
+        template <class Faces>
+        static std::vector<MathVector3d> getHull(const Faces& someFaces, const std::vector<size_t>& someMembers, const MathVector3d& aNormal)
         {
             MathVector3d u, v;
             getBasis(aNormal, u, v);
@@ -310,7 +324,8 @@ namespace visilib
         }
 
         /** @brief Whether the union of the faces is convex: its hull has the area of the faces.*/
-        static bool isConvexUnion(const std::vector<SilhouetteMeshFace>& someFaces, const std::vector<size_t>& someMembers, const MathVector3d& aNormal)
+        template <class Faces>
+        static bool isConvexUnion(const Faces& someFaces, const std::vector<size_t>& someMembers, const MathVector3d& aNormal)
         {
             double area = 0.0;
             for (size_t m : someMembers)

@@ -24,6 +24,8 @@ set(GeometrySrc
    geometry_position_type.h
    geometry_mesh_description.h
    geometry_occluder_set.h
+   geometry_face_bvh.h
+   geometry_face_embree.h
    )
 
 set(HelperSrc
@@ -74,7 +76,7 @@ set(SilhouetteSrc
     silhouette_processor.h
     silhouette.h
     silhouette_container.h
-    silhouette_container_embree.h
+    silhouette_face_table.h
     silhouette_mesh_face.h
     )
 set(ConvexHullSrc

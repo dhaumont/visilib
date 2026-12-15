@@ -290,7 +290,8 @@ inline bool visilib::computeShadowReceiver(GeometryOccluderSet* scene, const flo
         numLightVertices = 1;
     }
     std::vector<float> enlarged;
-    if (!ShadowReceiver::computeEnlargedReceiver(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, configuration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT, enlarged))
+    if (!ShadowReceiver::computeEnlargedReceiver(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, configuration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT, enlarged,
+                                                 configuration.clipOccludersToSources))
     {
         return false;
     }

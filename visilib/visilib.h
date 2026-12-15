@@ -108,6 +108,7 @@ namespace visilib
             maximumRecursionDepth = 2000;
             computeShadowDiscontinuities = false;
             enlargedReceiver = false;
+            clipOccludersToSources = false;
             computeVisibilityMeasure = false;
             visibilityMeasureSamples = 256;
             integerPredicates = false;
@@ -144,6 +145,7 @@ namespace visilib
             maximumRecursionDepth = other.maximumRecursionDepth;
             computeShadowDiscontinuities = other.computeShadowDiscontinuities;
             enlargedReceiver = other.enlargedReceiver;
+            clipOccludersToSources = other.clipOccludersToSources;
             computeVisibilityMeasure = other.computeVisibilityMeasure;
             visibilityMeasureSamples = other.visibilityMeasureSamples;
             integerPredicates = other.integerPredicates;
@@ -215,6 +217,7 @@ namespace visilib
         unsigned int postProcessing;                      /**< @brief The post-processings the result is kept for: a combination of PostProcessing (none by default)*/
         bool computeShadowDiscontinuities;                /**< @brief Deprecated, see postProcessing (SHADOW_DISCONTINUITIES). Trace the shadow discontinuities of the light (polygon 0) on the receiver (polygon 1): needs an exact solver with detectApertureOnly off (see computeShadowDiscontinuities)*/
         bool enlargedReceiver;                            /**< @brief Trace the shadows on an enlarged receiver: a polygon of the receiver plane holding every shadow of the occluders, in place of the receiver polygon (see computeShadowDiscontinuities, computeShadowReceiver)*/
+        bool clipOccludersToSources;                      /**< @brief Keep of the occluders only their part between the planes of the two polygons: a face behind the plane of either polygon, or on it, is left out, and a face crossing it is clipped to it in the query (the occluder set is not written). The visibility of lines is decided, not that of segments: an occluder behind the receiver, or behind the light, would otherwise block lines no segment between them crosses. A point light's plane is the one through it parallel to the other polygon. The scene bake turns it on*/
         bool computeVisibilityMeasure;                    /**< @brief Deprecated, see postProcessing (FORM_FACTOR). Measure the share of the lines from the source to the receiver left visible, in percent: the measure of all of them less that of each cell found hidden (see VisibilityLineMeasure), given to the debugger as the query runs. Exact solvers without early stop only; a segment light has none*/
         size_t visibilityMeasureSamples;                  /**< @brief The points of the quadrature of the visibility measure (two polygons only)*/
         bool integerPredicates;                           /**< @brief Snap the occluders and the query polygons to an integer grid (MathIntegerGrid), so that the predicates between the input lines are exact: the geometry moves by at most half a step of the grid, about 2^-24 of the size of the scene*/

@@ -43,6 +43,8 @@ bool PointVisibilityTest(std::string&);
 bool SolverConsistencyTest(std::string&);
 bool SolverFatRayTest(std::string&);
 bool SolverExcludedFacesTest(std::string&);
+bool SolverClipOccludersTest(std::string&);
+bool MathFaceBvhTest(std::string&);
 bool SolverEdgeCases(std::string&);
 bool SolverDegenerateTests(std::string&);
 bool DegenerateSceneGeometryTest(std::string&);

@@ -31,6 +31,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <limits>
 #include <utility>
 #include <map>
+#include <random>
+#include <set>
 #include <functional>
 
 #include "../demo/demo_helper.h"
@@ -40,6 +42,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include "geometry_convex_polygon.h"
 #include "geometry_occluder_set.h"
+#include "geometry_convex_hull.h"
 #include "math_arithmetic.h"
 #include "math_geometry.h"
 #include "silhouette_mesh_face.h"
@@ -1403,6 +1406,273 @@ bool SolverExcludedFacesTest(std::string& errorMessage)
     if (!cut || linksBefore != linksAfter)
     {
         errorMessage = "excluded faces: the links to the excluded faces must be cut, and restored after";
+        return false;
+    }
+    return true;
+}
+
+/* The face hierarchy of a prepared occluder set (GeometryFaceBvh, built by GeometryOccluderSet::prepare) answers
+candidates, so it must miss no face the exact tests accept: on NOISY_SPHERE and CUBES_AND_GRID, against the test of
+every face, for random shafts (the faces with an edge passing MathGeometry::isEdgePotentiallyInsideShaft), random
+segments (the faces the segment crosses) and random beam capsules (MathGeometry::hitsBeamCapsule). With Embree, its
+scene must find every face a segment crosses away from the edges of the face. */
+bool MathFaceBvhTest(std::string& errorMessage)
+{
+    size_t shaftFaces = 0, segmentFaces = 0, capsuleFaces = 0, embreeFaces = 0, collected = 0, missed = 0, embreeMissed = 0;
+    for (DemoConfiguration::SCENE_TYPE scene : { DemoConfiguration::NOISY_SPHERE, DemoConfiguration::CUBES_AND_GRID })
+    {
+        DemoConfiguration configuration = DemoConfiguration::defaultsFor(DemoConfiguration::SCENE_RENDERING);
+        configuration.sceneIndex = scene;
+        srand(1);
+        HelperTriangleMeshContainer* container = DemoHelper::createLightingScene(configuration);
+        GeometryOccluderSet* set = DemoHelper::createOccluderSet(container);
+        const GeometryFaceBvh& bvh = set->getFaceBvh();
+
+        MathVector3d lower(1e30, 1e30, 1e30), upper(-1e30, -1e30, -1e30);
+        size_t faceCount = 0;
+        for (size_t g = 0; g < set->getOccluderCount(); g++)
+        {
+            for (const SilhouetteMeshFace& face : *set->getOccluderConnectedFaces(g))
+            {
+                faceCount++;
+                for (size_t i = 0; i < face.getVertexCount(); i++)
+                {
+                    const MathVector3d v = convert<MathVector3d>(face.getVertex(i));
+                    lower = MathVector3d(std::min(lower.x, v.x), std::min(lower.y, v.y), std::min(lower.z, v.z));
+                    upper = MathVector3d(std::max(upper.x, v.x), std::max(upper.y, v.y), std::max(upper.z, v.z));
+                }
+            }
+        }
+        if (bvh.size() != faceCount)
+        {
+            errorMessage = "face hierarchy: it must hold every face";
+            return false;
+        }
+        std::mt19937 random(7);
+        std::uniform_real_distribution<double> unit(0.0, 1.0);
+        auto point = [&]()
+        {
+            return MathVector3d(lower.x + (upper.x - lower.x) * (1.4 * unit(random) - 0.2), lower.y + (upper.y - lower.y) * (1.4 * unit(random) - 0.2),
+                                lower.z + (upper.z - lower.z) * (1.4 * unit(random) - 0.2));
+        };
+        const double size = (upper - lower).getNorm();
+
+        auto check = [&](const std::set<std::pair<uint32_t, uint32_t>>& someFound, uint32_t g, uint32_t f, size_t& aCount)
+        {
+            aCount++;
+            if (someFound.find(std::make_pair(g, f)) == someFound.end())
+            {
+                missed++;
+            }
+        };
+
+        for (int trial = 0; trial < 40; trial++)
+        {
+            // a shaft: the hull of two small quads
+            std::vector<MathVector3d> quads[2];
+            for (int q = 0; q < 2; q++)
+            {
+                const MathVector3d c = point();
+                const double r = 0.05 * size * (0.2 + unit(random));
+                quads[q] = { c + MathVector3d(-r, -r, 0), c + MathVector3d(r, -r, 0), c + MathVector3d(r, r, 0.1 * r), c + MathVector3d(-r, r, 0.1 * r) };
+            }
+            GeometryConvexHull* hull = GeometryConvexHullBuilder::build(quads[0], quads[1]);
+            const std::vector<MathPlane3d> planes = hull != nullptr ? hull->getFaces() : std::vector<MathPlane3d>();
+            delete hull;
+            if (!planes.empty())
+            {
+                std::set<std::pair<uint32_t, uint32_t>> found;
+                bvh.collectInShaft(planes, [&](const GeometryFaceBvh::Face& aFace) { found.insert(std::make_pair(aFace.geometryId, aFace.face)); });
+                collected += found.size();
+                for (uint32_t g = 0; g < set->getOccluderCount(); g++)
+                {
+                    const std::vector<SilhouetteMeshFace>& faces = *set->getOccluderConnectedFaces(g);
+                    for (uint32_t f = 0; f < faces.size(); f++)
+                    {
+                        bool inside = false;
+                        for (size_t e = 0; e < faces[f].getVertexCount() && !inside; e++)
+                        {
+                            const MathVector2i edge = faces[f].getEdge(e);
+                            inside = MathGeometry::isEdgePotentiallyInsideShaft(planes, faces[f].getVertex(edge.x), faces[f].getVertex(edge.y), false);
+                        }
+                        if (inside)
+                        {
+                            check(found, g, f, shaftFaces);
+                        }
+                    }
+                }
+            }
+
+            // a segment, and a capsule along it
+            const MathVector3d a = point(), b = point();
+            const MathVector3f start = convert<MathVector3f>(a), end = convert<MathVector3f>(b);
+            MathVector3f direction = end;
+            direction -= start;
+            const float radius0 = float(0.02 * size * unit(random)), radius1 = float(0.02 * size * unit(random));
+            std::set<std::pair<uint32_t, uint32_t>> alongSegment, alongCapsule, alongEmbree;
+            bvh.collectAlong(start, direction, 1.0f, 0.0f, [&](const GeometryFaceBvh::Face& aFace) { alongSegment.insert(std::make_pair(aFace.geometryId, aFace.face)); });
+            bvh.collectAlong(start, direction, 1.0f, std::max(radius0, radius1) + MathArithmetic<float>::Tolerance(),
+                             [&](const GeometryFaceBvh::Face& aFace) { alongCapsule.insert(std::make_pair(aFace.geometryId, aFace.face)); });
+            const bool embree = set->getFaceEmbree().isAvailable();
+            if (embree)
+            {
+                set->getFaceEmbree().intersect(start, direction, 0.0f, 1.0f, [&](const GeometryFaceBvh::Face& aFace) { alongEmbree.insert(std::make_pair(aFace.geometryId, aFace.face)); });
+            }
+            for (uint32_t g = 0; g < set->getOccluderCount(); g++)
+            {
+                const std::vector<SilhouetteMeshFace>& faces = *set->getOccluderConnectedFaces(g);
+                for (uint32_t f = 0; f < faces.size(); f++)
+                {
+                    const MathVector3d v0 = convert<MathVector3d>(faces[f].getVertex(0)), v1 = convert<MathVector3d>(faces[f].getVertex(1)), v2 = convert<MathVector3d>(faces[f].getVertex(2));
+                    // the segment against the triangle (Moller-Trumbore): its parameter, and the barycentric margin
+                    const MathVector3d d = b - a, e1 = v1 - v0, e2 = v2 - v0;
+                    const MathVector3d h = MathVector3d::cross(d, e2);
+                    const double det = e1.dot(h);
+                    if (std::fabs(det) > 1e-18)
+                    {
+                        const MathVector3d sv = a - v0;
+                        const double u = sv.dot(h) / det;
+                        const MathVector3d qv = MathVector3d::cross(sv, e1);
+                        const double v = d.dot(qv) / det, t = e2.dot(qv) / det;
+                        const double margin = std::min(std::min(u, v), 1.0 - u - v);
+                        if (margin >= 0.0 && t >= 0.0 && t <= 1.0)
+                        {
+                            check(alongSegment, g, f, segmentFaces);
+                            if (embree && margin > 1e-4 && t > 1e-4 && t < 1.0 - 1e-4)
+                            {
+                                embreeFaces++;
+                                if (alongEmbree.find(std::make_pair(g, f)) == alongEmbree.end())
+                                {
+                                    embreeMissed++;
+                                }
+                            }
+                        }
+                    }
+                    if (MathGeometry::hitsBeamCapsule<float>(start, end, radius0, radius1, faces[f].getVertex(0), faces[f].getVertex(1), faces[f].getVertex(2)))
+                    {
+                        check(alongCapsule, g, f, capsuleFaces);
+                    }
+                }
+            }
+        }
+        delete set;
+        delete container;
+    }
+    std::cout << "    face hierarchy: " << shaftFaces << " faces in shafts, " << segmentFaces << " crossed by segments, " << capsuleFaces
+              << " in capsules (" << collected << " candidates in the shafts), " << missed << " missed; Embree: " << embreeFaces << " faces, "
+              << embreeMissed << " missed" << std::endl;
+    if (missed > 0 || shaftFaces == 0 || segmentFaces == 0 || capsuleFaces == 0)
+    {
+        errorMessage = "face hierarchy: a face the exact test accepts is not a candidate";
+        return false;
+    }
+    if (embreeMissed > 0)
+    {
+        errorMessage = "face hierarchy: the Embree scene missed a face a segment crosses";
+        return false;
+    }
+    return true;
+}
+
+/* The clip of the occluders to the planes of the query polygons in the query (VisibilityExactQueryConfiguration::
+clipOccludersToSources). The L of SolverExcludedFacesTest (a unit quad at the height 1 and a wall rising from its
+edge), with a box crossing the plane of the quad over it and a box behind the light, over it: with the clip, and no
+face excluded, the quad is lit as the free quad, with the wall and the part of the crossing box above the plane, is
+without it. The quad's own faces, on its plane, are left out; the box behind the light, which would block lines no
+segment from the light to the quad crosses, goes; the crossing box is cut. Compared with the sequential solver: the
+aperture finder's light depends on the triangulation of the faces (the cut sides of the box are fans), which it shows
+even without the clip, and is only reported. */
+bool SolverClipOccludersTest(std::string& errorMessage)
+{
+    const std::vector<float> light = { 0.2f, 0.6f, 2.0f, 0.2f, 1.4f, 2.0f, 0.8f, 1.4f, 2.0f, 0.8f, 0.6f, 2.0f };
+    const std::vector<float> quad = { 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f };
+    const std::vector<float> wall = { 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.6f, 0.0f, 1.0f, 1.6f };
+
+    HelperTriangleMeshContainer* scene = new HelperTriangleMeshContainer();
+    std::vector<float> lShape = quad;
+    lShape.insert(lShape.end(), { 1.0f, 1.0f, 1.6f, 0.0f, 1.0f, 1.6f });
+    scene->add(new HelperTriangleMesh(lShape, { 0, 1, 2, 0, 2, 3, 3, 2, 4, 3, 4, 5 }));
+    scene->add(createBox(0.4f, 0.35f, 1.3f, 0.6f, 0.55f, 1.4f));
+    scene->add(createBox(0.7f, 0.1f, 0.5f, 0.9f, 0.3f, 1.5f));      // crossing the plane of the quad, over it
+    scene->add(createBox(0.3f, 0.7f, 2.2f, 0.7f, 1.3f, 2.5f));     // behind the light
+    HelperTriangleMeshContainer* reference = new HelperTriangleMeshContainer();
+    reference->add(new HelperTriangleMesh(wall, { 0, 1, 2, 0, 2, 3 }));
+    reference->add(createBox(0.4f, 0.35f, 1.3f, 0.6f, 0.55f, 1.4f));
+    {
+        // the part above the plane, without its bottom (on the plane of the quad, the clip leaves it out too)
+        HelperTriangleMesh* box = createBox(0.7f, 0.1f, 1.0f, 0.9f, 0.3f, 1.5f);
+        std::vector<int> sides(box->getIndices().begin() + 6, box->getIndices().end());
+        reference->add(new HelperTriangleMesh(box->getVertices(), sides));
+        delete box;
+    }
+    GeometryOccluderSet* sceneSet = DemoHelper::createOccluderSet(scene);
+    GeometryOccluderSet* referenceSet = DemoHelper::createOccluderSet(reference);
+
+    auto solve = [&light, &quad](GeometryOccluderSet* aSet, bool aClip, std::shared_ptr<const VisibilitySplitTree>& aTree,
+                                 VisibilityExactQueryConfiguration::SolverType aSolver = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER)
+    {
+        VisibilityExactQueryConfiguration query;
+        query.solverType = aSolver;
+        query.detectApertureOnly = false;
+        query.postProcessing = VisibilityExactQueryConfiguration::LIGHTING;
+        query.clipOccludersToSources = aClip;
+        VisibilityQueryResult result;
+        result.getTimeout().setMaximumDuration(60.0);
+        const VisibilityResult answer = visilib::computeVisibility(aSet, &light[0], 4, &quad[0], 4, query, result);
+        aTree = result.isComplete() ? result.getSplitTree() : nullptr;
+        return answer;
+    };
+    std::shared_ptr<const VisibilitySplitTree> clippedTree, referenceTree, unclippedTree;
+    const VisibilityResult clippedAnswer = solve(sceneSet, true, clippedTree);
+    const VisibilityResult referenceAnswer = solve(referenceSet, false, referenceTree);
+    const VisibilityResult unclippedAnswer = solve(sceneSet, false, unclippedTree);
+    // the aperture finder, reported only: its light depends on the triangulation of the faces (see visilib.md, 10)
+    std::shared_ptr<const VisibilitySplitTree> finderClipped, finderReference;
+    solve(sceneSet, true, finderClipped, VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER);
+    solve(referenceSet, false, finderReference, VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER);
+    double finderLargest = 0.0;
+
+    double largest = 0.0, unclippedLargest = 0.0, lit = 0.0;
+    size_t penumbra = 0;
+    const MathVector3d up(0, 0, 1);
+    const bool valid = clippedTree != nullptr && referenceTree != nullptr && clippedTree->isValid() && referenceTree->isValid();
+    if (valid)
+    {
+        for (int i = 0; i <= 24; i++)
+        {
+            for (int j = 0; j <= 24; j++)
+            {
+                const MathVector3d x(0.02 + 0.04 * i, 0.02 + 0.04 * j, 1.0);
+                const VisibilitySplitTree::Lighting a = clippedTree->light(x, up);
+                const VisibilitySplitTree::Lighting b = referenceTree->light(x, up);
+                largest = std::max(largest, std::fabs(a.visible - b.visible) + std::fabs(a.undecided - b.undecided));
+                lit += a.visible;
+                if (a.visible > 1e-6 && a.visible < a.unoccluded - 1e-6)
+                {
+                    penumbra++;
+                }
+                if (finderClipped != nullptr && finderReference != nullptr && finderClipped->isValid() && finderReference->isValid())
+                {
+                    finderLargest = std::max(finderLargest, std::fabs(finderClipped->light(x, up).visible - finderReference->light(x, up).visible));
+                }
+                if (unclippedTree != nullptr && unclippedTree->isValid())
+                {
+                    unclippedLargest = std::max(unclippedLargest, std::fabs(unclippedTree->light(x, up).visible - b.visible));
+                }
+            }
+        }
+    }
+    std::cout << "    clipped occluders: " << clippedAnswer << " (reference " << referenceAnswer << ", largest difference " << largest << ", "
+              << penumbra << " of 625 points in the penumbra); unclipped " << unclippedAnswer << " (largest difference " << unclippedLargest
+              << "); the aperture finder: largest difference " << finderLargest << std::endl;
+    delete sceneSet;
+    delete referenceSet;
+    delete scene;
+    delete reference;
+
+    if (!valid || clippedAnswer != VISIBLE || referenceAnswer != VISIBLE || largest > 1e-9 || lit <= 0.0 || penumbra < 20)
+    {
+        errorMessage = "clipped occluders: the scene clipped in the query must be lit as the scene clipped by hand";
         return false;
     }
     return true;

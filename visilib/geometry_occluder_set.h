@@ -28,6 +28,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <stack>
 #include <queue>
 #include "silhouette_mesh_face.h"
+#include "geometry_face_bvh.h"
+#include "geometry_face_embree.h"
 #include "geometry_ray.h"
 #include "math_geometry.h"
 #include "math_integer_predicates.h"
@@ -38,15 +40,31 @@ namespace visilib
     class SilhouetteMeshFace;
 
     /** @brief Stores the occluders against which visibility is tested. The occluders are stored under the form of a connected set of faces, that are used for efficient silhouette detection.
-    Connectivity information of the occluders is computed in a lazy way, only when required.*/
+
+    prepare() computes once what every query reads: the connected faces of each occluder, its bounding boxes, the
+    largest coordinate, a BVH over all the faces (getFaceBvh), and with EMBREE an Embree scene of them (getFaceEmbree). After it, a query only reads the set, and queries may
+    run on one set in several threads at once (the scene bake does), as long as none changes it meanwhile: the integer
+    predicates snap it per query (setGrid), and setExcludedFaces changes its links.*/
 
     class GeometryOccluderSet
     {
     public:
         void addOccluder(GeometryDiscreteMeshDescription* info);
 
-        /** @brief Prepare the scene before ray tracing */
+        /** @brief Prepare the scene before the queries: the connected faces, the boxes, the extent and the face BVH*/
         void prepare();
+
+        /** @brief The BVH over the faces of the occluders (empty before prepare)*/
+        const GeometryFaceBvh& getFaceBvh() const
+        {
+            return mFaceBvh;
+        }
+
+        /** @brief The Embree scene of the faces of the occluders (not available before prepare, or without EMBREE)*/
+        const GeometryFaceEmbree& getFaceEmbree() const
+        {
+            return mFaceEmbree;
+        }
 
         size_t getOccluderCount()const
         {
@@ -173,6 +191,8 @@ namespace visilib
         MathIntegerGrid mGrid;                               /**< @brief The grid the vertices are snapped to*/
         std::vector<std::vector<float>> mSnappedVertices;    /**< @brief The snapped copies of the vertices, by occluder*/
         double mExtent = -1.0;                               /**< @brief The largest absolute coordinate, computed once*/
+        GeometryFaceBvh mFaceBvh;                            /**< @brief The BVH over the faces, built by prepare*/
+        GeometryFaceEmbree mFaceEmbree;                      /**< @brief The Embree scene of the faces, built by prepare*/
 
         /** @brief A link of a face to an excluded neighbour, cut by setExcludedFaces*/
         struct CutLink
@@ -329,6 +349,15 @@ namespace visilib
             MathArithmetic<float>::getMinMax(myTriangleMesh->vertexArray, myTriangleMesh->vertexCount, myMin, myMax);
             mBoundingBoxes.push_back(GeometryAABB(myMin, myMax));
         }
+        // what the queries read, computed here once: they then never write the set
+        std::vector<const std::vector<SilhouetteMeshFace>*> faces;
+        for (size_t i = 0; i < mOccluders.size(); i++)
+        {
+            faces.push_back(getOccluderConnectedFaces(i));
+        }
+        getExtent();
+        mFaceBvh.build(faces);
+        mFaceEmbree.build(faces);
     }
     inline double GeometryOccluderSet::getExtent()
     {

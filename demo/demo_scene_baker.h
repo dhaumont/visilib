@@ -43,7 +43,8 @@ namespace visilibDemo
     - a side the light is wholly behind, the back of a one-sided patch, or a patch wholly behind the light, is UNLIT,
       without a query;
     - otherwise the query runs on the occluders clipped to the slab between the plane of the patch and the plane of the
-      light (see clipOccluders), from the light to the patch polygon facing that side, with the LIGHTING
+      light (VisibilityExactQueryConfiguration::clipOccludersToSources, in the query), from the light to the patch
+      polygon facing that side, with the LIGHTING
       post-processing only, an exact solver and every line searched (the query clips the light to the front of the
       receiver: a light the plane of the patch cuts lights each side by its own part);
     - its record: TREE, TIMED_OUT (the budget per receiver ran out) or FAILED.
@@ -52,7 +53,11 @@ namespace visilibDemo
     the shaft of its silhouette extraction, and a face the line crosses beyond the receiver (the other faces of the
     object the receiver lies on) or behind the light blocks it as one between them would. The segments from the light
     to the receiver lie in the slab: what is out of it blocks none of them, and is cut away. The faces of the patch, on
-    its plane, go with it. */
+    its plane, go with it.
+
+    The occluders are the whole scene in one occluder set, made at the start of the bake (its connectivity, its face
+    hierarchy, and its Embree scene with Embree) and shared by the workers: a query only reads it, the clip being in the
+    faces of the query. */
     class DemoSceneBaker
     {
     public:
@@ -85,13 +90,13 @@ namespace visilibDemo
         /* The receiver polygon of the query of a side of a patch: facing that side. */
         static std::vector<float> getReceiver(const DemoReceiverPatch& aPatch, size_t aSide);
 
-        /* The occluders of the query of the receiver aReceiver (facing the light): the scene triangles clipped to the
-        side of the receiver plane the light is on and, for an area light, to the side of the light plane the receiver
-        is on (for a point light, the plane through it parallel to the receiver), each mesh on its own, the vertices a
-        clipped edge gets shared by its two faces. A triangle within aTolerance of a plane counts as on it, and goes.
-        Null when the receiver is wholly behind the light plane (an area light lights its front side only). */
-        static visilib::HelperTriangleMeshContainer* clipOccluders(const DemoSceneTriangles& someTriangles, const std::vector<float>& aLight,
-            const std::vector<float>& aReceiver, double aTolerance);
+        /* The occluders of the bake: the scene triangles, each mesh on its own, its faces connected by their shared
+        vertices. */
+        static visilib::HelperTriangleMeshContainer* createOccluders(const DemoSceneTriangles& someTriangles);
+
+        /* Whether the receiver aReceiver is wholly behind the plane of an area light (within aTolerance): an area light
+        lights its front side only. False for a point light. */
+        static bool isBehindLight(const std::vector<float>& aLight, const std::vector<float>& aReceiver, double aTolerance);
 
         /* Bake the pending patches of aScene (and the timed out or failed ones with retryFailed) into the file, from
         another thread. aScene must have been read from the file (DemoBakeFile::open). False when a bake runs. */
@@ -144,6 +149,7 @@ namespace visilibDemo
         std::vector<std::shared_ptr<visilib::VisibilityQueryResult>> mCurrent;   /* per worker: its query in progress, or null */
         std::vector<size_t> mCurrentPatches;                         /* per worker: the patch of that query */
         std::string mError;
+        visilib::GeometryOccluderSet* mOccluderSet = nullptr;       /* the occluders of the bake that runs, shared by its workers */
         std::mutex mFileMutex;                                       /* one record written at a time */
     };
 }

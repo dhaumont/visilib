@@ -454,7 +454,7 @@ namespace visilib
                     }
                     if (VisibilitySolver<P, S>::mQuery->isComputingShadowDiscontinuities())
                     {
-                        VisibilitySolver<P, S>::registerOccluderEdge(myPolyhedronFace, a, b, face, myVisibilitySilhouetteEdge.mEdgeIndex);
+                        VisibilitySolver<P, S>::registerOccluderEdge(myPolyhedronFace, a, b, myVisibilitySilhouetteEdge);
                     }
                 }
 

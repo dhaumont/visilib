@@ -22,6 +22,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include "math_vector_3.h"
 #include "silhouette_mesh_face.h"
+#include "silhouette.h"
 
 namespace visilib
 {
@@ -63,12 +64,12 @@ namespace visilib
 
     protected:
         /** @brief Whether the edge anEdgeIndex of aFace joins it to a coplanar neighbour: an edge inside a flat region is a
-        silhouette for no viewpoint. The faces of a mesh are stored in one array, indexed by their face index, which is
-        where the neighbour is found from the face.*/
-        static bool isFlatEdge(const SilhouetteMeshFace* aFace, size_t anEdgeIndex)
+        silhouette for no viewpoint. The neighbour is found in someFaces, the faces of the occluder as the query sees them
+        (see SilhouetteEdge::mFaces).*/
+        static bool isFlatEdge(const SilhouetteFaceTable* someFaces, const SilhouetteMeshFace* aFace, size_t anEdgeIndex)
         {
             MathVector3d normals[2];
-            if (getEdgeFaceNormals(aFace, anEdgeIndex, normals) < 2)
+            if (getEdgeFaceNormals(someFaces, aFace, anEdgeIndex, normals) < 2)
             {
                 return false;
             }
@@ -77,7 +78,7 @@ namespace visilib
 
         /** @brief The normals (not unit) of the faces along the edge anEdgeIndex of aFace: aFace, then its neighbour across
         the edge if it has one. Returns their number.*/
-        static int getEdgeFaceNormals(const SilhouetteMeshFace* aFace, size_t anEdgeIndex, MathVector3d someNormals[2])
+        static int getEdgeFaceNormals(const SilhouetteFaceTable* someFaces, const SilhouetteMeshFace* aFace, size_t anEdgeIndex, MathVector3d someNormals[2])
         {
             auto normal = [](const SilhouetteMeshFace* f)
             {
@@ -86,20 +87,20 @@ namespace visilib
             };
             someNormals[0] = normal(aFace);
             const int neighbour = aFace->getNeighbours(anEdgeIndex);
-            if (neighbour < 0)
+            if (neighbour < 0 || someFaces == nullptr || someFaces->isSkipped(size_t(neighbour)))
             {
                 return 1;
             }
-            someNormals[1] = normal(aFace - aFace->getFaceIndex() + neighbour);
+            someNormals[1] = normal(&(*someFaces)[size_t(neighbour)]);
             return 2;
         }
 
-        /** @brief Record, for the shadow discontinuities, that the hyperplane anIndex carries the edge [a, b] of aFace*/
-        void registerOccluderEdge(size_t anIndex, const MathVector3d& a, const MathVector3d& b, const SilhouetteMeshFace* aFace, size_t anEdgeIndex)
+        /** @brief Record, for the shadow discontinuities, that the hyperplane anIndex carries anEdge, from a to b*/
+        void registerOccluderEdge(size_t anIndex, const MathVector3d& a, const MathVector3d& b, const SilhouetteEdge& anEdge)
         {
             MathVector3d normals[2];
-            const int count = getEdgeFaceNormals(aFace, anEdgeIndex, normals);
-            mQuery->registerOccluderEdge(anIndex, a, b, isFlatEdge(aFace, anEdgeIndex), normals, count);
+            const int count = getEdgeFaceNormals(anEdge.mFaces, anEdge.mFace, anEdge.mEdgeIndex, normals);
+            mQuery->registerOccluderEdge(anIndex, a, b, isFlatEdge(anEdge.mFaces, anEdge.mFace, anEdge.mEdgeIndex), normals, count);
         }
 
         VisibilityExactQuery_<P, S>* mQuery;

@@ -45,7 +45,6 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "silhouette_processor.h"
 #include "visilib.h"
 #include "visilib_core.h"
-#include "silhouette_container_embree.h"
 #include "shadow_discontinuity_extractor.h"
 #include "visibility_line_measure.h"
 #include "visibility_split_tree.h"
@@ -266,6 +265,12 @@ namespace visilib
         void initOrderingContext(VisibilityOrderingContext& aContext, VisibilityOrderingStorage* aStorage);
 
         void extractAllSilhouettes();
+
+        /**@brief The clip of the occluders to the planes of the query polygons (see VisibilityExactQueryConfiguration::clipOccludersToSources),
+        in the faces the query sees of the occluder aGeometryId (mFaceTables): a face behind a plane, or on it, is left
+        out, and a face crossing one replaced by its part in front of both. someFaces are the faces to clip (all of them
+        when nullptr); the extra triangles of the clipped faces are added to them.*/
+        void clipOccluderFaces(size_t aGeometryId, std::vector<uint32_t>* someFaces);
 
         /**@brief Given a polytope, finds a set of occluders that is intersected by the set of lines that the polytope represents.
 
@@ -522,6 +527,9 @@ namespace visilib
  //      std::unordered_map<VisibilitySilhouette*, std::unordered_set<PluckerPolytope<P>*>> mSilhouetteToPolytopeDictionary;
 
         SilhouetteContainer* mSilhouetteContainer;
+        /** @brief The faces of each occluder as this query sees them: those of the occluder set, shared and only read,
+        with the faces the query clipped (see SilhouetteFaceTable). The silhouettes and the ray hits point into them.*/
+        std::vector<SilhouetteFaceTable> mFaceTables;
 
         ShadowDiscontinuityExtractor<P, S>* mShadowExtractor;            /**< @brief Debug: the shadow discontinuities found so far, for the monitor of the configuration (see addVisibleCell)*/
         bool mExtractingShadows = false;                                 /**< @brief Whether the visible cells are read for the shadow discontinuities (see addVisibleCell)*/
@@ -614,16 +622,7 @@ namespace visilib
         mQueryPolygon[1] = nullptr;
 
         mTolerance = aTolerance;
- #if EMBREE
-        if (aConfiguration.useEmbree)
-        {
-            mSilhouetteContainer = new SilhouetteContainerEmbree();
-        }
-        else
-#endif
-        {
-            mSilhouetteContainer = new SilhouetteContainer();
-        }
+        mSilhouetteContainer = new SilhouetteContainer(); // its rays cast in the prepared occluder set (see extractAllSilhouettes)
     }
 
     template<class P, class S>
@@ -1345,8 +1344,7 @@ namespace visilib
                 size_t myPrimitive = myRay.mPrimitiveIds[i];
                 size_t geometryId = myRay.mGeometryIds[i];
 
-                std::vector<SilhouetteMeshFace>* myFaces = mScene->getOccluderConnectedFaces(geometryId);
-                SilhouetteMeshFace* myFace = &(*myFaces)[myPrimitive];
+                SilhouetteMeshFace* myFace = const_cast<SilhouetteMeshFace*>(&mFaceTables[geometryId][myPrimitive]);
                 anIntersectedFaces.insert(myFace);
             }
             return true;
@@ -1390,7 +1388,7 @@ namespace visilib
         for (size_t i = 0; i < myRay.mPrimitiveIds.size(); i++)
         {
             const size_t geometryId = myRay.mGeometryIds[i];
-            const SilhouetteMeshFace* face = &(*mScene->getOccluderConnectedFaces(geometryId))[myRay.mPrimitiveIds[i]];
+            const SilhouetteMeshFace* face = &mFaceTables[geometryId][myRay.mPrimitiveIds[i]];
             const size_t key = getPatchOf(face);
             if (key == cNoOccluderKey)
             {
@@ -1496,18 +1494,175 @@ namespace visilib
     template<class P, class S>
     void VisibilityExactQuery_<P, S>::extractAllSilhouettes()
     {
-        for (size_t geometryId = 0; geometryId < mScene->getOccluderCount(); geometryId++)
+        const size_t occluderCount = mScene->getOccluderCount();
+        mFaceTables.resize(occluderCount);
+
+        /* The faces that may lie in the shaft, from the face hierarchy of the prepared occluder set: the others have no
+        edge in it, and would only be visited to be found outside. Without a hierarchy (a set not prepared), every face
+        is visited.*/
+        const GeometryFaceBvh& bvh = mScene->getFaceBvh();
+        const std::vector<MathPlane3d>* shaftPlanes = mSilhouetteProcessor->getShaftPlanes();
+        // the hierarchy has the faces as they were prepared, not snapped to the grid of the integer predicates
+        const bool prepared = bvh.size() > 0 && !mScene->getGrid().isValid();
+        const bool filtered = prepared && shaftPlanes != nullptr;
+        mSilhouetteContainer->setOccluders(prepared ? mScene : nullptr, mConfiguration.useEmbree);
+        std::vector<std::vector<uint32_t>> candidates(filtered ? occluderCount : 0);
+        if (filtered)
+        {
+            bvh.collectInShaft(*shaftPlanes, [&candidates](const GeometryFaceBvh::Face& aFace)
+            {
+                candidates[aFace.geometryId].push_back(aFace.face);
+            });
+            for (auto& faces : candidates)
+            {
+                std::sort(faces.begin(), faces.end()); // the seeds in the order of the full scan
+            }
+        }
+
+        for (size_t geometryId = 0; geometryId < occluderCount; geometryId++)
         {
             std::vector<Silhouette*> silhouettes;
-            std::vector<SilhouetteMeshFace>* myFaces = mScene->getOccluderConnectedFaces(geometryId);
+            mFaceTables[geometryId].reset(mScene->getOccluderConnectedFaces(geometryId));
+            if (mConfiguration.clipOccludersToSources)
+            {
+                clipOccluderFaces(geometryId, filtered ? &candidates[geometryId] : nullptr);
+            }
 
-            mSilhouetteProcessor->extractSilhouette(geometryId, *myFaces, mConfiguration.silhouetteOptimization, silhouettes);
+            mSilhouetteProcessor->extractSilhouette(geometryId, mFaceTables[geometryId], mConfiguration.silhouetteOptimization, silhouettes,
+                                                    filtered ? &candidates[geometryId] : nullptr);
 
             for (auto s:silhouettes)
             {
                 mSilhouetteContainer->addSilhouette(s);
             }
 
+        }
+    }
+
+    template<class P, class S>
+    void VisibilityExactQuery_<P, S>::clipOccluderFaces(size_t aGeometryId, std::vector<uint32_t>* someFaces)
+    {
+        /* The planes, of unit normal, the side kept n.x > offset: that of the receiver, then that of the source (the
+        order of the scene bake's clip of old). Each query polygon has its plane with the other polygon on its positive
+        side, that of a point or of a segment included (see the construction of the query polygons).*/
+        struct ClipPlane
+        {
+            MathVector3d normal;
+            double offset;
+        };
+        std::vector<ClipPlane> planes;
+        for (int i = 1; i >= 0; i--)
+        {
+            const MathPlane3d& plane = mQueryPolygon[i]->getPlane();
+            MathVector3d normal(plane.getNormal());
+            const double length = normal.getNorm();
+            if (length > 0.0)
+            {
+                planes.push_back(ClipPlane{ normal * (1.0 / length), -plane.d / length });
+            }
+        }
+        // the scene is in floats: its points on a plane are on it to the float rounding
+        const double tolerance = 1e-6 * std::max(mScene->getExtent(), 1e-30);
+
+        SilhouetteFaceTable& table = mFaceTables[aGeometryId];
+        const std::vector<SilhouetteMeshFace>& faces = table.getSharedFaces();
+        const size_t count = someFaces != nullptr ? someFaces->size() : faces.size();
+        std::vector<MathVector3d> polygon, clipped;
+        std::vector<int> neighbours, clippedNeighbours;
+        std::vector<double> distances;
+        std::vector<MathVector3f> vertices;
+        for (size_t k = 0; k < count; k++)
+        {
+            const size_t f = someFaces != nullptr ? (*someFaces)[k] : k;
+            const SilhouetteMeshFace& face = faces[f];
+            if (face.isExcluded())
+            {
+                continue;
+            }
+            polygon.clear();
+            neighbours.clear();
+            for (size_t i = 0; i < face.getVertexCount(); i++)
+            {
+                polygon.push_back(convert<MathVector3d>(face.getVertex(i)));
+                neighbours.push_back(face.getNeighbours(i));   // of the edge from the vertex i to i + 1
+            }
+            bool cut = false, left = false;
+            for (const ClipPlane& c : planes)
+            {
+                distances.clear();
+                bool inFront = false, behind = false;
+                for (const MathVector3d& v : polygon)
+                {
+                    double d = c.normal.dot(v) - c.offset;
+                    if (std::fabs(d) <= tolerance)
+                    {
+                        d = 0.0;
+                    }
+                    distances.push_back(d);
+                    inFront = inFront || d > 0.0;
+                    behind = behind || d < 0.0;
+                }
+                if (!inFront)
+                {
+                    left = true;   // on the plane or behind it: blocks no line between the polygons
+                    break;
+                }
+                if (!behind)
+                {
+                    continue;
+                }
+                /* Sutherland-Hodgman. Each vertex kept carries the neighbour of the edge that starts at it: an edge of
+                the face keeps its neighbour, an edge along the plane has none.*/
+                clipped.clear();
+                clippedNeighbours.clear();
+                const size_t n = polygon.size();
+                for (size_t i = 0; i < n; i++)
+                {
+                    const size_t j = (i + 1) % n;
+                    if (distances[i] >= 0.0)
+                    {
+                        clipped.push_back(polygon[i]);
+                        clippedNeighbours.push_back(distances[i] == 0.0 && distances[j] < 0.0 ? -1 : neighbours[i]);
+                    }
+                    if ((distances[i] > 0.0 && distances[j] < 0.0) || (distances[i] < 0.0 && distances[j] > 0.0))
+                    {
+                        // the cut point from the two ends in one order, so that both faces of the edge find the same
+                        MathVector3d a = polygon[i], b = polygon[j];
+                        if (b.x < a.x || (b.x == a.x && (b.y < a.y || (b.y == a.y && b.z < a.z))))
+                        {
+                            std::swap(a, b);
+                        }
+                        const double da = c.normal.dot(a) - c.offset, db = c.normal.dot(b) - c.offset;
+                        clipped.push_back(a + (b - a) * (da / (da - db)));
+                        clippedNeighbours.push_back(distances[i] > 0.0 ? -1 : neighbours[i]);
+                    }
+                }
+                polygon.swap(clipped);
+                neighbours.swap(clippedNeighbours);
+                cut = true;
+            }
+            if (left || polygon.size() < 3)
+            {
+                table.skip(f);
+                continue;
+            }
+            if (cut)
+            {
+                const size_t before = table.size();
+                vertices.clear();
+                for (const MathVector3d& v : polygon)
+                {
+                    vertices.push_back(convert<MathVector3f>(v));
+                }
+                table.replace(f, vertices, neighbours);
+                if (someFaces != nullptr)
+                {
+                    for (size_t extra = before; extra < table.size(); extra++)
+                    {
+                        someFaces->push_back(uint32_t(extra)); // a seed of the extraction too
+                    }
+                }
+            }
         }
     }
 

@@ -21,7 +21,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #include "geometry_convex_polygon.h"
@@ -48,6 +50,49 @@ namespace visilib
         static constexpr double cFarFactor = 10.0;   /**< @brief How far, in sizes of the scene, an unbounded shadow is followed*/
         static constexpr double cMargin = 0.01;      /**< @brief The relative widening of the enlarged receiver*/
 
+        /** @brief Clip the convex polygon somePolygon to the side n.x > offset of each plane of somePlanes, a distance
+        within aTolerance taken for 0. False when nothing is left: the polygon is behind a plane, or on it.*/
+        static bool clipToPlanes(std::vector<MathVector3d>& somePolygon, const std::vector<std::pair<MathVector3d, double>>& somePlanes, double aTolerance)
+        {
+            std::vector<double> distances;
+            std::vector<MathVector3d> clipped;
+            for (const auto& plane : somePlanes)
+            {
+                distances.clear();
+                bool inFront = false;
+                for (const MathVector3d& v : somePolygon)
+                {
+                    double d = plane.first.dot(v) - plane.second;
+                    if (std::fabs(d) <= aTolerance)
+                    {
+                        d = 0.0;
+                    }
+                    distances.push_back(d);
+                    inFront = inFront || d > 0.0;
+                }
+                if (!inFront)
+                {
+                    return false;
+                }
+                clipped.clear();
+                const size_t n = somePolygon.size();
+                for (size_t i = 0; i < n; i++)
+                {
+                    const size_t j = (i + 1) % n;
+                    if (distances[i] >= 0.0)
+                    {
+                        clipped.push_back(somePolygon[i]);
+                    }
+                    if ((distances[i] > 0.0 && distances[j] < 0.0) || (distances[i] < 0.0 && distances[j] > 0.0))
+                    {
+                        clipped.push_back(somePolygon[i] + (somePolygon[j] - somePolygon[i]) * (distances[i] / (distances[i] - distances[j])));
+                    }
+                }
+                somePolygon.swap(clipped);
+            }
+            return somePolygon.size() >= 3;
+        }
+
         /** @brief Compute the enlarged receiver of the plane of someReceiverVertices, with the same orientation (the same plane
         normal). someLightVertices is the light; for a directional light, the projection is along aLightDirection instead.
         Return false when the receiver is not a polygon or the scene holds no occluder; the result is left empty then.*/
@@ -55,7 +100,8 @@ namespace visilib
                                             const float* someLightVertices, size_t aLightVertexCount,
                                             const float* someReceiverVertices, size_t aReceiverVertexCount,
                                             bool aDirectional,
-                                            std::vector<float>& someResult)
+                                            std::vector<float>& someResult,
+                                            bool aClipToSlab = false)
         {
             someResult.clear();
             if (aReceiverVertexCount < 3)
@@ -70,6 +116,38 @@ namespace visilib
             const MathVector3d lightCenter = MathGeometry::getGravityCenter(light);
             const MathFrame3d frame(receiverCenter, plane.mNormal, receiver.getVertex(1) - receiver.getVertex(0));
 
+            /* The occluders between the planes of the light and of the receiver only, with aClipToSlab (the query keeps
+            no more of them, see VisibilityExactQueryConfiguration::clipOccludersToSources): the plane of the receiver,
+            facing the light, and that of an area light facing the receiver, or the one through a point light parallel
+            to the receiver.*/
+            std::vector<std::pair<MathVector3d, double>> slab;
+            if (aClipToSlab)
+            {
+                MathVector3d normal = plane.mNormal;
+                normal.normalize();
+                if (normal.dot(lightCenter - receiverCenter) < 0.0)
+                {
+                    normal = normal * -1.0;
+                }
+                slab.push_back(std::make_pair(normal, normal.dot(receiverCenter)));
+                if (!aDirectional)
+                {
+                    MathVector3d lightNormal = normal * -1.0;
+                    if (light.getVertexCount() >= 3)
+                    {
+                        lightNormal = light.getPlane().mNormal;
+                        lightNormal.normalize();
+                        if (lightNormal.dot(receiverCenter - lightCenter) < 0.0)
+                        {
+                            lightNormal = lightNormal * -1.0;
+                        }
+                    }
+                    slab.push_back(std::make_pair(lightNormal, lightNormal.dot(lightCenter)));
+                }
+            }
+            const double tolerance = 1e-6 * std::max(aScene->getExtent(), 1e-30);
+            std::vector<MathVector3d> polygon;
+
             // the bounding box of the occluders
             MathVector3d boxMin(std::numeric_limits<double>::max(), std::numeric_limits<double>::max(), std::numeric_limits<double>::max());
             MathVector3d boxMax = boxMin * -1.0;
@@ -82,9 +160,17 @@ namespace visilib
                     {
                         continue;
                     }
+                    polygon.clear();
                     for (size_t k = 0; k < face.getVertexCount(); k++)
                     {
-                        const MathVector3d v = convert<MathVector3d>(face.getVertex(k));
+                        polygon.push_back(convert<MathVector3d>(face.getVertex(k)));
+                    }
+                    if (!clipToPlanes(polygon, slab, tolerance))
+                    {
+                        continue;
+                    }
+                    for (const MathVector3d& v : polygon)
+                    {
                         boxMin = MathVector3d(std::min(boxMin.x, v.x), std::min(boxMin.y, v.y), std::min(boxMin.z, v.z));
                         boxMax = MathVector3d(std::max(boxMax.x, v.x), std::max(boxMax.y, v.y), std::max(boxMax.z, v.z));
                         hasOccluder = true;

@@ -24,6 +24,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <fstream>
 #include "geometry_position_type.h"
 #include "math_plucker_6.h"
+#include "silhouette_face_table.h"
 
 namespace visilib
 {
@@ -42,9 +43,10 @@ namespace visilib
 
     struct SilhouetteEdge
     {
-        SilhouetteEdge(SilhouetteMeshFace* aFace, size_t anEdgeIndex, size_t anHyperplaneIndex)
+        SilhouetteEdge(SilhouetteMeshFace* aFace, size_t anEdgeIndex, size_t anHyperplaneIndex, const SilhouetteFaceTable* someFaces = nullptr)
             : mEdgeIndex(anEdgeIndex),
             mFace(aFace),
+            mFaces(someFaces),
             mHyperPlaneIndex(anHyperplaneIndex),
             mHyperPlaneSign(1),
             mScore(-1.0),
@@ -58,6 +60,7 @@ namespace visilib
         hyperplane times this sign.*/
         int mHyperPlaneSign;
         SilhouetteMeshFace* mFace;
+        const SilhouetteFaceTable* mFaces;  /**< @brief The faces of the occluder of mFace, as the query sees them: where its neighbours are*/
         size_t mEdgeIndex;
         double mScore;
         bool mIsActive;
@@ -98,7 +101,7 @@ namespace visilib
 
     public:
 
-        Silhouette(const std::vector<SilhouetteMeshFace>& aFaces, const size_t aGeometryId)
+        Silhouette(const SilhouetteFaceTable& aFaces, const size_t aGeometryId)
             : mMeshFaces(aFaces),
             mGeometryId(aGeometryId),
             mAvailableEdgeCount(0)
@@ -167,7 +170,8 @@ namespace visilib
             return mSilhouetteFaces;
         }
 
-        const std::vector<SilhouetteMeshFace>& getMeshFaces() const
+        /**@brief The faces of the occluder, as the query sees them (clipped ones included, see SilhouetteFaceTable)*/
+        const SilhouetteFaceTable& getMeshFaces() const
         {
             return mMeshFaces;
         }
@@ -180,7 +184,7 @@ namespace visilib
         std::vector<SilhouetteEdge> mEdges;   /**<@brief The list of edges of the silhouette, encoded as pointer to a face and an edge index in the face*/
         std::vector<size_t> mEdgesProcessed;
         std::vector<size_t> mSilhouetteFaces;
-        const std::vector<SilhouetteMeshFace>& mMeshFaces;
+        const SilhouetteFaceTable& mMeshFaces;
         const size_t mGeometryId;
         int mAvailableEdgeCount;
     };
@@ -188,7 +192,7 @@ namespace visilib
 
     inline void Silhouette::addEdge(SilhouetteMeshFace* aFace, size_t anEdgeIndex, size_t anHyperplaneIndex)
     {
-        mEdges.push_back(SilhouetteEdge(aFace, anEdgeIndex,anHyperplaneIndex));
+        mEdges.push_back(SilhouetteEdge(aFace, anEdgeIndex, anHyperplaneIndex, &mMeshFaces));
         mAvailableEdgeCount++;
     }
 

@@ -66,7 +66,13 @@ namespace visilib
 
         The computed silhouette are attached to all the visited faces during silhouette extraction.
         */
-        void extractSilhouette(size_t geometryId, const std::vector<SilhouetteMeshFace>& faces, bool silhouetteOptimization, std::vector< Silhouette*>& silhouettes);
+        void extractSilhouette(size_t geometryId, const SilhouetteFaceTable& faces, bool silhouetteOptimization, std::vector< Silhouette*>& silhouettes, const std::vector<uint32_t>* someCandidates = nullptr);
+
+        /** @brief The planes of the shaft between the two source polygons (the faces of their convex hull), nullptr before init*/
+        const std::vector<MathPlane3d>* getShaftPlanes() const
+        {
+            return mConvexHull != nullptr ? &mConvexHull->getFaces() : nullptr;
+        }
 
         /** @brief Find the silhouette associated to a given face
         @param face: the index of the face we are looking for a silhouette
@@ -221,26 +227,28 @@ namespace visilib
         return false;
     }
 
-    inline void SilhouetteProcessor::extractSilhouette(size_t geometryId, const std::vector<SilhouetteMeshFace> & meshFaces, bool silhouetteOptimization, std::vector<Silhouette*> & silhouettes)
+    inline void SilhouetteProcessor::extractSilhouette(size_t geometryId, const SilhouetteFaceTable & meshFaces, bool silhouetteOptimization, std::vector<Silhouette*> & silhouettes, const std::vector<uint32_t>* someCandidates)
     {
         std::vector<bool> processed;
         processed.resize(meshFaces.size());
 
-        for (size_t faceIndex = 0; faceIndex < meshFaces.size(); faceIndex++)
+        const size_t seedCount = someCandidates != nullptr ? someCandidates->size() : meshFaces.size();
+        for (size_t seed = 0; seed < seedCount; seed++)
         {
+            const size_t faceIndex = someCandidates != nullptr ? (*someCandidates)[seed] : seed;
             if (processed[faceIndex])
                 continue;
-            if (meshFaces[faceIndex].isExcluded())
+            if (meshFaces[faceIndex].isExcluded() || meshFaces.isSkipped(faceIndex))
             {
-                processed[faceIndex] = true; // left out of the occluders: a receiver face (its neighbours' links to it are cut)
+                // left out of the occluders: a receiver face (its neighbours' links to it are cut), or a face the clip left out
+                processed[faceIndex] = true;
                 continue;
             }
 
             std::stack<int> stack;
             stack.push((int)faceIndex);
 
-            Silhouette* s = new Silhouette(meshFaces, geometryId);
-            silhouettes.push_back(s);
+            Silhouette* s = nullptr; // made with the first face inside the shaft: a seed outside it gives none
 
             while (!stack.empty())
             {
@@ -265,10 +273,16 @@ namespace visilib
 
                         if (MathGeometry::isEdgePotentiallyInsideShaft(mConvexHull->getFaces(), face->getVertex(edge.x), face->getVertex(edge.y), false))
                         {
+                            const int neighbour = meshFaces.getNeighbour(size_t(myIndex), size_t(edgeIndex));
                             faceIsInsideHull = true;
+                            if (s == nullptr)
+                            {
+                                s = new Silhouette(meshFaces, geometryId);
+                                silhouettes.push_back(s);
+                            }
 
                             if (!silhouetteOptimization
-                                || face->getNeighbours(edgeIndex) == -1 || isPotentialSilhouetteEdge(face, const_cast<SilhouetteMeshFace*>(&meshFaces[face->getNeighbours(edgeIndex)])))
+                                || neighbour == -1 || isPotentialSilhouetteEdge(face, const_cast<SilhouetteMeshFace*>(&meshFaces[neighbour])))
                             {
                                 s->addEdge(face, edgeIndex,0);
                                 hasNeighbours[edgeIndex] = false;

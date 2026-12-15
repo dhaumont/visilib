@@ -717,7 +717,7 @@ namespace visilib
             std::vector<Silhouette*>& group = someGroups[key];
             group.push_back(patch);
             MathVector3d minimum(1e300, 1e300, 1e300), maximum(-1e300, -1e300, -1e300);
-            const std::vector<SilhouetteMeshFace>& faces = patch->getMeshFaces();
+            const SilhouetteFaceTable& faces = patch->getMeshFaces();
             for (size_t faceIndex : patch->getSilhouetteFaces())
             {
                 const SilhouetteMeshFace& face = faces[faceIndex];

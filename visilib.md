@@ -172,8 +172,33 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
   keyed by the sum of the two face addresses: edges with the same index sum collided. Fixed in 47c36e4.)
 - `silhouette.h`: a `Silhouette` is a connected patch of faces with its edges (`SilhouetteEdge`: face, edge index,
   hyperplane index and sign, active/processed flags).
-- `silhouette_container.h`: ray / **beam capsule** casts against the silhouettes (`isOccluded`), optional Embree
-  (`silhouette_container_embree.h`).
+- **The prepared scene** (`GeometryOccluderSet::prepare`, built once and then only read, so queries of several
+  threads share one set): the connected faces of every occluder (eager), the extent, a face BVH
+  (`geometry_face_bvh.h`, `GeometryFaceBvh`: median split, float boxes, each box with the largest edge half-length of
+  its faces) and, with `EMBREE`, one Embree 4 scene of all the faces (`geometry_face_embree.h`, one geometry per
+  occluder, a filter that rejects every hit to collect them all). The integer predicates snap the set per query
+  (`setGrid`): with a valid grid the BVH is not used (its boxes are of the unsnapped faces), and such queries must not
+  share a set.
+  - **Shaft filter**: `extractAllSilhouettes` seeds the extraction with `collectInShaft(hull planes)`: a node is
+    dropped only if its box lies, for some plane, farther behind it than its largest edge half-length, so every face
+    `isEdgePotentiallyInsideShaft` would accept is a candidate (the sphere test is conservative: an edge outside the
+    box of the two polygons can pass it near an acute corner, so a box filter would change the answers). A silhouette
+    is made only with its first face inside the shaft (each face outside used to make an empty one, and
+    `addSilhouette` searched the list: quadratic).
+  - **Faces of a query** (`silhouette_face_table.h`, `SilhouetteFaceTable`, one per occluder in
+    `VisibilityExactQuery_::mFaceTables`): the shared faces, with the faces the query clipped in their place (a fan of
+    triangles, the first one at the face's index, the others after the last face, `getOrigin` naming the face they
+    come from) and the faces it left out (`skip`; a link to one reads as -1, `getNeighbour`). Every reader goes
+    through it; `SilhouetteEdge::mFaces` is where the solvers find an edge's neighbour (`isFlatEdge`), no more pointer
+    arithmetic on one array.
+- `silhouette_container.h`: ray / **beam capsule** casts against the silhouettes (`isOccluded`). On a prepared set
+  (`setOccluders`) a cast is answered by the shared BVH (capsules: the axis segment grown by the larger radius; thin
+  rays: by Embree when `useEmbree` and available), the faces found that are no face of a silhouette of the query left
+  out, and the hits ordered as the visit of every silhouette face gives them (thin: per silhouette the first of its
+  faces in `getSilhouetteFaces` order; capsule: all; by silhouette, then position). A thin ray's test
+  (`hitsTriangle`) is that of the whole line: the line is cut to the box of the silhouette faces before the cast.
+  Nothing is built per query (the per-query Embree container, `silhouette_container_embree.h`, is gone; it also kept
+  only 16 hits).
 - `VisibilitySolver::isFlatEdge`: an edge between coplanar faces (a triangulation diagonal) is a silhouette for no
   viewpoint; registered with `mFlat`, never an event.
 
@@ -407,18 +432,27 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   the light and the receiver (`GeometryConvexHullBuilder` keeps only the vertex-edge planes), and the line tests do
   not look at the order along the line. A face crossed beyond the receiver (the rest of the object the receiver lies
   on) or behind the light blocks the line. Harmless in the other modes (nothing lies there); here every receiver has
-  its object behind it. `DemoSceneBaker::clipOccluders` builds, per query, the occluders clipped to the slab between
-  the receiver plane and the light plane (a point light: the plane through it parallel to the receiver), cut vertices
-  shared per mesh edge; the receiver's own faces lie on its plane and go with the rest. Exact: the segments lie in the
-  slab.
+  its object behind it. The bake turns on `clipOccludersToSources` (off by default): the query keeps of the
+  occluders only their part between the planes of its two polygons (`VisibilityExactQuery_::clipOccluderFaces`, on
+  the candidate faces of the shaft, tolerance 1e-6 times the extent): a face behind a plane or on it is left out (the
+  receiver's own faces among them), a crossing face is cut by Sutherland-Hodgman into a fan in the face table (the
+  kept edges keep their neighbour, a cut edge has none; the cut point is computed from the two ends in one order, so
+  both faces of the edge find the same). The planes are those of the query polygons, which face each other (a point
+  light: its plane from the approximate normal). Exact: the segments lie in the slab, and the ray casts
+  (line tests) meet the clipped faces, which lie in it. The enlarged receiver bounds the
+  clipped faces only too (`ShadowReceiver::computeEnlargedReceiver(..., aClipToSlab)`). It used to be the demo's
+  `DemoSceneBaker::clipOccluders`, a new occluder set per query; `agent_verification/legacy_clip.h` keeps it for the
+  comparisons (`CLIPCMP`).
 - `GeometryOccluderSet::setExcludedFaces` / `clearExcludedFaces` (library): leaves faces out of the occluders (their
   neighbours' links to them cut, restored after; the silhouette extraction, the large occluders and the enlarged
   receiver skip them). Not needed by the bake since the clipping, kept and tested (`SolverExcludedFacesTest`).
 - **Bake** (`demo/demo_scene_baker.*`): LIGHTING post-processing only, exact solver, no early stop, optional budget
   per receiver (TIMED_OUT). A pool of worker threads ("Threads", default one per core), one query each at a time, the
   largest receivers first (the longest queries, so that none starts last on its own); the records are written one at
-  a time, in any order. Stop drops the queries in progress. The queries are independent (each its own clipped
-  occluder set and result), and the library keeps no shared state but the lazy-rational statistics (thread_local);
+  a time, in any order. Stop drops the queries in progress. The occluders are the whole scene in one prepared set
+  (`DemoSceneBaker::createOccluders`, made at the start of the run, shared and only read by the workers; the clip is
+  in each query's face table), each query its own result; the library keeps no shared state but the lazy-rational
+  statistics (thread_local);
   LEDA is built without `LEDA_MULTI_THREAD`, so its precision bakes on one thread. Directional light not supported:
   the library takes its axis from the light center to each receiver's center.
 - **Cost against the shadow mode** (centerplant case, ground, SEQ): the bake's query 81 s; the shadow mode 101 s
@@ -511,8 +545,13 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   point of the pair, at infinity for parallel edges) is ignored.
 - The exact query decides on lines, not segments: the silhouette shaft has no caps at the source and receiver planes,
   so faces beyond the receiver or behind the light block. Harmless when the scene sits between the two (every other
-  mode); the scene bake clips the occluders to the slab between them (7.3). A library-side fix (caps, or a per-query
-  slab clip in `GeometryOccluderSet`) is open.
+  mode); `clipOccludersToSources` clips the occluders to the slab between them in the query (7.3), on in the scene
+  bake only. Turning it on in the shadow mode is open.
+- **The aperture finder's light depends on the triangulation** (found 2026-12-15): an open box over a quad, its sides
+  split along one diagonal or the other, gives split trees whose light differs by up to 0.0092 at points near its
+  shadow (AF, LIGHTING); the sequential solver agrees to 3e-17. Flat diagonals should change nothing. Not
+  investigated; `SolverClipOccludersTest` asserts with SEQ and reports the AF gap (the clip's fans are such a
+  retriangulation). Probe: `agent_verification/clip_probe.cpp 8` (untracked; built like eq_check).
 - The source and the receiver must face each other (the receiver CCW about the normal towards the light, and the
   light the other way), or the mutual clipping fails ("Clipping failure", "Polygon initialization error") and the
   query answers FAILURE.

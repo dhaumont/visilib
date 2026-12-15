@@ -1820,7 +1820,9 @@ bool MathOccluderOrderingTest(std::string&)
 				faces[f].setVertex(k, vertices.data() + 3 * f + k);
 			}
 		}
-		Silhouette first(faces, 5), empty(faces, 5), second(faces, 5);
+		SilhouetteFaceTable table;
+		table.reset(&faces);
+		Silhouette first(table, 5), empty(table, 5), second(table, 5);
 		first.addFace(faces[0]);
 		first.addEdge(&faces[0], 0, 0);
 		second.addFace(faces[1]);

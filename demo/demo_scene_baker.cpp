@@ -47,6 +47,8 @@ namespace visilibDemo
         config.computeVisibilityMeasure = false;
         config.splitTree = nullptr;
         config.shadowMonitor = nullptr;
+        // the occluders between the planes of the light and of the receiver only (see the class)
+        config.clipOccludersToSources = true;
         return config;
     }
 
@@ -133,12 +135,6 @@ namespace visilibDemo
             return length > 0.0 ? normal * (1.0 / length) : MathVector3d(0, 0, 0);
         }
 
-        /* A plane n.x = offset, n of unit length: the side kept is n.x > offset. */
-        struct ClipPlane
-        {
-            MathVector3d normal;
-            double offset = 0.0;
-        };
     }
 
     std::vector<float> DemoSceneBaker::getReceiver(const DemoReceiverPatch& aPatch, size_t aSide)
@@ -156,121 +152,51 @@ namespace visilibDemo
         return receiver;
     }
 
-    HelperTriangleMeshContainer* DemoSceneBaker::clipOccluders(const DemoSceneTriangles& someTriangles, const std::vector<float>& aLight,
-        const std::vector<float>& aReceiver, double aTolerance)
+    HelperTriangleMeshContainer* DemoSceneBaker::createOccluders(const DemoSceneTriangles& someTriangles)
     {
-        const std::vector<MathVector3d> light = toPoints(aLight), receiver = toPoints(aReceiver);
-        if (light.empty() || receiver.size() < 3)
-            return nullptr;
-        // the receiver plane, the light on its positive side
-        std::vector<ClipPlane> planes;
-        ClipPlane receiverPlane;
-        receiverPlane.normal = getNormal(receiver);
-        receiverPlane.offset = receiverPlane.normal.dot(receiver[0]);
-        planes.push_back(receiverPlane);
-        // the light plane, the receiver on its positive side
-        ClipPlane lightPlane;
-        if (light.size() >= 3)
-        {
-            lightPlane.normal = getNormal(light);
-            if (lightPlane.normal.dot(getCenter(receiver) - light[0]) < 0.0)
-                lightPlane.normal = lightPlane.normal * -1.0;
-            lightPlane.offset = lightPlane.normal.dot(light[0]);
-            bool front = false;
-            for (const MathVector3d& r : receiver)
-                front = front || lightPlane.normal.dot(r) > lightPlane.offset + aTolerance;
-            if (!front)
-                return nullptr;
-        }
-        else
-        {
-            lightPlane.normal = receiverPlane.normal * -1.0;
-            lightPlane.offset = lightPlane.normal.dot(light[0]);
-        }
-        planes.push_back(lightPlane);
-
         HelperTriangleMeshContainer* container = new HelperTriangleMeshContainer();
         const std::vector<size_t>& first = someTriangles.getFirst();
         for (size_t mesh = 0; mesh + 1 < first.size(); mesh++)
         {
-            /* The vertices: those of the mesh (by their index in it), then the points where a plane cuts an edge, shared
-            by the two faces of the edge (an edge is a pair of vertex ids, the cut one of the vertices made here). */
+            // the vertices of the mesh, by their index in it: the faces sharing one are connected
             std::vector<float> vertices;
-            std::map<int, int> ids;                                   // mesh index -> new id
-            std::map<std::tuple<int, int, int>, int> cuts;            // (id, id, plane) -> new id
-            std::vector<MathVector3d> positions;
-            auto addVertex = [&](const MathVector3d& p)
-            {
-                positions.push_back(p);
-                vertices.push_back(float(p.x));
-                vertices.push_back(float(p.y));
-                vertices.push_back(float(p.z));
-                return int(positions.size() - 1);
-            };
+            std::map<int, int> ids;   // mesh index -> new id
             std::vector<int> indices;
             for (size_t t = first[mesh]; t < first[mesh + 1]; t++)
             {
                 const DemoSceneTriangle& triangle = someTriangles[t];
-                std::vector<int> polygon;
                 for (int k = 0; k < 3; k++)
                 {
                     auto found = ids.find(triangle.indices[k]);
                     if (found == ids.end())
-                        found = ids.emplace(triangle.indices[k], addVertex(triangle.vertices[k])).first;
-                    polygon.push_back(found->second);
-                }
-                for (size_t plane = 0; plane < planes.size() && !polygon.empty(); plane++)
-                {
-                    const ClipPlane& c = planes[plane];
-                    std::vector<double> distances;
-                    bool inside = false;
-                    for (int id : polygon)
                     {
-                        double d = c.normal.dot(positions[size_t(id)]) - c.offset;
-                        if (std::fabs(d) <= aTolerance)
-                            d = 0.0;
-                        distances.push_back(d);
-                        inside = inside || d > 0.0;
+                        found = ids.emplace(triangle.indices[k], int(vertices.size() / 3)).first;
+                        vertices.push_back(float(triangle.vertices[k].x));
+                        vertices.push_back(float(triangle.vertices[k].y));
+                        vertices.push_back(float(triangle.vertices[k].z));
                     }
-                    if (!inside)
-                    {
-                        polygon.clear();   // on the plane or behind it: blocks no segment
-                        break;
-                    }
-                    std::vector<int> clipped;
-                    for (size_t i = 0; i < polygon.size(); i++)
-                    {
-                        const size_t j = (i + 1) % polygon.size();
-                        if (distances[i] >= 0.0)
-                            clipped.push_back(polygon[i]);
-                        if ((distances[i] > 0.0 && distances[j] < 0.0) || (distances[i] < 0.0 && distances[j] > 0.0))
-                        {
-                            const int a = std::min(polygon[i], polygon[j]), b = std::max(polygon[i], polygon[j]);
-                            const auto key = std::make_tuple(a, b, int(plane));
-                            auto cut = cuts.find(key);
-                            if (cut == cuts.end())
-                            {
-                                const MathVector3d& pa = positions[size_t(a)];
-                                const MathVector3d& pb = positions[size_t(b)];
-                                const double da = c.normal.dot(pa) - c.offset, db = c.normal.dot(pb) - c.offset;
-                                cut = cuts.emplace(key, addVertex(pa + (pb - pa) * (da / (da - db)))).first;
-                            }
-                            clipped.push_back(cut->second);
-                        }
-                    }
-                    polygon = clipped;
-                }
-                for (size_t i = 1; i + 1 < polygon.size(); i++)
-                {
-                    indices.push_back(polygon[0]);
-                    indices.push_back(polygon[i]);
-                    indices.push_back(polygon[i + 1]);
+                    indices.push_back(found->second);
                 }
             }
             if (!indices.empty())
                 container->add(new HelperTriangleMesh(vertices, indices));
         }
         return container;
+    }
+
+    bool DemoSceneBaker::isBehindLight(const std::vector<float>& aLight, const std::vector<float>& aReceiver, double aTolerance)
+    {
+        const std::vector<MathVector3d> light = toPoints(aLight), receiver = toPoints(aReceiver);
+        if (light.size() < 3 || receiver.empty())
+            return false;
+        MathVector3d normal = getNormal(light);
+        if (normal.dot(getCenter(receiver) - light[0]) < 0.0)
+            normal = normal * -1.0;
+        const double offset = normal.dot(light[0]);
+        for (const MathVector3d& r : receiver)
+            if (normal.dot(r) > offset + aTolerance)
+                return false;
+        return true;
     }
 
     bool DemoSceneBaker::start(std::shared_ptr<DemoBakedScene> aScene, const Job& aJob)
@@ -355,13 +281,12 @@ namespace visilibDemo
         const DemoReceiverPatch& patch = mScene->getPatches()[aPatch];
         anEntry = DemoBakeEntry();
         std::vector<float> receiver = getReceiver(patch, aSide);
-        HelperTriangleMeshContainer* occluders = isUnlit(patch, aSide, mJob.light) ? nullptr : clipOccluders(*mJob.triangles, mJob.light, receiver, aTolerance);
-        if (occluders == nullptr)
+        if (isUnlit(patch, aSide, mJob.light) || isBehindLight(mJob.light, receiver, aTolerance))
         {
             anEntry.status = DemoBakeStatus::UNLIT;
             return !mStop;
         }
-        GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(occluders);
+        GeometryOccluderSet* occluderSet = mOccluderSet;   // shared by the workers, only read
         if (patch.ground && mJob.config.enlargedReceiver)
         {
             /* The ground enlarged to hold every shadow of the occluders (of the slab), as the shadow mode traces them:
@@ -387,8 +312,6 @@ namespace visilibDemo
             std::lock_guard<std::mutex> lock(mMutex);
             mCurrent[aSlot] = nullptr;
         }
-        delete occluderSet;
-        delete occluders;
         anEntry.seconds = float(result->getTimeout().getElapsed());
         if (mStop)
             return false;   // stopped: the query is dropped
@@ -446,6 +369,14 @@ namespace visilibDemo
             areas[size_t(ground)] = std::numeric_limits<double>::infinity();
         std::stable_sort(work.begin(), work.end(), [&areas](const std::pair<size_t, size_t>& a, const std::pair<size_t, size_t>& b) { return areas[a.first] > areas[b.first]; });
 
+        if (work.empty())
+            return;
+        /* The occluders: the whole scene, its connectivity and its face hierarchy (and Embree scene) made once, here,
+        and only read by the queries of the workers, which clip it to their slab (see the class). */
+        std::unique_ptr<HelperTriangleMeshContainer> occluders(createOccluders(*mJob.triangles));
+        std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(occluders.get()));
+        mOccluderSet = occluderSet.get();
+
         const size_t threads = std::max<size_t>(1, std::min(getThreadCount(mJob), work.size()));
         mThreadCount = threads;
         {
@@ -492,5 +423,6 @@ namespace visilibDemo
         worker(0);
         for (std::thread& thread : pool)
             thread.join();
+        mOccluderSet = nullptr;
     }
 }

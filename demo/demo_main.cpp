@@ -59,7 +59,6 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 // #include "pmmintrin.h"
 
 #include "helper_triangle_mesh_container.h"
-#include "silhouette_container_embree.h"
 #include "helper_synthetic_mesh_builder.h"
 #include "helper_geometry_scene_reader.h"
 #include "demo_viewer_glut.h"
