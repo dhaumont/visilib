@@ -22,6 +22,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <tuple>
@@ -40,7 +41,7 @@ namespace visilibDemo
         if (config.solverType != VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER)
             config.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
         config.detectApertureOnly = false;
-        config.enlargedReceiver = false;
+        // kept: the ground is baked on its enlarged receiver when asked (computeVisibility itself does not read it)
         config.postProcessing = VisibilityExactQueryConfiguration::LIGHTING;
         config.computeShadowDiscontinuities = false;
         config.computeVisibilityMeasure = false;
@@ -72,6 +73,8 @@ namespace visilibDemo
         const VisibilityExactQueryConfiguration& c = aConfiguration;
         HelperBinaryStream::write(bytes, int32_t(c.getLightType()));
         HelperBinaryStream::write(bytes, int32_t(c.solverType));
+        if (c.enlargedReceiver && aScene.getGroundPatch() >= 0)   // only when on: the bakes made before it stay valid
+            HelperBinaryStream::write(bytes, uint8_t(0xE1));
         HelperBinaryStream::write(bytes, int32_t(c.precision));
         HelperBinaryStream::write(bytes, int32_t(c.normalization));
         HelperBinaryStream::write(bytes, c.tolerance);
@@ -351,7 +354,7 @@ namespace visilibDemo
     {
         const DemoReceiverPatch& patch = mScene->getPatches()[aPatch];
         anEntry = DemoBakeEntry();
-        const std::vector<float> receiver = getReceiver(patch, aSide);
+        std::vector<float> receiver = getReceiver(patch, aSide);
         HelperTriangleMeshContainer* occluders = isUnlit(patch, aSide, mJob.light) ? nullptr : clipOccluders(*mJob.triangles, mJob.light, receiver, aTolerance);
         if (occluders == nullptr)
         {
@@ -359,6 +362,16 @@ namespace visilibDemo
             return !mStop;
         }
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(occluders);
+        if (patch.ground && mJob.config.enlargedReceiver)
+        {
+            /* The ground enlarged to hold every shadow of the occluders (of the slab), as the shadow mode traces them:
+            computed here, in the worker, since it may take long. The tree keeps it as its receiver (see
+            DemoBakedScene::getGroundPolygon). */
+            const std::vector<float> given = receiver;
+            visilib::computeShadowReceiver(occluderSet, &mJob.light[0], mJob.light.size() / 3, &given[0], given.size() / 3, receiver, mJob.config);
+            if (receiver.size() < 9)
+                receiver = given;
+        }
         // no debugger: the bake runs many queries, and their debug data would only slow it down
         std::shared_ptr<VisibilityQueryResult> result = std::make_shared<VisibilityQueryResult>();
         if (mJob.maximumSeconds > 0.0)
@@ -427,6 +440,10 @@ namespace visilibDemo
                     work.push_back(std::make_pair(p, side));
             }
         }
+        // the ground before all: its query is the longest (the largest receiver, enlarged or not, seeing every occluder)
+        const int ground = mScene->getGroundPatch();
+        if (ground >= 0)
+            areas[size_t(ground)] = std::numeric_limits<double>::infinity();
         std::stable_sort(work.begin(), work.end(), [&areas](const std::pair<size_t, size_t>& a, const std::pair<size_t, size_t>& b) { return areas[a.first] > areas[b.first]; });
 
         const size_t threads = std::max<size_t>(1, std::min(getThreadCount(mJob), work.size()));

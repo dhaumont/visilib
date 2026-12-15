@@ -98,7 +98,7 @@ namespace visilibDemo
         mSamples = std::max(1, aSamples);
     }
 
-    void DemoRayTracer::setScene(const VisibilityLightGeometry& aLight, bool aGround, std::shared_ptr<const DemoBakedScene> aBake, int aSamples)
+    void DemoRayTracer::setScene(const VisibilityLightGeometry& aLight, std::vector<MathVector3d> aGround, std::shared_ptr<const DemoBakedScene> aBake, int aSamples)
     {
         mMethod = aBake != nullptr ? SPLIT_TREE : MONTE_CARLO;
         mSceneMode = true;
@@ -119,7 +119,7 @@ namespace visilibDemo
             mGroundPatch = aBake->getGroundPatch();
         }
         mLight = aLight;
-        mGround = aGround ? aLight.getReceiver() : std::vector<MathVector3d>();
+        mGround = std::move(aGround);
         mSamples = std::max(1, aSamples);
     }
 

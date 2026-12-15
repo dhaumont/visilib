@@ -71,6 +71,10 @@ namespace visilibDemo
         int getGroundPatch() const { return mGroundPatch; }
         size_t getLightCount() const { return mEntries.size(); }
 
+        /* The ground polygon as the bake of aLight lit it: the receiver of its tree (enlarged when the bake enlarged
+        it, see DemoSceneBaker), else the ground patch as given; empty without a ground. */
+        std::vector<visilib::MathVector3d> getGroundPolygon(size_t aLight) const;
+
         enum Side
         {
             FRONT,

@@ -1092,8 +1092,10 @@ DemoConfiguration DemoConfiguration::defaultsFor(Mode aMode)
     }
     else if (aMode == SCENE_RENDERING)
     {
-        // each receiver is lit through the split tree of its query: no early stop, no enlarged receiver
+        // each receiver is lit through the split tree of its query, without early stop; the ground is enlarged to hold
+        // every shadow, as in the shadow mode (the bake computes it, see DemoSceneBaker)
         d.solverType = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
+        d.enlargedReceiver = true;
         d.display.stabbingLines = false;
     }
     return d;
@@ -1638,10 +1640,7 @@ std::string DemoConfiguration::caseFileName() const
             segment(sceneGrouping != d.sceneGrouping, "grp", std::to_string(sceneGrouping));
             segment(sceneGround != d.sceneGround, "gnd", sceneGround ? "1" : "0");
         }
-        else
-        {
-            segment(enlargedReceiver != d.enlargedReceiver, "enl", enlargedReceiver ? "1" : "0");
-        }
+        segment(enlargedReceiver != d.enlargedReceiver, "enl", enlargedReceiver ? "1" : "0");
         segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));
     }
 

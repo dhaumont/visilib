@@ -615,7 +615,19 @@ namespace visilibDemo
             mRenderer->setTriangles(std::move(triangles));
             mRenderer->setSupersampling(std::max(1, std::min(8, mDemoConfiguration.display.softShadowSupersampling)));
             if (scene)
-                mRenderer->setScene(light, mDemoConfiguration.sceneGround, bake, mDemoConfiguration.display.softShadowSamples);
+            {
+                // the ground as baked (enlarged when the bake enlarged it), Monte Carlo included when a bake of these
+                // settings is loaded; else as given
+                std::vector<MathVector3d> ground;
+                if (mDemoConfiguration.sceneGround)
+                {
+                    const bool loaded = mBake != nullptr && mBakeName == mDemoConfiguration.caseFileName();
+                    ground = loaded ? mBake->getGroundPolygon(0) : light.getReceiver();
+                    if (ground.size() < 3)
+                        ground = light.getReceiver();
+                }
+                mRenderer->setScene(light, ground, bake, mDemoConfiguration.display.softShadowSamples);
+            }
             else if (monteCarlo)
                 mRenderer->setLight(light, mDemoConfiguration.display.softShadowSamples);
             else
@@ -2060,7 +2072,8 @@ namespace visilibDemo
                 else
                     continue;
                 glBegin(GL_POLYGON);
-                for (const MathVector3d& v : patches[p].polygon)
+                // the ground as baked: enlarged when the bake enlarged it
+                for (const MathVector3d& v : int(p) == mBake->getGroundPatch() ? mBake->getGroundPolygon(0) : patches[p].polygon)
                     glVertex3d(v.x, v.y, v.z);
                 glEnd();
             }

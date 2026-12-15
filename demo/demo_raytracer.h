@@ -88,10 +88,11 @@ namespace visilibDemo
         point (a point or a directional light casts a single ray). */
         void setLight(const visilib::VisibilityLightGeometry& aLight, int aSamples);
 
-        /* The scene rendering mode: every triangle is lit, and the ground (the receiver of aLight) when aGround. With
-        a bake, each surface by the split tree of its patch (SPLIT_TREE: a patch not baked yet gets the flat shading, a
-        patch whose query timed out or failed is drawn unresolved); without, by Monte Carlo with aSamples. */
-        void setScene(const visilib::VisibilityLightGeometry& aLight, bool aGround, std::shared_ptr<const DemoBakedScene> aBake, int aSamples);
+        /* The scene rendering mode: every triangle is lit, and the ground polygon aGround (none when empty; the enlarged
+        receiver of the bake when it enlarged it, see DemoBakedScene::getGroundPolygon). With a bake, each surface by
+        the split tree of its patch (SPLIT_TREE: a patch not baked yet gets the flat shading, a patch whose query timed
+        out or failed is drawn unresolved); without, by Monte Carlo with aSamples. */
+        void setScene(const visilib::VisibilityLightGeometry& aLight, std::vector<visilib::MathVector3d> aGround, std::shared_ptr<const DemoBakedScene> aBake, int aSamples);
 
         /* Supersampling: aSide x aSide view rays per pixel, on a regular grid of the pixel, averaged. */
         void setSupersampling(int aSide) { mSupersampling = std::max(1, aSide); }

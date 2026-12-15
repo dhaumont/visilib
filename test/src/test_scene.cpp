@@ -328,6 +328,36 @@ namespace
             largest = std::max(largest, std::fabs(lightA[i] - lightB[i]));
         SCENE_CHECK(largest == 0.0);
 
+        /* The ground enlarged by the bake: a small square under the cube, which the cube's shadow overflows. The tree
+        keeps the enlarged polygon, and the setting is part of the hash. */
+        {
+            const std::string grounded = folder + "/ground.vbake";
+            std::filesystem::remove(grounded);
+            BakeScene d(grounded);
+            DemoReceiverPatch ground;
+            SCENE_CHECK(DemoReceiverGrouping::makePatch({ MathVector3d(0.3, 0.3, -0.1), MathVector3d(0.7, 0.3, -0.1), MathVector3d(0.7, 0.7, -0.1), MathVector3d(0.3, 0.7, -0.1) }, ground));
+            ground.ground = true;
+            ground.oneSided = true;
+            d.patches.push_back(ground);
+            std::shared_ptr<DemoBakedScene> plain = d.open(opened);
+            const uint64_t plainHash = d.job.hash;
+            d.job.config.enlargedReceiver = true;
+            std::shared_ptr<DemoBakedScene> sceneD = d.open(opened, true);
+            SCENE_CHECK(d.job.hash != plainHash && opened == DemoBakeFile::CREATED);
+            d.bake(sceneD, 0);
+            const DemoBakeEntry entry = sceneD->getEntry(0, size_t(sceneD->getGroundPatch()), DemoBakedScene::FRONT);
+            SCENE_CHECK(entry.status == DemoBakeStatus::TREE);
+            const std::vector<MathVector3d> polygon = sceneD->getGroundPolygon(0);
+            double area = 0.0;
+            for (size_t i = 1; i + 1 < polygon.size(); i++)
+                area += 0.5 * MathVector3d::cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]).getNorm();
+            std::cout << "    the ground enlarged: area " << area << " (given 0.16), " << polygon.size() << " vertices" << std::endl;
+            SCENE_CHECK(area > 1.0 && std::fabs(polygon[0].z + 0.1) < 1e-6);
+            // a point of the ground out of the given square, in the umbra of the cube
+            SCENE_CHECK(entry.tree->light(MathVector3d(0.1, 0.5, -0.1), MathVector3d(0, 0, 1)).visible < 1e-12);
+            std::filesystem::remove(grounded);
+        }
+
         // the pool against one worker: the same trees (the queries are independent)
         {
             const std::string single = folder + "/single.vbake";

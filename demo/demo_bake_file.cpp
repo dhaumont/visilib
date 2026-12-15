@@ -79,6 +79,16 @@ namespace visilibDemo
             mEntries[aLight][index] = anEntry;
     }
 
+    std::vector<MathVector3d> DemoBakedScene::getGroundPolygon(size_t aLight) const
+    {
+        if (mGroundPatch < 0)
+            return std::vector<MathVector3d>();
+        const DemoBakeEntry entry = getEntry(aLight, size_t(mGroundPatch), FRONT);
+        if (entry.status == DemoBakeStatus::TREE && entry.tree != nullptr && entry.tree->getLight().getReceiver().size() >= 3)
+            return entry.tree->getLight().getReceiver();
+        return mPatches[size_t(mGroundPatch)].polygon;
+    }
+
     DemoBakedScene::Counts DemoBakedScene::getCounts(size_t aLight) const
     {
         std::lock_guard<std::mutex> lock(mMutex);
