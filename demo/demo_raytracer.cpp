@@ -98,6 +98,31 @@ namespace visilibDemo
         mSamples = std::max(1, aSamples);
     }
 
+    void DemoRayTracer::setScene(const VisibilityLightGeometry& aLight, bool aGround, std::shared_ptr<const DemoBakedScene> aBake, int aSamples)
+    {
+        mMethod = aBake != nullptr ? SPLIT_TREE : MONTE_CARLO;
+        mSceneMode = true;
+        mTree = nullptr;
+        mEntries.clear();
+        mPatchNormals.clear();
+        mTrianglePatches.clear();
+        mGroundPatch = -1;
+        if (aBake != nullptr)
+        {
+            for (size_t p = 0; p < aBake->getPatches().size(); p++)
+            {
+                for (size_t side = 0; side < DemoBakedScene::SIDE_COUNT; side++)
+                    mEntries.push_back(aBake->getEntry(0, p, side));
+                mPatchNormals.push_back(aBake->getPatches()[p].normal);
+            }
+            mTrianglePatches = aBake->getTrianglePatches();
+            mGroundPatch = aBake->getGroundPatch();
+        }
+        mLight = aLight;
+        mGround = aGround ? aLight.getReceiver() : std::vector<MathVector3d>();
+        mSamples = std::max(1, aSamples);
+    }
+
     void DemoRayTracer::setTriangles(std::vector<MathVector3d> someTriangles)
     {
         mTriangles = std::move(someTriangles);
@@ -112,6 +137,7 @@ namespace visilibDemo
             mOrder[i] = int(i);
         if (!mOrder.empty())
             buildNode(0, int(mOrder.size()), 0);
+        mOffset = mNodes.empty() ? 1e-9 : 1e-7 * std::max(1e-30, (mNodes[0].box.upper - mNodes[0].box.lower).getNorm());
     }
 
     int DemoRayTracer::buildNode(int aFirst, int aCount, int aDepth)
@@ -164,7 +190,7 @@ namespace visilibDemo
         int closest = -1;
         // the receiver, a convex polygon
         {
-            const std::vector<MathVector3d>& receiver = mLight.getReceiver();
+            const std::vector<MathVector3d>& receiver = mSceneMode ? mGround : mLight.getReceiver();
             for (size_t i = 1; i + 1 < receiver.size(); i++)
             {
                 const double h = hitTriangle(o, d, receiver[0], receiver[i], receiver[i + 1]);
@@ -241,6 +267,33 @@ namespace visilibDemo
         return false;
     }
 
+    namespace
+    {
+        /* The part of a convex polygon where (s - x).n >= 0 (Sutherland and Hodgman). */
+        std::vector<MathVector3d> clipInFront(const std::vector<MathVector3d>& aPolygon, const MathVector3d& x, const MathVector3d& n)
+        {
+            std::vector<MathVector3d> clipped;
+            for (size_t i = 0; i < aPolygon.size(); i++)
+            {
+                const MathVector3d& a = aPolygon[i];
+                const MathVector3d& b = aPolygon[(i + 1) % aPolygon.size()];
+                const double da = (a - x).dot(n), db = (b - x).dot(n);
+                if (da >= 0.0)
+                    clipped.push_back(a);
+                if ((da >= 0.0) != (db >= 0.0))
+                    clipped.push_back(a + (b - a) * (da / (da - db)));
+            }
+            return clipped;
+        }
+
+        /* The form factor from x of normal n of the part of aPolygon in front of it. */
+        double getFrontFormFactor(const MathVector3d& x, const MathVector3d& n, const std::vector<MathVector3d>& aPolygon)
+        {
+            const std::vector<MathVector3d> front = clipInFront(aPolygon, x, n);
+            return front.size() < 3 ? 0.0 : MathLineForms::getFormFactor(x, n, front);
+        }
+    }
+
     double DemoRayTracer::sampleLight(const MathVector3d& x, const MathVector3d& n, double anUnoccluded, unsigned aSeed, size_t& aRays) const
     {
         if (anUnoccluded <= 0.0)
@@ -271,8 +324,12 @@ namespace visilibDemo
         /* N points on the source, stratified: sqrt(N) x sqrt(N) jittered strata of the unit square, u picking the
         triangle of the fan by its share of the area (and rescaled within it), the pair mapped uniformly on it. The
         visible form factor is the unoccluded one (exact) times the kernel-weighted share of the free rays: a ratio
-        estimator, exact without occluders. */
-        const std::vector<MathVector3d>& source = mLight.getSource();
+        estimator, exact without occluders. The points are taken on the part of the source in front of the surface,
+        as the unoccluded form factor is: a light the surface plane cuts near its edge would otherwise get no sample
+        on its lit sliver, and read as shadowed. */
+        const std::vector<MathVector3d> source = clipInFront(mLight.getSource(), x, n);
+        if (source.size() < 3)
+            return 0.0;
         const MathVector3d& sourceNormal = mLight.getSourceNormal();
         std::vector<double> cumulative;
         double total = 0.0;
@@ -337,6 +394,12 @@ namespace visilibDemo
             return;
         const MathVector3d point = origin + direction * t;
         const MathVector3d unit = direction * (1.0 / direction.getNorm());
+        aSample.hit = hit;
+        if (mSceneMode)
+        {
+            traceSceneSample(point, hit, unit, aSeed, aSample, aVisited, aRays);
+            return;
+        }
         if (hit == -2)
         {
             aSample.kind = RECEIVER;
@@ -368,6 +431,99 @@ namespace visilibDemo
         aSample.shade = float(0.2 + 0.6 * (length > 0.0 ? std::fabs(normal.dot(unit)) / length : 0.0));
     }
 
+    double DemoRayTracer::getUnoccluded(const MathVector3d& x, const MathVector3d& n) const
+    {
+        switch (mLight.getKind())
+        {
+        case VisibilityLightGeometry::AREA:
+            return getFrontFormFactor(x, n, mLight.getSource());
+        case VisibilityLightGeometry::POINT:
+            return (mLight.getPoint() - x).dot(n) > 0.0 ? mLight.getUnoccluded(x, n) : 0.0;
+        case VisibilityLightGeometry::DIRECTIONAL:
+            return mLight.getAxis().dot(n) < 0.0 ? mLight.getUnoccluded(x, n) : 0.0;
+        default:
+            return 0.0;
+        }
+    }
+
+    void DemoRayTracer::lightFromTree(const VisibilitySplitTree& aTree, const MathVector3d& x, const MathVector3d& n, Sample& aSample, size_t& aVisited) const
+    {
+        VisibilitySplitTree::Fragments fragments;
+        aTree.queryFromPoint(x, fragments, true);
+        aVisited += fragments.visited;
+        const double unoccluded = getUnoccluded(x, n);
+        double visible = 0.0, undecided = 0.0;
+        if (aTree.getKind() == VisibilityLightGeometry::AREA)
+        {
+            for (const std::vector<MathVector3d>& fragment : fragments.visible)
+                visible += getFrontFormFactor(x, n, fragment);
+            for (const std::vector<MathVector3d>& fragment : fragments.undecided)
+                undecided += getFrontFormFactor(x, n, fragment);
+        }
+        else
+        {
+            // the single line: all or nothing
+            visible = fragments.visible.empty() ? 0.0 : unoccluded;
+            undecided = fragments.undecided.empty() ? 0.0 : unoccluded;
+        }
+        aSample.kind = RECEIVER;
+        aSample.visible = float(visible);
+        aSample.undecided = float(undecided);
+        aSample.unoccluded = float(unoccluded);
+    }
+
+    void DemoRayTracer::traceSceneSample(const MathVector3d& aPoint, int aHit, const MathVector3d& aUnit, unsigned aSeed, Sample& aSample, size_t& aVisited, size_t& aRays) const
+    {
+        // the normal of the surface, on the side the view ray meets
+        MathVector3d normal = aHit == -2 ? mLight.getReceiverNormal()
+            : MathVector3d::cross(mTriangles[3 * aHit + 1] - mTriangles[3 * aHit], mTriangles[3 * aHit + 2] - mTriangles[3 * aHit]);
+        const double length = normal.getNorm();
+        if (!(length > 0.0))
+        {
+            aSample.kind = SURFACE;
+            aSample.shade = 0.2f;
+            return;
+        }
+        normal = normal * (1.0 / length);
+        if (normal.dot(aUnit) > 0.0)
+            normal = normal * -1.0;
+
+        if (mMethod == MONTE_CARLO)
+        {
+            const double unoccluded = getUnoccluded(aPoint, normal);
+            aSample.kind = RECEIVER;
+            aSample.unoccluded = float(unoccluded);
+            aSample.visible = float(sampleLight(aPoint + normal * mOffset, normal, unoccluded, aSeed, aRays));
+            return;
+        }
+
+        const int patch = aHit == -2 ? mGroundPatch : (size_t(aHit) < mTrianglePatches.size() ? mTrianglePatches[size_t(aHit)] : -1);
+        // the side of the patch the view ray meets has its own tree
+        static const DemoBakeEntry cPending;
+        const bool known = patch >= 0 && size_t(patch) < mPatchNormals.size();
+        const size_t side = known && mPatchNormals[size_t(patch)].dot(normal) < 0.0 ? DemoBakedScene::BACK : DemoBakedScene::FRONT;
+        const DemoBakeEntry& entry = known ? mEntries[DemoBakedScene::SIDE_COUNT * size_t(patch) + side] : cPending;
+        switch (entry.status)
+        {
+        case DemoBakeStatus::TREE:
+            lightFromTree(*entry.tree, aPoint, normal, aSample, aVisited);
+            return;
+        case DemoBakeStatus::UNLIT:
+            aSample.kind = RECEIVER;
+            aSample.unoccluded = float(getUnoccluded(aPoint, normal));
+            return;
+        case DemoBakeStatus::TIMED_OUT:
+        case DemoBakeStatus::FAILED:
+            aSample.kind = UNRESOLVED;
+            return;
+        default:
+            // not baked yet: the flat shading
+            aSample.kind = SURFACE;
+            aSample.shade = float(0.2 + 0.6 * std::fabs(normal.dot(aUnit)));
+            return;
+        }
+    }
+
     void DemoRayTracer::tracePixel(const Camera& aCamera, int x, int y, Pixel& aPixel, size_t& aVisited, size_t& aRays) const
     {
         // a regular grid of side x side rays in the pixel (its center for one)
@@ -384,11 +540,17 @@ namespace visilibDemo
                 const unsigned seed = ((unsigned(y) * unsigned(mWidth) + unsigned(x)) * unsigned(side * side) + unsigned(j * side + i)) * 2654435761u + 1u;
                 Sample sample;
                 traceSample(aCamera, wx, wy, seed, sample, aVisited, aRays);
+                if (aPixel.samples == 0)
+                    aPixel.hit = sample.hit;
                 aPixel.samples++;
                 if (sample.kind == SURFACE)
                 {
                     aPixel.surface++;
                     aPixel.shade += sample.shade;
+                }
+                else if (sample.kind == UNRESOLVED)
+                {
+                    aPixel.unresolved++;
                 }
                 else if (sample.kind == RECEIVER)
                 {
@@ -439,6 +601,8 @@ namespace visilibDemo
         for (const Pixel& pixel : mPixels)
         {
             mStatistics.viewRays += pixel.samples;
+            if (pixel.unresolved > 0)
+                mStatistics.unresolvedPixels++;
             if (pixel.receiver == 0)
                 continue;
             receiverRays += pixel.receiver;
@@ -460,6 +624,13 @@ namespace visilibDemo
         }
     }
 
+    void DemoRayTracer::getHits(std::vector<int>& someHits) const
+    {
+        someHits.resize(mPixels.size());
+        for (size_t i = 0; i < mPixels.size(); i++)
+            someHits[i] = mPixels[i].hit;
+    }
+
     void DemoRayTracer::compose(Shading aShading, std::vector<unsigned char>& someRGBA) const
     {
         someRGBA.assign(size_t(mWidth) * mHeight * 4, 255);
@@ -468,6 +639,7 @@ namespace visilibDemo
             brightest = std::max(brightest, pixel.unoccluded);
         const float background[3] = { 0.12f, 0.12f, 0.14f };
         const float tint[3] = { 1.0f, 0.97f, 0.9f };
+        const float unresolved[3] = { 0.85f, 0.2f, 0.75f };   /* scene mode: a patch whose query timed out or failed */
         for (size_t i = 0; i < mPixels.size(); i++)
         {
             const Pixel& pixel = mPixels[i];
@@ -482,11 +654,11 @@ namespace visilibDemo
                     value = std::pow(std::min(1.0f, std::max(0.0f, value)), 1.0f / 2.2f);
                 }
                 // the colors of the rays, by their share of the pixel: surfaces, receiver, and background for the others
-                const float backgroundRays = float(pixel.samples - pixel.surface - pixel.receiver);
+                const float backgroundRays = float(pixel.samples - pixel.surface - pixel.receiver - pixel.unresolved);
                 const float inverse = 1.0f / float(pixel.samples);
                 float* channels[3] = { &r, &g, &b };
                 for (int c = 0; c < 3; c++)
-                    *channels[c] = (pixel.shade + float(pixel.receiver) * value * tint[c] + backgroundRays * background[c]) * inverse;
+                    *channels[c] = (pixel.shade + float(pixel.receiver) * value * tint[c] + float(pixel.unresolved) * unresolved[c] + backgroundRays * background[c]) * inverse;
             }
             someRGBA[4 * i] = (unsigned char)std::lround(255.0f * r);
             someRGBA[4 * i + 1] = (unsigned char)std::lround(255.0f * g);

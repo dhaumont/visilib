@@ -1,0 +1,136 @@
+/*
+Visilib, an open source library for exact visibility computation.
+Copyright(C) 2021 by Denis Haumont
+
+This file is part of Visilib.
+
+Visilib is free software : you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Visilib is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Visilib. If not, see <http://www.gnu.org/licenses/>
+*/
+
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "visibility_split_tree.h"
+#include "demo_scene_receivers.h"
+
+namespace visilibDemo
+{
+    /* What the bake found for one side of one receiver, for one light. */
+    enum class DemoBakeStatus : uint8_t
+    {
+        PENDING,     /* not baked yet (never in the file) */
+        TREE,        /* the split tree of a complete query */
+        UNLIT,       /* the light is wholly behind this side of the receiver: no query */
+        TIMED_OUT,   /* the query ran out of its budget */
+        FAILED,      /* the query failed, or gave no valid tree */
+        COUNT
+    };
+
+    struct DemoBakeEntry
+    {
+        DemoBakeStatus status = DemoBakeStatus::PENDING;
+        std::shared_ptr<const visilib::VisibilitySplitTree> tree;   /* TREE only */
+        float seconds = 0.0f;                                       /* the time of the query */
+    };
+
+    /* The receivers of a scene and, per light, what the bake found for each side of each: written by the baker thread,
+    read by the interface and by the renderer (through a snapshot), under a lock.
+
+    A side of a patch is the side its normal points to (FRONT) or the other one (BACK). Each side has its own query:
+    the light reaches a side only from the part of the light in front of it (the query clips the light to the front of
+    the receiver), and a light the plane of the patch cuts lights both. A one-sided patch has no BACK to light. */
+    class DemoBakedScene
+    {
+    public:
+        DemoBakedScene() = default;
+        DemoBakedScene(const DemoBakedScene& anOther);
+        DemoBakedScene& operator=(const DemoBakedScene& anOther) = delete;
+
+        /* The receivers, for aTriangleCount scene triangles and aLightCount lights, all pending. */
+        void setPatches(std::vector<DemoReceiverPatch> somePatches, size_t aTriangleCount, size_t aLightCount);
+
+        const std::vector<DemoReceiverPatch>& getPatches() const { return mPatches; }
+        /* The patch of each scene triangle (-1 for none: a degenerate triangle), and the ground's (-1 without it). */
+        const std::vector<int>& getTrianglePatches() const { return mTrianglePatches; }
+        int getGroundPatch() const { return mGroundPatch; }
+        size_t getLightCount() const { return mEntries.size(); }
+
+        enum Side
+        {
+            FRONT,
+            BACK,
+            SIDE_COUNT
+        };
+
+        DemoBakeEntry getEntry(size_t aLight, size_t aPatch, size_t aSide) const;
+        void setEntry(size_t aLight, size_t aPatch, size_t aSide, const DemoBakeEntry& anEntry);
+
+        /* The counts of the sides of the patches (two per patch). */
+        struct Counts
+        {
+            size_t total = 0, trees = 0, unlit = 0, timedOut = 0, failed = 0;
+            size_t getDone() const { return trees + unlit + timedOut + failed; }
+            double seconds = 0.0;   /* the sum of the query times */
+        };
+        Counts getCounts(size_t aLight) const;
+
+    private:
+        std::vector<DemoReceiverPatch> mPatches;
+        std::vector<int> mTrianglePatches;
+        int mGroundPatch = -1;
+        std::vector<std::vector<DemoBakeEntry>> mEntries;   /* [light][2 patch + side] */
+        mutable std::mutex mMutex;
+    };
+
+    /* The bake on disk: one binary file, written as the bake goes, so that it can be stopped and resumed.
+    - The header: the magic "VBAK", the version, the hash of what the trees depend on (the scene, the light, the grouping,
+      the query settings: see DemoSceneBaker::computeHash), the light count, then the patch table (each patch: its kind,
+      ground and one-sided flags, polygon, normal and triangles) and the triangle count.
+    - The records, appended: a length prefix, then the patch, the light, the side, the status, the time of the query
+      and, for a TREE, the tree (VisibilitySplitTree::write). A later record of a side replaces an earlier one (a
+      retry).
+    A crash during a write leaves a truncated last record: the reading stops before it, and open cuts it off. */
+    class DemoBakeFile
+    {
+    public:
+        static constexpr uint32_t cVersion = 2;
+
+        enum OpenResult
+        {
+            CREATED,    /* no file, or a new one asked for: written with the header */
+            RESUMED,    /* the file of these settings: its records read */
+            STALE,      /* a file of other settings (another hash): left as it is */
+            DAMAGED     /* not a bake file, or unreadable: left as it is */
+        };
+
+        /* Open the bake of aPath for aHash: read its records into aScene when it is of these settings (its patch table
+        must then be the one of aScene), else create it when it is missing or aDiscard. */
+        static OpenResult open(const std::string& aPath, uint64_t aHash, DemoBakedScene& aScene, bool aDiscard, std::string& aMessage);
+
+        /* Append the record of a side of a patch and flush it. */
+        static bool append(const std::string& aPath, size_t aPatch, size_t aLight, size_t aSide, const DemoBakeEntry& anEntry);
+
+        /* FNV-1a, 64 bits. */
+        static uint64_t hash(const std::string& someBytes);
+
+    private:
+        static void writeHeader(std::ostream& aStream, uint64_t aHash, const DemoBakedScene& aScene);
+        static bool readHeader(std::istream& aStream, uint64_t& aHash, std::vector<DemoReceiverPatch>& somePatches, size_t& aTriangleCount, size_t& aLightCount);
+    };
+}

@@ -85,6 +85,7 @@ const TestDefinition cTests[] =
     { "PointVisibilityTest", &PointVisibilityTest },
     { "SolverConsistencyTest", &SolverConsistencyTest },
     { "SolverFatRayTest", &SolverFatRayTest },
+    { "SolverExcludedFacesTest", &SolverExcludedFacesTest },
     { "SolverEdgeCases", &SolverEdgeCases },
     { "DegenerateSceneGeometryTest", &DegenerateSceneGeometryTest },
     { "SolverDegenerateTests", &SolverDegenerateTests },
@@ -92,7 +93,8 @@ const TestDefinition cTests[] =
     { "SolverPrecisionTests", &SolverPrecisionTests },
     { "SolverOrderingTest", &SolverOrderingTest },
     { "SolverMinimumApertureTest", &SolverMinimumApertureTest },
-    { "ShadowDiscontinuityTest", &ShadowDiscontinuityTest }
+    { "ShadowDiscontinuityTest", &ShadowDiscontinuityTest },
+    { "SceneBakeTest", &SceneBakeTest }
 };
 
 static void printUsage(const char* program)

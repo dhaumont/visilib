@@ -1003,12 +1003,12 @@ void DemoHelper::configureDemoConfiguration(const std::string& name, DemoConfigu
 
 const char* DemoConfiguration::modeName(Mode aMode)
 {
-    return aMode == SHADOW_DISCONTINUITY ? "SHADOW DISCONTINUITY" : "REGION VISIBILITY";
+    return aMode == SHADOW_DISCONTINUITY ? "SHADOW DISCONTINUITY" : aMode == SCENE_RENDERING ? "SCENE RENDERING" : "REGION VISIBILITY";
 }
 
 VisibilityExactQueryConfiguration::LightType DemoConfiguration::getLightType() const
 {
-    if (mode == SHADOW_DISCONTINUITY)
+    if (isLightingLayout())
     {
         switch (lightKind)
         {
@@ -1027,7 +1027,7 @@ bool DemoConfiguration::isSourceSwapped() const
 
 size_t DemoConfiguration::getSourceVertexCount() const
 {
-    if (mode == SHADOW_DISCONTINUITY)
+    if (isLightingLayout())
     {
         /* A point light is its single vertex. The directional light keeps a polygon: its rays run parallel to the
         line from its center to the receiver's, and the screen of the query is cut from both polygons, which needs
@@ -1072,7 +1072,7 @@ size_t DemoConfiguration::getMonteCarloRayCount() const
 
 bool DemoConfiguration::isPencilChoiceAvailable() const
 {
-    if (mode == SHADOW_DISCONTINUITY)
+    if (isLightingLayout())
     {
         return lightKind == POINT;
     }
@@ -1088,6 +1088,12 @@ DemoConfiguration DemoConfiguration::defaultsFor(Mode aMode)
     {
         d.solverType = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
         d.enlargedReceiver = true;
+        d.display.stabbingLines = false;
+    }
+    else if (aMode == SCENE_RENDERING)
+    {
+        // each receiver is lit through the split tree of its query: no early stop, no enlarged receiver
+        d.solverType = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
         d.display.stabbingLines = false;
     }
     return d;
@@ -1160,12 +1166,17 @@ void DemoConfiguration::resetSection(Section section)
         display.softShadowSamples = d.display.softShadowSamples;
         display.softShadowSupersampling = d.display.softShadowSupersampling;
         break;
+    case SECTION_SCENE_RENDERING:
+        sceneGrouping = d.sceneGrouping;
+        sceneGround = d.sceneGround;
+        sceneMaxSeconds = d.sceneMaxSeconds;
+        break;
     case SECTION_ADVANCED:
         // the occluder ordering is read by both exact solvers; the solver and the large occluders are of the shadow mode
         occluderOrdering = d.occluderOrdering;
         orderingRayCount = d.orderingRayCount;
         measureSamples = d.measureSamples;
-        if (mode == SHADOW_DISCONTINUITY)
+        if (isLightingLayout())
         {
             solverType = d.solverType;
             largeOccluders = d.largeOccluders;
@@ -1476,6 +1487,7 @@ std::string DemoConfiguration::jsonString() const
     root["receiverRotation"] = asJsonNumber(receiverRotation);
     root["occluderHeight"] = asJsonNumber(occluderHeight);
     root["enlargedReceiver"] = enlargedReceiver;
+    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "ground", sceneGround }, { "maxSeconds", sceneMaxSeconds } };
 
     root["monteCarlo"] = monteCarlo;
     root["minimumApertureEnabled"] = minimumApertureEnabled;
@@ -1589,7 +1601,7 @@ std::string DemoConfiguration::caseFileName() const
     const DemoConfiguration d = defaultsFor(mode);
 
     std::ostringstream file;
-    file << (mode == SHADOW_DISCONTINUITY ? "shadow" : "region") << "__" << tolowerCopy(sceneName(sceneIndex));
+    file << (mode == SHADOW_DISCONTINUITY ? "shadow" : mode == SCENE_RENDERING ? "scene" : "region") << "__" << tolowerCopy(sceneName(sceneIndex));
 
     auto segment = [&file](bool differs, const std::string& tag, const std::string& value)
     {
@@ -1620,12 +1632,20 @@ std::string DemoConfiguration::caseFileName() const
         segment(vertexCount1 != d.vertexCount1 || scaling1 != d.scaling1 || receiverRotation != d.receiverRotation,
             "rc", pair(pair(std::to_string(vertexCount1), fileNameTag(scaling1)), fileNameTag(receiverRotation)));
         segment(occluderHeight != d.occluderHeight, "oh", fileNameTag(occluderHeight));
-        segment(enlargedReceiver != d.enlargedReceiver, "enl", enlargedReceiver ? "1" : "0");
+        if (mode == SCENE_RENDERING)
+        {
+            segment(sceneGrouping != d.sceneGrouping, "grp", std::to_string(sceneGrouping));
+            segment(sceneGround != d.sceneGround, "gnd", sceneGround ? "1" : "0");
+        }
+        else
+        {
+            segment(enlargedReceiver != d.enlargedReceiver, "enl", enlargedReceiver ? "1" : "0");
+        }
         segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));
     }
 
     /* The occluder ordering, read by both exact solvers; the large occluders only by the sequential solver (shadow mode). */
-    const bool sequential = isShadowDiscontinuity() && solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
+    const bool sequential = isLightingLayout() && solverType == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
     segment(!monteCarlo && (occluderOrdering != d.occluderOrdering || (sequential && largeOccluders != d.largeOccluders)),
         "ord", sequential ? pair(std::to_string(int(occluderOrdering)), largeOccluders ? "1" : "0") : std::to_string(int(occluderOrdering)));
     segment(!monteCarlo && occluderOrdering == VisibilityExactQueryConfiguration::RAY_SAMPLING_ORDERING && orderingRayCount != d.orderingRayCount,
@@ -1812,6 +1832,15 @@ void DemoConfiguration::readConfig(const std::string& filename)
     readNumber(root, "occluderScaling", occluderScaling);
 
     readBool(root, "enlargedReceiver", enlargedReceiver);
+    if (root.contains("sceneRendering") && root["sceneRendering"].is_object())
+    {
+        const nlohmann::json& scene = root["sceneRendering"];
+        readNumber(scene, "grouping", sceneGrouping);
+        sceneGrouping = std::max(0, std::min(1, sceneGrouping));
+        readBool(scene, "ground", sceneGround);
+        readNumber(scene, "maxSeconds", sceneMaxSeconds);
+        sceneMaxSeconds = std::max(0.0, sceneMaxSeconds);
+    }
 
     /* The view: without it, or without its matrix, the demo keeps its display and resets the camera. */
     hasViewMatrix = false;

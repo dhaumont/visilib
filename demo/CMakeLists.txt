@@ -24,6 +24,12 @@ set(Src
    demo_main.cpp
    demo_raytracer.h
    demo_raytracer.cpp
+   demo_scene_receivers.h
+   demo_scene_receivers.cpp
+   demo_bake_file.h
+   demo_bake_file.cpp
+   demo_scene_baker.h
+   demo_scene_baker.cpp
    demo_viewer_glut.h
 
    external/imgui/imgui_demo.cpp

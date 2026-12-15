@@ -1,0 +1,131 @@
+/*
+Visilib, an open source library for exact visibility computation.
+Copyright(C) 2021 by Denis Haumont
+
+This file is part of Visilib.
+
+Visilib is free software : you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Visilib is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Visilib. If not, see <http://www.gnu.org/licenses/>
+*/
+
+#pragma once
+
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "visilib.h"
+#include "demo_bake_file.h"
+
+namespace visilibDemo
+{
+    /* The bake of the scene rendering mode: one exact query from the light to each receiver patch, its split tree
+    written to the bake file as soon as it is found. Runs in a thread of its own; stopped, it drops the query in
+    progress and keeps every record already written, and a new start resumes from the file.
+
+    For each side of each patch not baked yet (see DemoBakedScene::Side):
+    - a side the light is wholly behind, the back of a one-sided patch, or a patch wholly behind the light, is UNLIT,
+      without a query;
+    - otherwise the query runs on the occluders clipped to the slab between the plane of the patch and the plane of the
+      light (see clipOccluders), from the light to the patch polygon facing that side, with the LIGHTING
+      post-processing only, an exact solver and every line searched (the query clips the light to the front of the
+      receiver: a light the plane of the patch cuts lights each side by its own part);
+    - its record: TREE, TIMED_OUT (the budget per receiver ran out) or FAILED.
+
+    Why the slab: the query decides on lines, not on segments. The planes of the light and of the receiver do not bound
+    the shaft of its silhouette extraction, and a face the line crosses beyond the receiver (the other faces of the
+    object the receiver lies on) or behind the light blocks it as one between them would. The segments from the light
+    to the receiver lie in the slab: what is out of it blocks none of them, and is cut away. The faces of the patch, on
+    its plane, go with it. */
+    class DemoSceneBaker
+    {
+    public:
+        struct Job
+        {
+            std::string path;                                   /* the bake file */
+            uint64_t hash = 0;                                  /* see computeHash */
+            std::vector<float> light;                           /* the light polygon of the query (a point light: one vertex) */
+            visilib::VisibilityExactQueryConfiguration config;  /* the settings of the queries */
+            std::shared_ptr<const DemoSceneTriangles> triangles; /* the scene triangles, in the order of the patches */
+            double maximumSeconds = 0.0;                        /* the budget per receiver, 0 for none */
+            bool retryFailed = false;                           /* query again the patches TIMED_OUT or FAILED */
+            size_t maximumRecords = 0;                          /* stop once this many records are written (0: all), as a stop would */
+        };
+
+        ~DemoSceneBaker() { stop(); }
+
+        /* The configuration of the queries of the bake, from the configuration of the demo. */
+        static visilib::VisibilityExactQueryConfiguration makeConfiguration(const visilib::VisibilityExactQueryConfiguration& aConfiguration);
+
+        /* The hash of what the trees depend on: the scene triangles, the patches, the light and the query settings. */
+        static uint64_t computeHash(const DemoSceneTriangles& someTriangles, const DemoBakedScene& aScene, const std::vector<float>& aLight,
+            const visilib::VisibilityExactQueryConfiguration& aConfiguration);
+
+        /* Whether the light is wholly behind a side of a patch (a light vertex on its plane counts as behind), or the
+        side is the back of a one-sided patch. */
+        static bool isUnlit(const DemoReceiverPatch& aPatch, size_t aSide, const std::vector<float>& aLight);
+
+        /* The receiver polygon of the query of a side of a patch: facing that side. */
+        static std::vector<float> getReceiver(const DemoReceiverPatch& aPatch, size_t aSide);
+
+        /* The occluders of the query of the receiver aReceiver (facing the light): the scene triangles clipped to the
+        side of the receiver plane the light is on and, for an area light, to the side of the light plane the receiver
+        is on (for a point light, the plane through it parallel to the receiver), each mesh on its own, the vertices a
+        clipped edge gets shared by its two faces. A triangle within aTolerance of a plane counts as on it, and goes.
+        Null when the receiver is wholly behind the light plane (an area light lights its front side only). */
+        static visilib::HelperTriangleMeshContainer* clipOccluders(const DemoSceneTriangles& someTriangles, const std::vector<float>& aLight,
+            const std::vector<float>& aReceiver, double aTolerance);
+
+        /* Bake the pending patches of aScene (and the timed out or failed ones with retryFailed) into the file, from
+        another thread. aScene must have been read from the file (DemoBakeFile::open). False when a bake runs. */
+        bool start(std::shared_ptr<DemoBakedScene> aScene, const Job& aJob);
+
+        /* Ask the bake to stop: the query in progress ends at its next check, and is not recorded. */
+        void requestStop();
+
+        /* Stop the bake and wait for its thread. */
+        void stop();
+
+        /* Join the thread once the bake has ended by itself; true when it was joined now. */
+        bool poll();
+
+        bool isRunning() const { return mThread.joinable(); }
+
+        /* The patch the query in progress is of (-1 between queries), and the time it has run. */
+        int getCurrentPatch() const { return mCurrentPatch; }
+        double getCurrentSeconds() const;
+
+        /* The result of the query in progress (without a debugger), or of the last one. */
+        std::shared_ptr<visilib::VisibilityQueryResult> getCurrentResult() const;
+
+        /* What went wrong (the bake file could not be written), empty otherwise. */
+        std::string getError() const;
+
+    private:
+        void run();
+
+        std::shared_ptr<DemoBakedScene> mScene;
+        Job mJob;
+        std::thread mThread;
+        std::atomic<bool> mRunning{ false };
+        std::atomic<bool> mStop{ false };
+        std::atomic<int> mCurrentPatch{ -1 };
+        mutable std::mutex mMutex;                                   /* guards the two below */
+        std::shared_ptr<visilib::VisibilityQueryResult> mCurrent;
+        std::string mError;
+    };
+}

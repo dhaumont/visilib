@@ -1298,6 +1298,116 @@ namespace
     }
 }
 
+/* The faces of a receiver left out of the occluders (GeometryOccluderSet::setExcludedFaces): an L of one mesh, a unit
+quad at the height 1 and a wall rising from its edge y = 1, lit by a square light above, which a small box shadows too.
+With the two triangles of the quad excluded, the quad is lit as a free quad would be with the wall and the box as
+separate meshes: the split trees of the two scenes give the same light at every point, the shadow of the wall included
+(the wall keeps its edge along the quad, a border edge now). Kept in, the quad lies on the end of its own lines: a
+degenerate query, only reported. After clearExcludedFaces, the links between the faces are back.
+
+Nothing lies behind the receiver or behind the light: the query decides on lines, and a face crossed beyond the
+receiver would block them too (see DemoSceneBaker, which cuts the occluders to the slab between the two). */
+bool SolverExcludedFacesTest(std::string& errorMessage)
+{
+    // the light faces the receiver, and the receiver the light: each polygon is clipped to the front of the other
+    const std::vector<float> light = { 0.2f, 0.6f, 2.0f, 0.2f, 1.4f, 2.0f, 0.8f, 1.4f, 2.0f, 0.8f, 0.6f, 2.0f };
+    const std::vector<float> quad = { 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f };
+    const std::vector<float> wall = { 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.6f, 0.0f, 1.0f, 1.6f };
+
+    HelperTriangleMeshContainer* withQuad = new HelperTriangleMeshContainer();
+    std::vector<float> lShape = quad;
+    lShape.insert(lShape.end(), { 1.0f, 1.0f, 1.6f, 0.0f, 1.0f, 1.6f });
+    withQuad->add(new HelperTriangleMesh(lShape, { 0, 1, 2, 0, 2, 3, 3, 2, 4, 3, 4, 5 }));
+    withQuad->add(createBox(0.4f, 0.35f, 1.3f, 0.6f, 0.55f, 1.4f));
+    HelperTriangleMeshContainer* alone = new HelperTriangleMeshContainer();
+    alone->add(new HelperTriangleMesh(wall, { 0, 1, 2, 0, 2, 3 }));
+    alone->add(createBox(0.4f, 0.35f, 1.3f, 0.6f, 0.55f, 1.4f));
+    GeometryOccluderSet* quadSet = DemoHelper::createOccluderSet(withQuad);
+    GeometryOccluderSet* aloneSet = DemoHelper::createOccluderSet(alone);
+
+    auto neighbours = [](GeometryOccluderSet* aSet)
+    {
+        std::vector<int> links;
+        for (const SilhouetteMeshFace& face : *aSet->getOccluderConnectedFaces(0))
+        {
+            for (size_t e = 0; e < face.getVertexCount(); e++)
+            {
+                links.push_back(face.getNeighbours(e));
+            }
+            links.push_back(face.isExcluded() ? 1 : 0);
+        }
+        return links;
+    };
+    const std::vector<int> linksBefore = neighbours(quadSet);
+
+    auto solve = [&light, &quad](GeometryOccluderSet* aSet, std::shared_ptr<const VisibilitySplitTree>& aTree)
+    {
+        VisibilityExactQueryConfiguration query;
+        query.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
+        query.detectApertureOnly = false;
+        query.postProcessing = VisibilityExactQueryConfiguration::LIGHTING;
+        VisibilityQueryResult result;
+        result.getTimeout().setMaximumDuration(60.0);
+        const VisibilityResult answer = visilib::computeVisibility(aSet, &light[0], 4, &quad[0], 4, query, result);
+        aTree = result.isComplete() ? result.getSplitTree() : nullptr;
+        return answer;
+    };
+
+    std::shared_ptr<const VisibilitySplitTree> excludedTree, aloneTree, keptTree;
+    quadSet->setExcludedFaces({ { 0, 0 }, { 0, 1 } });
+    const bool cut = neighbours(quadSet) != linksBefore;
+    const VisibilityResult excludedAnswer = solve(quadSet, excludedTree);
+    const VisibilityResult aloneAnswer = solve(aloneSet, aloneTree);
+    quadSet->clearExcludedFaces();
+    const VisibilityResult keptAnswer = solve(quadSet, keptTree);
+    const std::vector<int> linksAfter = neighbours(quadSet);
+
+    double largest = 0.0, lit = 0.0, keptLit = 0.0;
+    size_t penumbra = 0;
+    const MathVector3d up(0, 0, 1);
+    const bool valid = excludedTree != nullptr && aloneTree != nullptr && excludedTree->isValid() && aloneTree->isValid();
+    if (valid)
+    {
+        for (int i = 0; i <= 24; i++)
+        {
+            for (int j = 0; j <= 24; j++)
+            {
+                const MathVector3d x(0.02 + 0.04 * i, 0.02 + 0.04 * j, 1.0);
+                const VisibilitySplitTree::Lighting a = excludedTree->light(x, up);
+                const VisibilitySplitTree::Lighting b = aloneTree->light(x, up);
+                largest = std::max(largest, std::fabs(a.visible - b.visible) + std::fabs(a.undecided - b.undecided));
+                lit += a.visible;
+                if (a.visible > 1e-6 && a.visible < a.unoccluded - 1e-6)
+                {
+                    penumbra++;
+                }
+                if (keptTree != nullptr && keptTree->isValid())
+                {
+                    keptLit += keptTree->light(x, up).visible;
+                }
+            }
+        }
+    }
+    std::cout << "    excluded receiver faces: quad " << excludedAnswer << " (free quad " << aloneAnswer << ", largest difference " << largest
+              << ", " << penumbra << " of 625 points in the penumbra), quad kept in " << keptAnswer << " (light " << keptLit << ")" << std::endl;
+    delete quadSet;
+    delete aloneSet;
+    delete withQuad;
+    delete alone;
+
+    if (!valid || excludedAnswer != VISIBLE || aloneAnswer != VISIBLE || largest > 1e-9 || lit <= 0.0 || penumbra < 20)
+    {
+        errorMessage = "excluded faces: the quad, its faces excluded, must be lit as the free quad";
+        return false;
+    }
+    if (!cut || linksBefore != linksAfter)
+    {
+        errorMessage = "excluded faces: the links to the excluded faces must be cut, and restored after";
+        return false;
+    }
+    return true;
+}
+
 /* The occluder orderings of the sequential solver (see VisibilityOccluderOrdering): the answer does not depend on the
 order the occluders and their faces are subtracted in, the work does. Every case of the consistency and degenerate
 folders is solved by the sequential solver, through the shadow query (computeShadowDiscontinuities: areVisible runs the

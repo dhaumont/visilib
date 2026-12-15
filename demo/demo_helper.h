@@ -172,14 +172,16 @@ namespace visilibDemo
             default: return "NONE";
             }
         }
-        /* The two modes of the demo (see gui.md). From-region visibility: is any line from the source polygon S to
+        /* The three modes of the demo (see gui.md). From-region visibility: is any line from the source polygon S to
         the receiver polygon R left unblocked, in the x layout of the test cases, the query stopping at the first
         aperture. Shadow discontinuity: the arcs of the shadow of the occluders on the receiver, in the lighting
-        layout, every visible cell searched. */
+        layout, every visible cell searched. Scene rendering: the direct light on every polygon of the scene of the
+        lighting layout, one exact query per receiver baked to disk, then ray traced (see complete_scene.md). */
         enum Mode
         {
             REGION_VISIBILITY,
             SHADOW_DISCONTINUITY,
+            SCENE_RENDERING,
             MODE_COUNT
         };
         Mode mode = REGION_VISIBILITY;
@@ -222,6 +224,13 @@ namespace visilibDemo
         }
         /* The shadow mode traces the arcs on the receiver polygon, or on the whole plane of the receiver. */
         bool enlargedReceiver = false;
+
+        /* The scene rendering mode: how the triangles are grouped into receivers (DemoReceiverGrouping::Type), whether
+        the ground (the receiver polygon of the lighting layout) is lit too, and the budget of the query of one
+        receiver in seconds (0: none; a receiver whose query runs out of it is drawn unresolved). */
+        int sceneGrouping = 1;
+        bool sceneGround = true;
+        double sceneMaxSeconds = 0.0;
 
         /* What the interface shows, so that a case file opens on the very view it was written from: the drawn
         data, the edit mode of the sliders (active_source of the demo), and the model view matrix of the camera,
@@ -277,7 +286,8 @@ namespace visilibDemo
         bool embree = false;
 #endif
         /* What the mode and the settings make of the query. */
-        bool isLightingLayout() const { return mode == SHADOW_DISCONTINUITY; }
+        bool isLightingLayout() const { return mode == SHADOW_DISCONTINUITY || mode == SCENE_RENDERING; }
+        bool isSceneRendering() const { return mode == SCENE_RENDERING; }
         bool isShadowDiscontinuity() const { return mode == SHADOW_DISCONTINUITY; }
         bool isDetectApertureOnly() const { return mode == REGION_VISIBILITY; }
 
@@ -321,7 +331,8 @@ namespace visilibDemo
             SECTION_DISPLAY,
             SECTION_SOLVER_TRACES,
             SECTION_ADVANCED,
-            SECTION_SOFT_SHADOW
+            SECTION_SOFT_SHADOW,
+            SECTION_SCENE_RENDERING
         };
         void resetSection(Section section);
 

@@ -88,6 +88,26 @@ namespace visilib
         /** @brief The largest absolute value of the coordinates of the occluders, as given by the caller*/
         double getExtent();
 
+        /** @brief Leave faces out of the occluders, until clearExcludedFaces (or the next call): the faces of a receiver,
+        which would block the lines that end on it.
+
+        An excluded face is absent for every reader of the faces: the silhouette extraction skips it, and its neighbours
+        see a border edge where they share an edge with it (their links to it are cut, and restored by
+        clearExcludedFaces). Its vertices stay in the bounding boxes of the occluders.
+
+        @param someFaces: the faces, as (geometry id, face index) pairs
+        */
+        void setExcludedFaces(const std::vector<std::pair<size_t, size_t>>& someFaces);
+
+        /** @brief Put back the faces left out by setExcludedFaces*/
+        void clearExcludedFaces();
+
+        /** @brief The faces left out, as (geometry id, face index) pairs*/
+        const std::vector<std::pair<size_t, size_t>>& getExcludedFaces() const
+        {
+            return mExcludedFaces;
+        }
+
         ~GeometryOccluderSet()
         {
             for (auto iter : mConnectedFacesCache)
@@ -153,7 +173,64 @@ namespace visilib
         MathIntegerGrid mGrid;                               /**< @brief The grid the vertices are snapped to*/
         std::vector<std::vector<float>> mSnappedVertices;    /**< @brief The snapped copies of the vertices, by occluder*/
         double mExtent = -1.0;                               /**< @brief The largest absolute coordinate, computed once*/
+
+        /** @brief A link of a face to an excluded neighbour, cut by setExcludedFaces*/
+        struct CutLink
+        {
+            size_t geometryId;  /**< @brief The mesh*/
+            size_t face;        /**< @brief The face whose link is cut*/
+            size_t edge;        /**< @brief Its edge shared with the excluded face*/
+            int neighbour;      /**< @brief The excluded face*/
+        };
+        std::vector<std::pair<size_t, size_t>> mExcludedFaces; /**< @brief The faces left out (see setExcludedFaces)*/
+        std::vector<CutLink> mCutLinks;                      /**< @brief The links cut, to restore*/
     };
+
+    inline void GeometryOccluderSet::setExcludedFaces(const std::vector<std::pair<size_t, size_t>>& someFaces)
+    {
+        clearExcludedFaces();
+        for (const auto& excluded : someFaces)
+        {
+            V_ASSERT(excluded.first < mOccluders.size() && excluded.second < mOccluders[excluded.first]->faceCount);
+            (*getOccluderConnectedFaces(excluded.first))[excluded.second].setExcluded(true);
+        }
+        mExcludedFaces = someFaces;
+        for (const auto& excluded : someFaces)
+        {
+            std::vector<SilhouetteMeshFace>& faces = *mConnectedFacesCache[excluded.first];
+            const SilhouetteMeshFace& face = faces[excluded.second];
+            for (size_t e = 0; e < face.getVertexCount(); e++)
+            {
+                const int n = face.getNeighbours(e);
+                if (n < 0 || faces[n].isExcluded())
+                {
+                    continue;
+                }
+                for (size_t k = 0; k < faces[n].getVertexCount(); k++)
+                {
+                    if (faces[n].getNeighbours(k) == int(excluded.second))
+                    {
+                        mCutLinks.push_back(CutLink{ excluded.first, size_t(n), k, int(excluded.second) });
+                        faces[n].setNeighbour(k, -1);
+                    }
+                }
+            }
+        }
+    }
+
+    inline void GeometryOccluderSet::clearExcludedFaces()
+    {
+        for (auto link = mCutLinks.rbegin(); link != mCutLinks.rend(); ++link)
+        {
+            (*mConnectedFacesCache[link->geometryId])[link->face].setNeighbour(link->edge, link->neighbour);
+        }
+        for (const auto& excluded : mExcludedFaces)
+        {
+            (*mConnectedFacesCache[excluded.first])[excluded.second].setExcluded(false);
+        }
+        mCutLinks.clear();
+        mExcludedFaces.clear();
+    }
 
     inline std::vector<SilhouetteMeshFace>* GeometryOccluderSet::getOccluderConnectedFaces(size_t geometryId)
     {

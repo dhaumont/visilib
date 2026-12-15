@@ -47,6 +47,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <thread>
 #include <iostream>
 #include <fstream>
+#include <filesystem>
 #define _USE_MATH_DEFINES
 #include <math.h>
 #include <stdio.h>
@@ -65,6 +66,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "demo_debug_visualisation_gl.h"
 #include "demo_helper.h"
 #include "demo_raytracer.h"
+#include "demo_scene_receivers.h"
+#include "demo_bake_file.h"
+#include "demo_scene_baker.h"
 #include "visibility_query_result.h"
 #include "visibility_split_tree.h"
 #include "math_gmp_float.h"
@@ -97,6 +101,7 @@ namespace visilibDemo
         {
             stopQuery(true);
             stopRender();
+            mBaker.stop();
         }
         bool init()
         {
@@ -125,6 +130,10 @@ namespace visilibDemo
             /* The query in progress reads the occluder set and writes to the debugger of its result, both rebuilt
             here: it is stopped first, and waited for (it ends at the next check of its solver). */
             stopQuery(true);
+            // the bake is of the former scene: stopped (what it wrote stays in its file)
+            mBaker.stop();
+            mBake = nullptr;
+            mBakeName.clear();
             srand(0);
 
             newQueryResult();
@@ -369,14 +378,202 @@ namespace visilibDemo
             return mWorker.joinable();
         }
 
+        /* The bake file of the current settings: the case file name, in the bake folder of the test cases. */
+        std::string getBakePath() const
+        {
+            std::string name = mDemoConfiguration.caseFileName();
+            const size_t dot = name.rfind(".json");
+            if (dot != std::string::npos)
+                name = name.substr(0, dot);
+            return DemoHelper::testCaseFolder() + "/bake/" + name + ".vbake";
+        }
+
+        /* The light of the scene rendering mode, as the bake queries take it: v0, over the ground v1 (no occluder set
+        read: the bake may be running). */
+        bool getSceneLightGeometry(visilib::VisibilityLightGeometry& aLight) const
+        {
+            auto toPoints = [](const std::vector<float>& someCoordinates)
+            {
+                std::vector<MathVector3d> points;
+                for (size_t i = 0; i + 2 < someCoordinates.size(); i += 3)
+                    points.push_back(MathVector3d(someCoordinates[i], someCoordinates[i + 1], someCoordinates[i + 2]));
+                return points;
+            };
+            const std::vector<MathVector3d> source = toPoints(v0), receiver = toPoints(v1);
+            if (source.empty() || receiver.size() < 3)
+                return false;
+            const VisibilityExactQueryConfiguration::LightType type = mDemoConfiguration.getLightType();
+            const visilib::VisibilityLightGeometry::Kind kind = type == VisibilityExactQueryConfiguration::POINT_LIGHT ? visilib::VisibilityLightGeometry::POINT
+                : type == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT ? visilib::VisibilityLightGeometry::DIRECTIONAL
+                : visilib::VisibilityLightGeometry::AREA;
+            aLight.reset(kind, source, receiver, visilib::VisibilityLightGeometry::getAxis(source, receiver));
+            return true;
+        }
+
+        /* The receivers of the current settings (the scene triangles grouped, and the ground) and their bake file, read
+        into mBake: created when missing and aCreate, or anew with aDiscard. aJob gets what the baker needs. False when
+        the bake cannot be run on these settings (the message says why). */
+        bool prepareBake(bool aCreate, bool aDiscard, DemoSceneBaker::Job& aJob)
+        {
+            const DemoConfiguration& c = mDemoConfiguration;
+            mBake = nullptr;
+            mBakeName.clear();
+            mBakeStale = false;
+            if (meshContainer == nullptr || v0.empty() || v1.empty())
+                return false;
+            if (c.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
+            {
+                /* The library takes the rays of a directional light along the line from its center to the receiver's:
+                another direction for each receiver. */
+                mBakeMessage = "the directional light is not available in the scene rendering mode yet (area and point lights only)";
+                return false;
+            }
+            DemoSceneTriangles triangles;
+            triangles.build(*meshContainer);
+            std::vector<DemoReceiverPatch> patches;
+            DemoReceiverGrouping::create(DemoReceiverGrouping::Type(c.sceneGrouping))->build(triangles, patches);
+            if (c.sceneGround)
+            {
+                std::vector<MathVector3d> ground;
+                for (size_t i = 0; i + 2 < v1.size(); i += 3)
+                    ground.push_back(MathVector3d(v1[i], v1[i + 1], v1[i + 2]));
+                DemoReceiverPatch patch;
+                if (DemoReceiverGrouping::makePatch(ground, patch))
+                {
+                    patch.ground = true;
+                    patch.oneSided = true;   // lit from above: the occluders stand on it
+                    patches.push_back(patch);
+                }
+            }
+            std::shared_ptr<DemoBakedScene> bake = std::make_shared<DemoBakedScene>();
+            bake->setPatches(std::move(patches), triangles.size(), 1);
+
+            aJob = DemoSceneBaker::Job();
+            aJob.light = v0;
+            aJob.config = DemoSceneBaker::makeConfiguration(makeQueryConfiguration());
+            aJob.hash = DemoSceneBaker::computeHash(triangles, *bake, aJob.light, aJob.config);
+            aJob.path = getBakePath();
+            aJob.maximumSeconds = c.sceneMaxSeconds;
+            aJob.retryFailed = mBakeRetryFailed;
+            aJob.triangles = std::make_shared<const DemoSceneTriangles>(triangles);
+
+            std::error_code error;
+            if (!aCreate && !std::filesystem::exists(aJob.path, error))
+            {
+                mBakeMessage = "not baked yet";
+                mBake = bake;
+                mBakeName = c.caseFileName();
+                return true;
+            }
+            const DemoBakeFile::OpenResult opened = DemoBakeFile::open(aJob.path, aJob.hash, *bake, aDiscard, mBakeMessage);
+            if (opened == DemoBakeFile::STALE || opened == DemoBakeFile::DAMAGED)
+            {
+                mBakeStale = true;
+                return false;
+            }
+            mBake = bake;
+            mBakeName = c.caseFileName();
+            return true;
+        }
+
+        /* Bake the receivers of the current settings, resuming from their file. */
+        void startBake(bool aDiscard)
+        {
+            if (mBaker.isRunning())
+                return;
+            DemoSceneBaker::Job job;
+            if (!prepareBake(true, aDiscard, job))
+                return;
+            mBaker.start(mBake, job);
+        }
+
+        /* The bake in progress, its counts, and what its file said. */
+        void drawBakeStatus()
+        {
+            const std::string name = mDemoConfiguration.caseFileName();
+            if (mBake == nullptr)
+            {
+                ImGui::TextDisabled("%s", mBakeMessage.empty() ? "bake: not loaded (Bake to start or resume, Compute to render)" : mBakeMessage.c_str());
+                return;
+            }
+            const DemoBakedScene::Counts counts = mBake->getCounts(0);
+            if (mBaker.isRunning())
+            {
+                char text[160];
+                const int patch = mBaker.getCurrentPatch();
+                if (patch >= 0)
+                    snprintf(text, sizeof(text), "%zu / %zu receiver sides, receiver %d for %.1f s", counts.getDone(), counts.total, patch, mBaker.getCurrentSeconds());
+                else
+                    snprintf(text, sizeof(text), "%zu / %zu receiver sides", counts.getDone(), counts.total);
+                ImGui::ProgressBar(counts.total > 0 ? float(counts.getDone()) / float(counts.total) : 0.0f, ImVec2(-FLT_MIN, 0), text);
+            }
+            ImGui::Text("%zu receivers, %zu / %zu sides baked (%zu trees, %zu unlit, %zu timed out, %zu failed), %.1f s of queries",
+                mBake->getPatches().size(), counts.getDone(), counts.total, counts.trees, counts.unlit, counts.timedOut, counts.failed, counts.seconds);
+            if (mBakeName != name)
+                ImGui::TextDisabled("the settings changed since: the bake shown is of the former ones");
+            else if (!mBakeMessage.empty())
+                ImGui::TextDisabled("%s", mBakeMessage.c_str());
+        }
+
+        /* The settings of the scene rendering mode, and its bake. */
+        void drawSceneRenderingSection()
+        {
+            DemoConfiguration& c = mDemoConfiguration;
+            if (!sectionHeader("Scene rendering", DemoConfiguration::SECTION_SCENE_RENDERING, true))
+                return;
+            ImGui::TextDisabled("one exact query per receiver, baked to disk, then ray traced (see complete_scene.md)");
+            const bool baking = mBaker.isRunning();
+            ImGui::BeginDisabled(baking);
+            const char* groupings[] = { DemoReceiverGrouping::typeName(DemoReceiverGrouping::PER_TRIANGLE), DemoReceiverGrouping::typeName(DemoReceiverGrouping::PLANAR_PATCHES) };
+            if (ImGui::Combo("Receivers", &c.sceneGrouping, groupings, IM_ARRAYSIZE(groupings)))
+                forceDisplay = true;
+            if (ImGui::Checkbox("Ground", &c.sceneGround))
+                forceDisplay = true;
+            if (ImGui::InputDouble("Max seconds per receiver", &c.sceneMaxSeconds, 1.0, 10.0, "%.1f"))
+                c.sceneMaxSeconds = std::max(0.0, c.sceneMaxSeconds);
+            ImGui::SameLine();
+            ImGui::TextDisabled("(0: none)");
+            ImGui::Checkbox("Retry the receivers timed out or failed", &mBakeRetryFailed);
+            ImGui::EndDisabled();
+            if (mBakeStale && !baking)
+            {
+                ImGui::TextWrapped("%s", mBakeMessage.c_str());
+                if (ImGui::Button("Discard the bake file and bake again"))
+                    startBake(true);
+            }
+            else if (!baking && mBake != nullptr && ImGui::Button("Discard bake"))
+            {
+                startBake(true);
+            }
+        }
+
         /* The soft shadow image: traced in a thread of its own from the split tree of the last complete exact shadow
         query, through the view as it was drawn last. The renderer holds copies of what it reads (the occluder
         triangles, the tree, the camera), so that the scene and the query can change while it runs. */
         void startRender()
         {
             const bool monteCarlo = mDemoConfiguration.display.softShadowMethod == DemoRayTracer::MONTE_CARLO;
+            const bool scene = mDemoConfiguration.isSceneRendering();
             visilib::VisibilityLightGeometry light;
-            if (isRendering() || !mHasCamera || meshContainer == nullptr || (monteCarlo ? !getLightGeometry(light) : mSplitTree == nullptr))
+            std::shared_ptr<const DemoBakedScene> bake;
+            if (scene)
+            {
+                if (isRendering() || !mHasCamera || meshContainer == nullptr || !getSceneLightGeometry(light))
+                    return;
+                if (!monteCarlo)
+                {
+                    // the bake of the current settings: the one in memory, or read from its file
+                    if (mBake == nullptr || mBakeName != mDemoConfiguration.caseFileName())
+                    {
+                        DemoSceneBaker::Job job;
+                        prepareBake(false, false, job);
+                    }
+                    if (mBake == nullptr)
+                        return;
+                    bake = std::make_shared<const DemoBakedScene>(*mBake);
+                }
+            }
+            else if (isRendering() || !mHasCamera || meshContainer == nullptr || (monteCarlo ? !getLightGeometry(light) : mSplitTree == nullptr))
                 return;
             std::vector<MathVector3d> triangles;
             for (size_t id : meshContainer->getGeometryIds())
@@ -399,7 +596,9 @@ namespace visilibDemo
             mRenderer = std::make_unique<DemoRayTracer>();
             mRenderer->setTriangles(std::move(triangles));
             mRenderer->setSupersampling(std::max(1, std::min(8, mDemoConfiguration.display.softShadowSupersampling)));
-            if (monteCarlo)
+            if (scene)
+                mRenderer->setScene(light, mDemoConfiguration.sceneGround, bake, mDemoConfiguration.display.softShadowSamples);
+            else if (monteCarlo)
                 mRenderer->setLight(light, mDemoConfiguration.display.softShadowSamples);
             else
                 mRenderer->setTree(mSplitTree);
@@ -489,8 +688,9 @@ namespace visilibDemo
             if (ImGui::Combo("Shading", &d.softShadowShading, shadings, IM_ARRAYSIZE(shadings)))
                 mImageDirty = true;
 
-            // Monte Carlo needs no query: only the light, the receiver and the occluders
-            const bool canRender = !isQueryRunning() && (monteCarlo || mSplitTree != nullptr);
+            // Monte Carlo needs no query: only the light, the receiver and the occluders; the scene mode renders its bake
+            const bool scene = mDemoConfiguration.isSceneRendering();
+            const bool canRender = !isQueryRunning() && (scene || monteCarlo || mSplitTree != nullptr);
             if (isRendering())
             {
                 if (ImGui::Button("Stop"))
@@ -519,7 +719,7 @@ namespace visilibDemo
                         : mDemoConfiguration.monteCarlo ? "(an exact solver is needed)" : "(compute a complete query first)");
                 }
             }
-            if (mSplitTree != nullptr)
+            if (mSplitTree != nullptr && !scene)
             {
                 const visilib::VisibilitySplitTree::Statistics t = mSplitTree->getStatistics();
                 ImGui::Text("Split tree: %zu nodes, depth %d", t.nodes, t.depth);
@@ -537,6 +737,8 @@ namespace visilibDemo
                         mRenderer->getSupersampling() * mRenderer->getSupersampling(), r.seconds, r.meanVisited);
                 if (r.undecidedPixels > 0)
                     ImGui::Text("%zu of %zu receiver pixels with undecided light", r.undecidedPixels, r.receiverPixels);
+                if (r.unresolvedPixels > 0)
+                    ImGui::Text("%zu pixels of receivers whose query timed out or failed (magenta)", r.unresolvedPixels);
             }
         }
 
@@ -713,11 +915,24 @@ namespace visilibDemo
                 }
             }
 
+            if (mBaker.poll())
+            {
+                const std::string error = mBaker.getError();
+                const DemoBakedScene::Counts counts = mBake != nullptr ? mBake->getCounts(0) : DemoBakedScene::Counts();
+                std::cout << "Bake: " << counts.getDone() << " of " << counts.total << " receivers" << (error.empty() ? "" : ", ") << error << std::endl;
+                if (!error.empty())
+                    mBakeMessage = error;
+            }
+
             if (mComputeRequested && !forceDisplay && !isQueryRunning())
             {
                 mComputeRequested = false;
                 mStale = false;
-                startQuery();
+                // the scene rendering mode computes its image: the bake is a button of its own
+                if (mDemoConfiguration.isSceneRendering())
+                    startRender();
+                else
+                    startQuery();
             }
 #ifdef USE_GLUT
             glutPostRedisplay();
@@ -1083,8 +1298,32 @@ namespace visilibDemo
             const float available = ImGui::GetContentRegionAvail().x;
             mComputeLeftWidth = std::max(120.0f, std::min(available - 60.0f, mComputeLeftWidth));
             ImGui::BeginChild("computeLeft", ImVec2(mComputeLeftWidth, 0));
+            // the scene rendering mode: Bake (or Stop), then Compute, which renders the image
+            if (mDemoConfiguration.isSceneRendering())
+            {
+                const float half = 0.5f * (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x);
+                if (mBaker.isRunning())
+                {
+                    if (ImGui::Button("Stop bake##bake", ImVec2(half, 0)))
+                        mBaker.requestStop();
+                }
+                else if (ImGui::Button("Bake##bake", ImVec2(half, 0)))
+                {
+                    startBake(false);
+                }
+                ImGui::SameLine();
+                if (isRendering())
+                {
+                    if (ImGui::Button("Stop##render", ImVec2(-FLT_MIN, 0)))
+                        stopRender();
+                }
+                else if (ImGui::Button("Compute##compute", ImVec2(-FLT_MIN, 0)))
+                {
+                    requestCompute();
+                }
+            }
             // one button: Compute, or Interrupt while a query runs
-            if (isQueryRunning())
+            else if (isQueryRunning())
             {
                 if (ImGui::Button("Interrupt##compute", ImVec2(-FLT_MIN, 0)))
                 {
@@ -1098,7 +1337,10 @@ namespace visilibDemo
                 requestCompute();
             }
             drawModeChoice();
-            drawStatus();
+            if (mDemoConfiguration.isSceneRendering())
+                drawBakeStatus();
+            else
+                drawStatus();
             if (!mStatusMessage.empty())
                 ImGui::TextWrapped("%s", mStatusMessage.c_str());
             ImGui::EndChild();
@@ -1139,6 +1381,8 @@ namespace visilibDemo
             bool modeChanged = ImGui::RadioButton("From-region visibility", &mode, DemoConfiguration::REGION_VISIBILITY);
             ImGui::SameLine();
             modeChanged |= ImGui::RadioButton("Shadow discontinuity", &mode, DemoConfiguration::SHADOW_DISCONTINUITY);
+            ImGui::SameLine();
+            modeChanged |= ImGui::RadioButton("Scene rendering", &mode, DemoConfiguration::SCENE_RENDERING);
             if (modeChanged && mode != int(c.mode))
             {
                 c.setMode(DemoConfiguration::Mode(mode));
@@ -1232,7 +1476,7 @@ namespace visilibDemo
                 changed |= rotationSlider("Rotation Y##occluders", c.occluderRotationY);
                 changed |= rotationSlider("Rotation Z##occluders", c.occluderRotationZ);
                 // the shadow mode sets the occluders on the ground: they can be raised, not lowered under it
-                if (c.isShadowDiscontinuity())
+                if (c.isLightingLayout())
                     changed |= ImGui::SliderFloat("Height##occluders", &c.occluderHeight, 0.0f, 3.0f);
                 if (changed)
                 {
@@ -1444,8 +1688,8 @@ namespace visilibDemo
             if (!sectionHeader("Advanced", DemoConfiguration::SECTION_ADVANCED, false, true))
                 return;
 
-            // the solver choice belongs to the shadow mode; the region mode runs the aperture finder
-            if (c.isShadowDiscontinuity())
+            // the solver choice belongs to the lighting layout; the region mode runs the aperture finder
+            if (c.isLightingLayout())
             {
                 ImGui::BeginDisabled(c.monteCarlo);
                 const char* solver_items[] = { "Aperture finder", "Sequential" };
@@ -1667,12 +1911,14 @@ namespace visilibDemo
                 ImGui::BeginChild("settings", ImVec2(0, 0));
                 drawMode();
                 drawSceneSection();
-                if (mDemoConfiguration.isShadowDiscontinuity())
+                if (mDemoConfiguration.isLightingLayout())
                     drawQueryLight();
                 else
                     drawQueryPolygons();
+                if (mDemoConfiguration.isSceneRendering())
+                    drawSceneRenderingSection();
                 drawDisplaySection();
-                if (mDemoConfiguration.isShadowDiscontinuity())
+                if (mDemoConfiguration.isLightingLayout())
                     drawSoftShadowSection();
                 drawAdvancedSection();
 
@@ -1752,6 +1998,53 @@ namespace visilibDemo
             // the worker adds to the debug data as it goes: it is read under its lock
             std::lock_guard<std::mutex> myLock(getDebugger()->getMutex());
             DemoDebugVisualisationGl::display(getDebugger(), *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces);
+            if (mDemoConfiguration.isSceneRendering())
+                drawBakeOverlay();
+        }
+
+        /* The scene rendering mode: the receivers over the scene, by what the bake found (green: a tree, blue: unlit,
+        magenta: timed out or failed, none: pending), and the receiver of the query in progress in yellow. */
+        void drawBakeOverlay()
+        {
+#ifdef USE_GLUT
+            if (mBake == nullptr)
+                return;
+            const int current = mBaker.isRunning() ? mBaker.getCurrentPatch() : -1;
+            const std::vector<DemoReceiverPatch>& patches = mBake->getPatches();
+            glPushAttrib(GL_ENABLE_BIT | GL_POLYGON_BIT | GL_DEPTH_BUFFER_BIT | GL_CURRENT_BIT | GL_LINE_BIT);
+            glDisable(GL_LIGHTING);
+            glDisable(GL_CULL_FACE);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(-1.0f, -2.0f);
+            glDepthMask(GL_FALSE);
+            for (size_t p = 0; p < patches.size(); p++)
+            {
+                // the side most baked: a tree on either side shows as a tree
+                const DemoBakeStatus front = mBake->getEntry(0, p, DemoBakedScene::FRONT).status;
+                const DemoBakeStatus back = mBake->getEntry(0, p, DemoBakedScene::BACK).status;
+                const DemoBakeStatus status = front == DemoBakeStatus::TREE || back == DemoBakeStatus::TREE ? DemoBakeStatus::TREE
+                    : front == DemoBakeStatus::PENDING || back == DemoBakeStatus::PENDING ? DemoBakeStatus::PENDING
+                    : front == DemoBakeStatus::UNLIT && back == DemoBakeStatus::UNLIT ? DemoBakeStatus::UNLIT : DemoBakeStatus::FAILED;
+                if (int(p) == current)
+                    glColor4f(1.0f, 0.9f, 0.1f, 0.8f);
+                else if (status == DemoBakeStatus::TREE)
+                    glColor4f(0.2f, 0.8f, 0.3f, 0.3f);
+                else if (status == DemoBakeStatus::UNLIT)
+                    glColor4f(0.2f, 0.3f, 0.8f, 0.3f);
+                else if (status == DemoBakeStatus::TIMED_OUT || status == DemoBakeStatus::FAILED)
+                    glColor4f(0.85f, 0.2f, 0.75f, 0.6f);
+                else
+                    continue;
+                glBegin(GL_POLYGON);
+                for (const MathVector3d& v : patches[p].polygon)
+                    glVertex3d(v.x, v.y, v.z);
+                glEnd();
+            }
+            glDepthMask(GL_TRUE);
+            glPopAttrib();
+#endif
         }
 
         void displaySettings()
@@ -1985,6 +2278,13 @@ namespace visilibDemo
         int mImageWidth = 0, mImageHeight = 0; // the size of the texture
         bool mImageDirty = false;             // the texture is to be composed again
         bool mShowImage = false;              // the image window is open
+
+        DemoSceneBaker mBaker;                // the bake of the scene rendering mode, in a thread of its own
+        std::shared_ptr<DemoBakedScene> mBake; // the receivers and the bake of mBakeName (null when none is loaded)
+        std::string mBakeName;                // the case file name of the settings mBake is of
+        std::string mBakeMessage;             // what the bake file said when opened
+        bool mBakeStale = false;              // the bake file is of other settings (or damaged): it can be discarded
+        bool mBakeRetryFailed = false;        // a resumed bake queries again the receivers timed out or failed
 
         DemoConfiguration mDemoConfiguration;
         bool forceDisplay = true;

@@ -230,6 +230,11 @@ namespace visilib
         {
             if (processed[faceIndex])
                 continue;
+            if (meshFaces[faceIndex].isExcluded())
+            {
+                processed[faceIndex] = true; // left out of the occluders: a receiver face (its neighbours' links to it are cut)
+                continue;
+            }
 
             std::stack<int> stack;
             stack.push((int)faceIndex);

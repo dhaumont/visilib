@@ -1,0 +1,363 @@
+/*
+Visilib, an open source library for exact visibility computation.
+Copyright(C) 2020 by Denis Haumont
+
+This file is part of Visilib.
+
+Visilib is free software : you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Visilib is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Visilib. If not, see <http://www.gnu.org/licenses/>
+*/
+
+/* The scene rendering mode of the demo (see complete_scene.md): the grouping of the scene triangles into receivers, the
+bake of their split trees, its file, and the resume of an interrupted bake. */
+
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "../demo/demo_helper.h"
+#include "../demo/demo_scene_receivers.h"
+#include "../demo/demo_bake_file.h"
+#include "../demo/demo_scene_baker.h"
+#include "test_definition.h"
+#include "math_line_halfspace.h"
+
+using namespace visilib;
+using namespace visilibDemo;
+
+namespace
+{
+#define SCENE_CHECK(condition) if (!(condition)) { errorMessage = std::string("line ") + std::to_string(__LINE__) + ": " #condition; return false; }
+
+    /* A box between two corners, its triangles facing out (as in test_solvers.cpp). */
+    HelperTriangleMesh* createSceneBox(float x0, float y0, float z0, float x1, float y1, float z1)
+    {
+        const std::vector<float> vertices = { x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1 };
+        const std::vector<int> triangles = { 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 0, 4, 7, 0, 7, 3 };
+        return new HelperTriangleMesh(vertices, triangles);
+    }
+
+    /* Every triangle in exactly one patch; each patch convex, counterclockwise about its normal, its triangles in its
+    plane, facing its way, and inside it. */
+    bool checkPatches(const DemoSceneTriangles& someTriangles, const std::vector<DemoReceiverPatch>& somePatches, std::string& errorMessage)
+    {
+        std::vector<int> owner(someTriangles.size(), -1);
+        // the grouping joins faces in a plane to a share of the scene size (float input): the checks use that scale
+        MathVector3d lower(1e30, 1e30, 1e30), upper(-1e30, -1e30, -1e30);
+        for (const DemoSceneTriangle& t : someTriangles.getTriangles())
+        {
+            for (const MathVector3d& v : t.vertices)
+            {
+                lower = MathVector3d(std::min(lower.x, v.x), std::min(lower.y, v.y), std::min(lower.z, v.z));
+                upper = MathVector3d(std::max(upper.x, v.x), std::max(upper.y, v.y), std::max(upper.z, v.z));
+            }
+        }
+        const double sceneSize = (upper - lower).getNorm();
+        for (size_t p = 0; p < somePatches.size(); p++)
+        {
+            const DemoReceiverPatch& patch = somePatches[p];
+            const std::vector<MathVector3d>& polygon = patch.polygon;
+            SCENE_CHECK(polygon.size() >= 3 && std::fabs(patch.normal.getNorm() - 1.0) < 1e-9);
+            double size = 0.0;
+            for (size_t i = 0; i < polygon.size(); i++)
+                size = std::max(size, (polygon[(i + 1) % polygon.size()] - polygon[i]).getNorm());
+            for (size_t i = 0; i < polygon.size(); i++)
+            {
+                const MathVector3d& a = polygon[i];
+                const MathVector3d& b = polygon[(i + 1) % polygon.size()];
+                const MathVector3d& c = polygon[(i + 2) % polygon.size()];
+                SCENE_CHECK(MathVector3d::cross(b - a, c - b).dot(patch.normal) > 0.0);
+            }
+            for (size_t t : patch.triangles)
+            {
+                SCENE_CHECK(t < someTriangles.size() && owner[t] == -1);
+                owner[t] = int(p);
+                const DemoSceneTriangle& triangle = someTriangles[t];
+                SCENE_CHECK(triangle.getAreaNormal().dot(patch.normal) > 0.0);
+                for (const MathVector3d& v : triangle.vertices)
+                {
+                    SCENE_CHECK(std::fabs((v - polygon[0]).dot(patch.normal)) < 1e-5 * std::max(size, sceneSize));
+                    for (size_t i = 0; i < polygon.size(); i++)
+                    {
+                        const MathVector3d& a = polygon[i];
+                        const MathVector3d& b = polygon[(i + 1) % polygon.size()];
+                        SCENE_CHECK(MathVector3d::cross(b - a, v - a).dot(patch.normal) > -1e-5 * size * std::max(size, sceneSize));
+                    }
+                }
+            }
+        }
+        for (size_t t = 0; t < someTriangles.size(); t++)
+        {
+            const double area = 0.5 * someTriangles[t].getAreaNormal().getNorm();
+            SCENE_CHECK(owner[t] >= 0 || !(area > 1e-12));
+        }
+        return true;
+    }
+
+    bool checkGroupings(std::string& errorMessage)
+    {
+        /* The noisy scenes take their noise from rand(): several seeds, so that the test does not depend on the tests
+        run before it. */
+        for (unsigned seed = 1; seed <= 8; seed++)
+        for (DemoConfiguration::SCENE_TYPE scene : { DemoConfiguration::SIMPLE_CUBE, DemoConfiguration::NOISY_CUBE, DemoConfiguration::CUBES_AND_GRID, DemoConfiguration::NOISY_SPHERE })
+        {
+            if (seed > 1 && scene != DemoConfiguration::NOISY_CUBE && scene != DemoConfiguration::NOISY_SPHERE)
+                continue;
+            DemoConfiguration configuration = DemoConfiguration::defaultsFor(DemoConfiguration::SCENE_RENDERING);
+            configuration.sceneIndex = scene;
+            srand(seed);
+            HelperTriangleMeshContainer* container = DemoHelper::createLightingScene(configuration);
+            DemoSceneTriangles triangles;
+            triangles.build(*container);
+            size_t counts[2] = { 0, 0 };
+            for (int type = 0; type < 2; type++)
+            {
+                std::vector<DemoReceiverPatch> patches;
+                DemoReceiverGrouping::create(DemoReceiverGrouping::Type(type))->build(triangles, patches);
+                counts[type] = patches.size();
+                if (!checkPatches(triangles, patches, errorMessage))
+                {
+                    errorMessage = std::string(DemoConfiguration::sceneName(scene)) + " (seed " + std::to_string(seed) + "), " + DemoReceiverGrouping::typeName(DemoReceiverGrouping::Type(type)) + ": " + errorMessage;
+                    delete container;
+                    return false;
+                }
+            }
+            if (seed == 1)
+                std::cout << "    " << DemoConfiguration::sceneName(scene) << ": " << triangles.size() << " triangles, " << counts[1] << " planar patches" << std::endl;
+            delete container;
+            /* The simple cube is subdivided once: each face is two triangles cut in four, the vertices of the middle of
+            the diagonal not shared (the two halves of a face are not adjacent, for the occluder set either). */
+            if (scene == DemoConfiguration::SIMPLE_CUBE && (triangles.size() != 48 || counts[0] != 48 || counts[1] != 12))
+            {
+                errorMessage = "the simple cube: 48 triangles in 48 patches, and in 12 planar patches";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /* The bake of the boxes of the exclusion test: a unit cube, a small box above it, a square area light above both. */
+    struct BakeScene
+    {
+        HelperTriangleMeshContainer* container = nullptr;
+        DemoSceneTriangles triangles;
+        std::vector<DemoReceiverPatch> patches;
+        DemoSceneBaker::Job job;
+
+        BakeScene(const std::string& aPath)
+        {
+            container = new HelperTriangleMeshContainer();
+            container->add(createSceneBox(0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f));
+            container->add(createSceneBox(0.4f, 0.35f, 1.3f, 0.6f, 0.55f, 1.4f));
+            triangles.build(*container);
+            DemoPlanarPatchGrouping().build(triangles, patches);
+            job.path = aPath;
+            job.light = { 0.2f, 0.2f, 2.0f, 0.2f, 0.8f, 2.0f, 0.8f, 0.8f, 2.0f, 0.8f, 0.2f, 2.0f };
+            VisibilityExactQueryConfiguration config;
+            config.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
+            job.config = DemoSceneBaker::makeConfiguration(config);
+            job.triangles = std::make_shared<const DemoSceneTriangles>(triangles);
+        }
+        ~BakeScene()
+        {
+            delete container;
+        }
+
+        /* The receivers, read from the bake file (created when missing). */
+        std::shared_ptr<DemoBakedScene> open(DemoBakeFile::OpenResult& aResult, bool aDiscard = false)
+        {
+            std::shared_ptr<DemoBakedScene> scene = std::make_shared<DemoBakedScene>();
+            scene->setPatches(patches, triangles.size(), 1);
+            job.hash = DemoSceneBaker::computeHash(triangles, *scene, job.light, job.config);
+            std::string message;
+            aResult = DemoBakeFile::open(job.path, job.hash, *scene, aDiscard, message);
+            return scene;
+        }
+
+        /* Bake, stopped once aRecords receivers are written (0: all), or at once with anAbort (the query in progress
+        dropped). */
+        void bake(std::shared_ptr<DemoBakedScene> aScene, size_t aRecords, bool anAbort = false)
+        {
+            DemoSceneBaker baker;
+            DemoSceneBaker::Job limited = job;
+            limited.maximumRecords = aRecords;
+            baker.start(aScene, limited);
+            if (anAbort)
+                baker.requestStop();
+            while (baker.isRunning())
+            {
+                baker.poll();
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }
+    };
+
+    /* The light of a patch at the centroids of its triangles and a few points of each, through its tree. */
+    std::vector<double> sampleLighting(const DemoBakedScene& aScene, const DemoSceneTriangles& someTriangles)
+    {
+        std::vector<double> values;
+        for (size_t p = 0; p < aScene.getPatches().size(); p++)
+        {
+            for (size_t side = 0; side < DemoBakedScene::SIDE_COUNT; side++)
+            {
+                const DemoBakeEntry entry = aScene.getEntry(0, p, side);
+                values.push_back(double(int(entry.status)));
+                if (entry.status != DemoBakeStatus::TREE)
+                    continue;
+                const MathVector3d normal = aScene.getPatches()[p].normal * (side == DemoBakedScene::BACK ? -1.0 : 1.0);
+                for (size_t t : aScene.getPatches()[p].triangles)
+                {
+                    const DemoSceneTriangle& triangle = someTriangles[t];
+                    for (const MathVector3d& weights : { MathVector3d(1, 1, 1) * (1.0 / 3.0), MathVector3d(0.6, 0.2, 0.2), MathVector3d(0.1, 0.1, 0.8) })
+                    {
+                        const MathVector3d x = triangle.vertices[0] * weights.x + triangle.vertices[1] * weights.y + triangle.vertices[2] * weights.z;
+                        const VisibilitySplitTree::Lighting lighting = entry.tree->light(x, normal);
+                        values.push_back(lighting.visible);
+                        values.push_back(lighting.undecided);
+                    }
+                }
+            }
+        }
+        return values;
+    }
+
+    bool checkBake(std::string& errorMessage)
+    {
+        const std::string folder = (std::filesystem::temp_directory_path() / "visilib_scene_bake_test").string();
+        std::filesystem::create_directories(folder);
+        const std::string whole = folder + "/whole.vbake", resumed = folder + "/resumed.vbake";
+        std::filesystem::remove(whole);
+        std::filesystem::remove(resumed);
+
+        // in one go
+        BakeScene a(whole);
+        DemoBakeFile::OpenResult opened;
+        std::shared_ptr<DemoBakedScene> sceneA = a.open(opened);
+        SCENE_CHECK(opened == DemoBakeFile::CREATED);
+        const auto start = std::chrono::steady_clock::now();
+        a.bake(sceneA, 0);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        const DemoBakedScene::Counts counts = sceneA->getCounts(0);
+        std::cout << "    bake: " << counts.total << " receivers, " << counts.trees << " trees, " << counts.unlit << " unlit, " << counts.timedOut
+                  << " timed out, " << counts.failed << " failed, in " << seconds << " s" << std::endl;
+        // 12 patches, two sides each: the boxes are closed and wound outward, their backs are unlit
+        SCENE_CHECK(counts.total == 24 && counts.getDone() == 24 && counts.timedOut == 0 && counts.failed == 0 && counts.unlit >= 17 && counts.trees >= 2);
+
+        /* Exact: the top face of the cube is lit as a free quad at its place under the small box (the cube below it,
+        behind the receiver, blocks no segment from the light). */
+        {
+            int top = -1;
+            for (size_t p = 0; p < sceneA->getPatches().size(); p++)
+            {
+                const DemoReceiverPatch& patch = sceneA->getPatches()[p];
+                if (patch.normal.z > 0.999 && std::fabs(patch.polygon[0].z - 1.0) < 1e-6)
+                    top = int(p);
+            }
+            SCENE_CHECK(top >= 0 && sceneA->getEntry(0, size_t(top), DemoBakedScene::FRONT).status == DemoBakeStatus::TREE);
+            HelperTriangleMeshContainer alone;
+            alone.add(createSceneBox(0.4f, 0.35f, 1.3f, 0.6f, 0.55f, 1.4f));
+            GeometryOccluderSet* aloneSet = DemoHelper::createOccluderSet(&alone);
+            const std::vector<float> quad = { 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f };
+            VisibilityQueryResult result;
+            visilib::computeVisibility(aloneSet, &a.job.light[0], 4, &quad[0], 4, a.job.config, result);
+            delete aloneSet;
+            std::shared_ptr<const VisibilitySplitTree> free = result.getSplitTree();
+            SCENE_CHECK(free != nullptr && free->isValid());
+            const VisibilitySplitTree& tree = *sceneA->getEntry(0, size_t(top), DemoBakedScene::FRONT).tree;
+            double largest = 0.0, lit = 0.0;
+            size_t penumbra = 0;
+            for (int i = 0; i <= 20; i++)
+            {
+                for (int j = 0; j <= 20; j++)
+                {
+                    const MathVector3d x(0.025 + 0.0475 * i, 0.025 + 0.0475 * j, 1.0);
+                    const VisibilitySplitTree::Lighting baked = tree.light(x, MathVector3d(0, 0, 1));
+                    const VisibilitySplitTree::Lighting expected = free->light(x, MathVector3d(0, 0, 1));
+                    largest = std::max(largest, std::fabs(baked.visible - expected.visible) + std::fabs(baked.undecided - expected.undecided));
+                    lit += baked.visible;
+                    if (baked.visible > 1e-6 && baked.visible < baked.unoccluded - 1e-6)
+                        penumbra++;
+                }
+            }
+            std::cout << "    the top of the cube against a free quad: largest difference " << largest << ", " << penumbra << " of 441 points in the penumbra" << std::endl;
+            SCENE_CHECK(largest < 1e-9 && lit > 0.0 && penumbra > 20);
+        }
+
+        // stopped three times, resumed from the file each time
+        BakeScene b(resumed);
+        std::shared_ptr<DemoBakedScene> sceneB = b.open(opened);
+        SCENE_CHECK(opened == DemoBakeFile::CREATED);
+        size_t stops = 0, done = 0;
+        for (size_t records : { size_t(2), size_t(3), size_t(3) })
+        {
+            b.bake(sceneB, records);
+            stops++;
+            done += records;
+            sceneB = b.open(opened);
+            SCENE_CHECK(opened == DemoBakeFile::RESUMED && sceneB->getCounts(0).getDone() == done);
+        }
+        // stopped at once: what was written stays readable
+        b.bake(sceneB, 0, true);
+        sceneB = b.open(opened);
+        SCENE_CHECK(opened == DemoBakeFile::RESUMED && sceneB->getCounts(0).getDone() >= done);
+        stops++;
+        b.bake(sceneB, 0);
+        SCENE_CHECK(sceneB->getCounts(0).getDone() == 24);
+
+        // the same trees: the same light at the same points
+        const std::vector<double> lightA = sampleLighting(*sceneA, a.triangles), lightB = sampleLighting(*sceneB, b.triangles);
+        SCENE_CHECK(lightA.size() == lightB.size());
+        double largest = 0.0;
+        for (size_t i = 0; i < lightA.size(); i++)
+            largest = std::max(largest, std::fabs(lightA[i] - lightB[i]));
+        SCENE_CHECK(largest == 0.0);
+
+        // read back from the file: the same again
+        std::shared_ptr<DemoBakedScene> reread = a.open(opened);
+        SCENE_CHECK(opened == DemoBakeFile::RESUMED);
+        const std::vector<double> lightC = sampleLighting(*reread, a.triangles);
+        SCENE_CHECK(lightC == lightA);
+
+        // a record cut in the middle: read up to the last good one, and the file cut there
+        const uintmax_t size = std::filesystem::file_size(whole);
+        std::filesystem::resize_file(whole, size - 7);
+        std::shared_ptr<DemoBakedScene> cut = a.open(opened);
+        SCENE_CHECK(opened == DemoBakeFile::RESUMED && cut->getCounts(0).getDone() == 23 && std::filesystem::file_size(whole) < size - 7);
+        a.bake(cut, 0);
+        SCENE_CHECK(cut->getCounts(0).getDone() == 24 && sampleLighting(*cut, a.triangles) == lightA);
+
+        // other settings: the file is stale, and left as it is
+        const uintmax_t before = std::filesystem::file_size(whole);
+        a.job.light[2] = 2.5f;
+        std::shared_ptr<DemoBakedScene> stale = a.open(opened);
+        SCENE_CHECK(opened == DemoBakeFile::STALE && std::filesystem::file_size(whole) == before);
+        std::shared_ptr<DemoBakedScene> discarded = a.open(opened, true);
+        SCENE_CHECK(opened == DemoBakeFile::CREATED && discarded->getCounts(0).getDone() == 0);
+
+        std::cout << "    resumed after " << stops << " stops: the same " << lightA.size() << " values" << std::endl;
+        std::filesystem::remove_all(folder);
+        return true;
+    }
+#undef SCENE_CHECK
+}
+
+bool SceneBakeTest(std::string& errorMessage)
+{
+    return checkGroupings(errorMessage) && checkBake(errorMessage);
+}

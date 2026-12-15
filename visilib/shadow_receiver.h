@@ -78,6 +78,10 @@ namespace visilib
             {
                 for (const SilhouetteMeshFace& face : *aScene->getOccluderConnectedFaces(i))
                 {
+                    if (face.isExcluded())
+                    {
+                        continue;
+                    }
                     for (size_t k = 0; k < face.getVertexCount(); k++)
                     {
                         const MathVector3d v = convert<MathVector3d>(face.getVertex(k));

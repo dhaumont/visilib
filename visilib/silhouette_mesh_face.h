@@ -47,6 +47,7 @@ namespace visilib
             mNeighbours = other.mNeighbours;
 
             mFaceIndex = other.mFaceIndex;
+            mExcluded = other.mExcluded;
         }
 
         ~SilhouetteMeshFace()
@@ -117,6 +118,19 @@ namespace visilib
             mFaceIndex = aFace;
         }
 
+        /** @brief Whether the face is left out of the occluders (see GeometryOccluderSet::setExcludedFaces)*/
+        bool isExcluded() const
+        {
+            return mExcluded;
+        }
+
+        /** @brief Leave the face out of the occluders, or put it back (GeometryOccluderSet::setExcludedFaces does it, and
+        cuts the links of its neighbours to it)*/
+        void setExcluded(bool anExcluded)
+        {
+            mExcluded = anExcluded;
+        }
+
         /** @brief Return a 2D segment joining the two vertices of an edge  */
 
         MathVector2i getEdge(size_t i) const
@@ -128,5 +142,6 @@ namespace visilib
         std::vector<MathVector3f*> mVertices;
         std::vector<int> mNeighbours;
         size_t mFaceIndex;
+        bool mExcluded = false;     /**< @brief Left out of the occluders: a receiver face of the query*/
     };
 }

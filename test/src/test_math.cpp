@@ -18,6 +18,7 @@ You should have received a copy of the GNU General Public License
 along with Visilib. If not, see <http://www.gnu.org/licenses/>
 */
 
+#include <sstream>
 #include <string>
 #include <iostream>
 #include <cmath>
@@ -2288,6 +2289,54 @@ bool MathSplitTreeTest(std::string&)
 	std::cout << "  one triangle: largest error of the visible form factor " << largest << ", " << penumbra << " of 441 points in the penumbra" << std::endl;
 	TREE_CHECK(largest < 1e-9);
 	TREE_CHECK(penumbra > 20);
+
+	// written and read back: the same lighting everywhere, for every kind of light; a truncated stream is refused
+	for (Tree::Kind kind : { Tree::AREA, Tree::POINT, Tree::DIRECTIONAL })
+	{
+		Tree original;
+		original.reset(kind, source, receiver, MathVector3d(0.1, 0.2, -1));
+		std::vector<std::pair<int, int>> leaves{ std::make_pair(0, 0) };
+		for (int e = 0; e < 3; e++)
+		{
+			std::vector<std::pair<int, int>> next;
+			for (const auto& node : leaves)
+			{
+				const std::pair<int, int> children = original.split(node.first, D[e], L[e], triangle[e], triangle[(e + 1) % 3], size_t(e + 1));
+				next.push_back(std::make_pair(children.first, node.second));
+				next.push_back(std::make_pair(children.second, node.second | (1 << e)));
+			}
+			leaves = next;
+		}
+		for (const auto& leaf : leaves)
+		{
+			original.setStatus(leaf.first, leaf.second == blockedBits ? Tree::HIDDEN : (leaf.second == 0 ? Tree::UNDECIDED : Tree::VISIBLE));
+		}
+		original.finish(true);
+		std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
+		original.write(stream);
+		const std::string bytes = stream.str();
+		Tree copy;
+		TREE_CHECK(copy.read(stream));
+		TREE_CHECK(copy.isValid() && copy.getKind() == kind && copy.getNodes().size() == original.getNodes().size());
+		TREE_CHECK(copy.getLight().getAxis() == original.getLight().getAxis() && copy.getLight().getPoint() == original.getLight().getPoint());
+		for (int i = 0; i <= 30; i++)
+		{
+			for (int j = 0; j <= 30; j++)
+			{
+				const MathVector3d x(-1.9 + 0.126 * i, -1.9 + 0.126 * j, 0.0);
+				const Tree::Lighting a = original.light(x, up);
+				const Tree::Lighting b = copy.light(x, up);
+				TREE_CHECK(a.visible == b.visible && a.undecided == b.undecided && a.unoccluded == b.unoccluded && a.visited == b.visited);
+			}
+		}
+		std::stringstream truncated(bytes.substr(0, bytes.size() - 5), std::ios::in | std::ios::binary);
+		Tree broken;
+		TREE_CHECK(!broken.read(truncated) && !broken.isValid() && broken.getNodes().empty());
+		std::string otherVersion = bytes;
+		otherVersion[0] = char(otherVersion[0] + 1);
+		std::stringstream versioned(otherVersion, std::ios::in | std::ios::binary);
+		TREE_CHECK(!broken.read(versioned));
+	}
 
 	// a pruned split makes a leaf again
 	Tree small;

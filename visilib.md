@@ -388,6 +388,46 @@ ranges (section 1.1).
   render_check): triangle mean |diff| 0.0033 / 0.0012 / 0.00045 at 16 / 64 / 256 samples (1/√N), hand 0.014 /
   0.0053 / 0.0020, occlusion fusion SEQ tree 0.012 / 0.0045 / 0.0017 (max 0.032, means 0.23256 vs 0.23255).
 
+### 7.3 Scene rendering (demo mode, `complete_scene.md`)
+
+Exact direct light on every polygon of the scene of the lighting layout: one exact query per receiver side, baked to
+disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake / Stop bake and Compute (the image).
+- **Receivers** (`demo/demo_scene_receivers.*`): `DemoSceneTriangles` gives the triangles one global order (mesh by
+  mesh, face by face; bake, file and renderer all use it) and tells closed, outward-wound meshes (one-sided).
+  `DemoReceiverGrouping`: per triangle, or planar patches (edge-adjacent by vertex index, same plane and side to a
+  relative 1e-6 since the scene is turned in floats, grown greedily while the 2D hull keeps the summed area). A
+  query's receiver must be one convex planar polygon holding its triangles: the hull. The ground (the receiver
+  polygon of the layout) is one more patch, optional. `DemoReceiverPatch::kind` (EXACT only) is where a proxy plane
+  for silhouettes would plug in.
+- **Two sides**: the query clips the light and the receiver to the front of each other, so the receiver polygon must
+  face the light, and a light the patch plane cuts lights each side by its own part. Each side is its own query
+  (`DemoBakedScene::Side`); a side the light is wholly behind, or the back of a one-sided patch, is UNLIT without a
+  query.
+- **The query decides on lines, not segments**: the shaft of the silhouette extraction has no caps at the planes of
+  the light and the receiver (`GeometryConvexHullBuilder` keeps only the vertex-edge planes), and the line tests do
+  not look at the order along the line. A face crossed beyond the receiver (the rest of the object the receiver lies
+  on) or behind the light blocks the line. Harmless in the other modes (nothing lies there); here every receiver has
+  its object behind it. `DemoSceneBaker::clipOccluders` builds, per query, the occluders clipped to the slab between
+  the receiver plane and the light plane (a point light: the plane through it parallel to the receiver), cut vertices
+  shared per mesh edge; the receiver's own faces lie on its plane and go with the rest. Exact: the segments lie in the
+  slab.
+- `GeometryOccluderSet::setExcludedFaces` / `clearExcludedFaces` (library): leaves faces out of the occluders (their
+  neighbours' links to them cut, restored after; the silhouette extraction, the large occluders and the enlarged
+  receiver skip them). Not needed by the bake since the clipping, kept and tested (`SolverExcludedFacesTest`).
+- **Bake** (`demo/demo_scene_baker.*`): a worker thread; LIGHTING post-processing only, exact solver, no early stop,
+  optional budget per receiver (TIMED_OUT); Stop drops the query in progress. Directional light not supported: the
+  library takes its axis from the light center to each receiver's center.
+- **File** (`demo/demo_bake_file.*`, `<test cases>/bake/<case name>.vbake`): header VBAK, version 2, FNV-1a hash of the
+  triangles, patches, light and query settings, the patch table; then appended records (patch, light, side, status,
+  seconds, tree via `VisibilitySplitTree::write`), flushed one by one. A truncated last record is cut off on open; a
+  hash mismatch is STALE (the UI offers to discard). Resume = open + bake the pending sides.
+- **Render** (`DemoRayTracer::setScene`): every triangle and the ground; the side the view ray meets picks the tree;
+  the light is clipped to the front of that side (the polygon form factor has no horizon). Pending: flat shading;
+  timed out / failed: magenta. Monte Carlo (no bake) lights every surface the same way and is the reference.
+- Checks: `SceneBakeTest` (groupings; bake; the top of a cube equals a free quad to 0; resume after 4 stops, a cut
+  record, stale hash), `MathSplitTreeTest` (write/read round trip, three kinds), `agent_verification/scene_check.cpp`
+  (image against Monte Carlo, and each tree at its centroid against 256 shadow rays).
+
 ## 8. Demo, tests, case files
 
 - Demo: `demo/demo_main.cpp` (ImGui/GLUT), scenes in `demo/demo_helper.cpp` (`createLightingScene`,
@@ -462,3 +502,20 @@ ranges (section 1.1).
     not a missing verdict (the tree has one on every leaf).
 - EE_COPLANAR keeps only the pencil through the crossing point; the other component (lines through the meeting
   point of the pair, at infinity for parallel edges) is ignored.
+- The exact query decides on lines, not segments: the silhouette shaft has no caps at the source and receiver planes,
+  so faces beyond the receiver or behind the light block. Harmless when the scene sits between the two (every other
+  mode); the scene bake clips the occluders to the slab between them (7.3). A library-side fix (caps, or a per-query
+  slab clip in `GeometryOccluderSet`) is open.
+- The source and the receiver must face each other (the receiver CCW about the normal towards the light, and the
+  light the other way), or the mutual clipping fails ("Clipping failure", "Polygon initialization error") and the
+  query answers FAILURE.
+- Directional light in scene rendering: the axis is taken from the light center to the receiver center, a different
+  direction per receiver; refused by the demo until the light carries its own direction.
+- NOISY_CUBE in the lighting layout (area light: scaling0 0.2, phi 0.6, theta 0.4, radius 1.5; the cube on the
+  ground), the ground query: a streak along the foot of the +x wall (x ≈ 0.497, y from −0.40 to −0.29) gets 0.75–0.94
+  from the tree, against 1.0 from shadow rays (two ray tracers, no blocker at all). The AF and SEQ trees give the same
+  values, on the clipped and on the unclipped occluders: a defect of the query, not of the scene bake. At
+  (0.496875, −0.378886) two HIDDEN fragments are bounded by planes through edges of the cube's vertical corner
+  (x ≈ 0.49, y ≈ −0.49), which no line from the point to the light passes near. Repro: `REUSE=1 GROUND=120`,
+  `FRAG=0.496875,-0.378886` and `REQUERY=1` with `scene_check 14 0 1 200 256 1 5` (`agent_verification/README.md`).
+  Open.

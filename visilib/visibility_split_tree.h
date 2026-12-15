@@ -28,6 +28,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "math_vector_3.h"
 #include "math_line_halfspace.h"
 #include "visibility_light_geometry.h"
+#include "helper_binary_stream.h"
 
 namespace visilib
 {
@@ -203,6 +204,75 @@ namespace visilib
                 }
             }
             mValid = aValid && !mNodes.empty() && getKind() != NONE;
+        }
+
+        /** @brief The version of the binary layout of write.*/
+        static constexpr uint32_t cFileVersion = 1;
+
+        /** @brief Write the tree in binary (see read): the version, the light, the valid flag and the nodes, removed ones
+        included (the indices of the nodes stay).*/
+        void write(std::ostream& aStream) const
+        {
+            HelperBinaryStream::write(aStream, cFileVersion);
+            mLight.write(aStream);
+            HelperBinaryStream::write(aStream, uint8_t(mValid ? 1 : 0));
+            HelperBinaryStream::write(aStream, uint64_t(mNodes.size()));
+            for (const Node& node : mNodes)
+            {
+                HelperBinaryStream::write(aStream, int32_t(node.parent));
+                HelperBinaryStream::write(aStream, int32_t(node.left));
+                HelperBinaryStream::write(aStream, int32_t(node.right));
+                HelperBinaryStream::write(aStream, node.direction);
+                HelperBinaryStream::write(aStream, node.location);
+                HelperBinaryStream::write(aStream, node.edgeBegin);
+                HelperBinaryStream::write(aStream, node.edgeEnd);
+                HelperBinaryStream::write(aStream, uint64_t(node.hyperplane));
+                HelperBinaryStream::write(aStream, uint8_t(node.status));
+                HelperBinaryStream::write(aStream, int32_t(node.depth));
+                HelperBinaryStream::write(aStream, uint8_t(node.removed ? 1 : 0));
+            }
+        }
+
+        /** @brief Read a tree written by write. False for another version or a damaged stream (the children of a node out
+        of the tree, a truncated stream): the tree is then cleared.*/
+        bool read(std::istream& aStream)
+        {
+            clear();
+            uint32_t version = 0;
+            uint8_t valid = 0;
+            uint64_t count = 0;
+            if (!HelperBinaryStream::read(aStream, version) || version != cFileVersion || !mLight.read(aStream)
+                || !HelperBinaryStream::read(aStream, valid) || !HelperBinaryStream::read(aStream, count) || count > (uint64_t(1) << 31))
+            {
+                clear();
+                return false;
+            }
+            mNodes.resize(size_t(count));
+            for (Node& node : mNodes)
+            {
+                int32_t parent = 0, left = 0, right = 0, depth = 0;
+                uint64_t hyperplane = 0;
+                uint8_t status = 0, removed = 0;
+                if (!HelperBinaryStream::read(aStream, parent) || !HelperBinaryStream::read(aStream, left) || !HelperBinaryStream::read(aStream, right)
+                    || !HelperBinaryStream::read(aStream, node.direction) || !HelperBinaryStream::read(aStream, node.location)
+                    || !HelperBinaryStream::read(aStream, node.edgeBegin) || !HelperBinaryStream::read(aStream, node.edgeEnd)
+                    || !HelperBinaryStream::read(aStream, hyperplane) || !HelperBinaryStream::read(aStream, status)
+                    || !HelperBinaryStream::read(aStream, depth) || !HelperBinaryStream::read(aStream, removed)
+                    || status > UNDECIDED || parent >= int32_t(count) || left >= int32_t(count) || right >= int32_t(count))
+                {
+                    clear();
+                    return false;
+                }
+                node.parent = parent;
+                node.left = left;
+                node.right = right;
+                node.hyperplane = size_t(hyperplane);
+                node.status = Status(status);
+                node.depth = depth;
+                node.removed = removed != 0;
+            }
+            mValid = valid != 0;
+            return true;
         }
 
         bool isValid() const { return mValid; }

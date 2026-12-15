@@ -25,6 +25,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include "math_vector_3.h"
 #include "math_line_halfspace.h"
+#include "helper_binary_stream.h"
 
 namespace visilib
 {
@@ -55,6 +56,31 @@ namespace visilib
             mPoint = getCenter(mSource);
             mSourceNormal = getNormal(mSource);
             mReceiverNormal = getNormal(mReceiver);
+        }
+
+        /** @brief Write the light in binary (see read): its kind, source, receiver and axis.*/
+        void write(std::ostream& aStream) const
+        {
+            HelperBinaryStream::write(aStream, uint8_t(mKind));
+            HelperBinaryStream::write(aStream, mSource);
+            HelperBinaryStream::write(aStream, mReceiver);
+            HelperBinaryStream::write(aStream, mAxis);
+        }
+
+        /** @brief Read a light written by write; the rest is computed again, as reset does. False for a damaged stream.*/
+        bool read(std::istream& aStream)
+        {
+            uint8_t kind = 0;
+            std::vector<MathVector3d> source;
+            std::vector<MathVector3d> receiver;
+            MathVector3d axis;
+            if (!HelperBinaryStream::read(aStream, kind) || kind > DIRECTIONAL || !HelperBinaryStream::read(aStream, source)
+                || !HelperBinaryStream::read(aStream, receiver) || !HelperBinaryStream::read(aStream, axis))
+            {
+                return false;
+            }
+            reset(Kind(kind), source, receiver, axis);
+            return true;
         }
 
         /** @brief The query's axis: from the center of the source to the center of the receiver.*/

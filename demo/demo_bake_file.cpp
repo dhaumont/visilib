@@ -1,0 +1,279 @@
+/*
+Visilib, an open source library for exact visibility computation.
+Copyright(C) 2021 by Denis Haumont
+
+This file is part of Visilib.
+
+Visilib is free software : you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Visilib is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Visilib. If not, see <http://www.gnu.org/licenses/>
+*/
+
+#include "demo_bake_file.h"
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+#include "helper_binary_stream.h"
+
+using namespace visilib;
+
+namespace visilibDemo
+{
+    namespace
+    {
+        const char cMagic[4] = { 'V', 'B', 'A', 'K' };
+        const uint32_t cMaximumRecord = 1u << 31;   /* a guard against a damaged length */
+    }
+
+    DemoBakedScene::DemoBakedScene(const DemoBakedScene& anOther)
+    {
+        std::lock_guard<std::mutex> lock(anOther.mMutex);
+        mPatches = anOther.mPatches;
+        mTrianglePatches = anOther.mTrianglePatches;
+        mGroundPatch = anOther.mGroundPatch;
+        mEntries = anOther.mEntries;
+    }
+
+    void DemoBakedScene::setPatches(std::vector<DemoReceiverPatch> somePatches, size_t aTriangleCount, size_t aLightCount)
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        mPatches = std::move(somePatches);
+        mTrianglePatches.assign(aTriangleCount, -1);
+        mGroundPatch = -1;
+        for (size_t p = 0; p < mPatches.size(); p++)
+        {
+            if (mPatches[p].ground)
+                mGroundPatch = int(p);
+            for (size_t t : mPatches[p].triangles)
+            {
+                if (t < aTriangleCount)
+                    mTrianglePatches[t] = int(p);
+            }
+        }
+        mEntries.assign(aLightCount, std::vector<DemoBakeEntry>(SIDE_COUNT * mPatches.size()));
+    }
+
+    DemoBakeEntry DemoBakedScene::getEntry(size_t aLight, size_t aPatch, size_t aSide) const
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        const size_t index = SIDE_COUNT * aPatch + aSide;
+        return aLight < mEntries.size() && aSide < SIDE_COUNT && index < mEntries[aLight].size() ? mEntries[aLight][index] : DemoBakeEntry();
+    }
+
+    void DemoBakedScene::setEntry(size_t aLight, size_t aPatch, size_t aSide, const DemoBakeEntry& anEntry)
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        const size_t index = SIDE_COUNT * aPatch + aSide;
+        if (aLight < mEntries.size() && aSide < SIDE_COUNT && index < mEntries[aLight].size())
+            mEntries[aLight][index] = anEntry;
+    }
+
+    DemoBakedScene::Counts DemoBakedScene::getCounts(size_t aLight) const
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        Counts counts;
+        if (aLight >= mEntries.size())
+            return counts;
+        counts.total = mEntries[aLight].size();
+        for (const DemoBakeEntry& entry : mEntries[aLight])
+        {
+            switch (entry.status)
+            {
+            case DemoBakeStatus::TREE: counts.trees++; break;
+            case DemoBakeStatus::UNLIT: counts.unlit++; break;
+            case DemoBakeStatus::TIMED_OUT: counts.timedOut++; break;
+            case DemoBakeStatus::FAILED: counts.failed++; break;
+            default: break;
+            }
+            counts.seconds += entry.seconds;
+        }
+        return counts;
+    }
+
+    uint64_t DemoBakeFile::hash(const std::string& someBytes)
+    {
+        uint64_t h = 1469598103934665603ull;
+        for (unsigned char c : someBytes)
+        {
+            h ^= c;
+            h *= 1099511628211ull;
+        }
+        return h;
+    }
+
+    void DemoBakeFile::writeHeader(std::ostream& aStream, uint64_t aHash, const DemoBakedScene& aScene)
+    {
+        aStream.write(cMagic, 4);
+        HelperBinaryStream::write(aStream, cVersion);
+        HelperBinaryStream::write(aStream, aHash);
+        HelperBinaryStream::write(aStream, uint32_t(aScene.getLightCount()));
+        HelperBinaryStream::write(aStream, uint32_t(aScene.getTrianglePatches().size()));
+        HelperBinaryStream::write(aStream, uint32_t(aScene.getPatches().size()));
+        for (const DemoReceiverPatch& patch : aScene.getPatches())
+        {
+            HelperBinaryStream::write(aStream, uint8_t(patch.kind));
+            HelperBinaryStream::write(aStream, uint8_t((patch.ground ? 1 : 0) | (patch.oneSided ? 2 : 0)));
+            HelperBinaryStream::write(aStream, patch.polygon);
+            HelperBinaryStream::write(aStream, patch.normal);
+            HelperBinaryStream::write(aStream, uint32_t(patch.triangles.size()));
+            for (size_t t : patch.triangles)
+                HelperBinaryStream::write(aStream, uint32_t(t));
+        }
+    }
+
+    bool DemoBakeFile::readHeader(std::istream& aStream, uint64_t& aHash, std::vector<DemoReceiverPatch>& somePatches, size_t& aTriangleCount, size_t& aLightCount)
+    {
+        char magic[4] = { 0, 0, 0, 0 };
+        uint32_t version = 0, lights = 0, triangles = 0, patches = 0;
+        if (!aStream.read(magic, 4) || std::string(magic, 4) != std::string(cMagic, 4) || !HelperBinaryStream::read(aStream, version)
+            || version != cVersion || !HelperBinaryStream::read(aStream, aHash) || !HelperBinaryStream::read(aStream, lights)
+            || !HelperBinaryStream::read(aStream, triangles) || !HelperBinaryStream::read(aStream, patches))
+        {
+            return false;
+        }
+        aTriangleCount = triangles;
+        aLightCount = lights;
+        somePatches.clear();
+        for (uint32_t p = 0; p < patches; p++)
+        {
+            DemoReceiverPatch patch;
+            uint8_t kind = 0, flags = 0;
+            uint32_t count = 0;
+            if (!HelperBinaryStream::read(aStream, kind) || kind >= DemoReceiverPatch::KIND_COUNT || !HelperBinaryStream::read(aStream, flags)
+                || !HelperBinaryStream::read(aStream, patch.polygon) || !HelperBinaryStream::read(aStream, patch.normal)
+                || !HelperBinaryStream::read(aStream, count) || count > triangles)
+            {
+                return false;
+            }
+            patch.kind = DemoReceiverPatch::Kind(kind);
+            patch.ground = (flags & 1) != 0;
+            patch.oneSided = (flags & 2) != 0;
+            patch.triangles.resize(count);
+            for (size_t& t : patch.triangles)
+            {
+                uint32_t index = 0;
+                if (!HelperBinaryStream::read(aStream, index) || index >= triangles)
+                    return false;
+                t = index;
+            }
+            somePatches.push_back(std::move(patch));
+        }
+        return true;
+    }
+
+    DemoBakeFile::OpenResult DemoBakeFile::open(const std::string& aPath, uint64_t aHash, DemoBakedScene& aScene, bool aDiscard, std::string& aMessage)
+    {
+        std::error_code error;
+        const std::filesystem::path path(aPath);
+        if (aDiscard || !std::filesystem::exists(path, error))
+        {
+            if (path.has_parent_path())
+                std::filesystem::create_directories(path.parent_path(), error);
+            std::ofstream output(aPath, std::ios::binary | std::ios::trunc);
+            writeHeader(output, aHash, aScene);
+            output.flush();
+            if (!output)
+            {
+                aMessage = "cannot write the bake file " + aPath;
+                return DAMAGED;
+            }
+            aMessage = "new bake file " + aPath;
+            return CREATED;
+        }
+
+        std::ifstream input(aPath, std::ios::binary);
+        uint64_t hash = 0;
+        std::vector<DemoReceiverPatch> patches;
+        size_t triangles = 0, lights = 0;
+        if (!readHeader(input, hash, patches, triangles, lights))
+        {
+            aMessage = "not a bake file of this version: " + aPath;
+            return DAMAGED;
+        }
+        if (hash != aHash)
+        {
+            aMessage = "the bake file was made for other settings (scene, light, grouping or solver): " + aPath;
+            return STALE;
+        }
+        if (patches.size() != aScene.getPatches().size() || triangles != aScene.getTrianglePatches().size() || lights != aScene.getLightCount())
+        {
+            aMessage = "the patch table of the bake file differs from the scene: " + aPath;
+            return DAMAGED;
+        }
+
+        // the records, up to the last complete one
+        std::streamoff good = input.tellg();
+        size_t records = 0;
+        while (true)
+        {
+            uint32_t length = 0;
+            if (!HelperBinaryStream::read(input, length) || length > cMaximumRecord)
+                break;
+            std::string bytes(length, '\0');
+            if (!input.read(&bytes[0], length))
+                break;
+            std::istringstream record(bytes, std::ios::binary);
+            uint32_t patch = 0, light = 0;
+            uint8_t side = 0, status = 0;
+            DemoBakeEntry entry;
+            if (!HelperBinaryStream::read(record, patch) || !HelperBinaryStream::read(record, light) || !HelperBinaryStream::read(record, side)
+                || !HelperBinaryStream::read(record, status) || !HelperBinaryStream::read(record, entry.seconds) || patch >= patches.size()
+                || light >= lights || side >= DemoBakedScene::SIDE_COUNT
+                || status == uint8_t(DemoBakeStatus::PENDING) || status >= uint8_t(DemoBakeStatus::COUNT))
+            {
+                break;
+            }
+            entry.status = DemoBakeStatus(status);
+            if (entry.status == DemoBakeStatus::TREE)
+            {
+                std::shared_ptr<VisibilitySplitTree> tree = std::make_shared<VisibilitySplitTree>();
+                if (!tree->read(record))
+                    break;
+                entry.tree = tree;
+            }
+            aScene.setEntry(light, patch, side, entry);
+            good = input.tellg();
+            records++;
+        }
+        input.close();
+        if (std::filesystem::file_size(path, error) > uintmax_t(good))
+        {
+            std::filesystem::resize_file(path, uintmax_t(good), error);
+            aMessage = "bake resumed, " + std::to_string(records) + " records (a truncated record cut off)";
+        }
+        else
+        {
+            aMessage = "bake resumed, " + std::to_string(records) + " records";
+        }
+        return RESUMED;
+    }
+
+    bool DemoBakeFile::append(const std::string& aPath, size_t aPatch, size_t aLight, size_t aSide, const DemoBakeEntry& anEntry)
+    {
+        std::ostringstream record(std::ios::binary);
+        HelperBinaryStream::write(record, uint32_t(aPatch));
+        HelperBinaryStream::write(record, uint32_t(aLight));
+        HelperBinaryStream::write(record, uint8_t(aSide));
+        HelperBinaryStream::write(record, uint8_t(anEntry.status));
+        HelperBinaryStream::write(record, anEntry.seconds);
+        if (anEntry.status == DemoBakeStatus::TREE && anEntry.tree != nullptr)
+            anEntry.tree->write(record);
+        const std::string bytes = record.str();
+        std::ofstream output(aPath, std::ios::binary | std::ios::app);
+        HelperBinaryStream::write(output, uint32_t(bytes.size()));
+        output.write(bytes.data(), std::streamsize(bytes.size()));
+        output.flush();
+        return bool(output);
+    }
+}

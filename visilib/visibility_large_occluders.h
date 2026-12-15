@@ -140,7 +140,7 @@ namespace visilib
             {
                 MathVector3d normal;
                 double offset = 0.0;
-                if (taken[seed] || someFaces[seed].getVertexCount() < 3 || !getPlane(someFaces[seed], normal, offset))
+                if (taken[seed] || someFaces[seed].isExcluded() || someFaces[seed].getVertexCount() < 3 || !getPlane(someFaces[seed], normal, offset))
                 {
                     continue;
                 }

@@ -27,6 +27,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "math_vector_3.h"
 #include "visibility_light_geometry.h"
 #include "visibility_split_tree.h"
+#include "demo_bake_file.h"
 
 namespace visilibDemo
 {
@@ -38,7 +39,11 @@ namespace visilibDemo
 
     The renderer owns everything it reads (the triangles, the tree, the camera), so that the scene can change while it
     runs; it keeps per pixel the lighting it found, and the image is composed from it in either shading without
-    tracing again. */
+    tracing again.
+
+    The scene rendering mode (setScene) lights every triangle of the scene, and the ground: through the split trees of
+    a bake (DemoBakedScene), or by Monte Carlo. A surface is lit on the side the view ray meets it, by the part of the
+    light in front of that side. */
     class DemoRayTracer
     {
     public:
@@ -64,7 +69,8 @@ namespace visilibDemo
 
         struct Statistics
         {
-            size_t receiverPixels = 0;      /* pixels some view ray of which meets the receiver */
+            size_t receiverPixels = 0;      /* pixels some view ray of which meets the receiver (a lit surface in the scene mode) */
+            size_t unresolvedPixels = 0;    /* scene mode: pixels some view ray of which meets a patch whose query timed out or failed */
             size_t undecidedPixels = 0;     /* receiver pixels some of whose light was left undecided */
             size_t viewRays = 0;
             double meanVisited = 0.0;       /* tree nodes per view ray meeting the receiver (split tree) */
@@ -81,6 +87,11 @@ namespace visilibDemo
         /* The Monte Carlo method: the light and the receiver, sampled with aSamples points of the light per receiver
         point (a point or a directional light casts a single ray). */
         void setLight(const visilib::VisibilityLightGeometry& aLight, int aSamples);
+
+        /* The scene rendering mode: every triangle is lit, and the ground (the receiver of aLight) when aGround. With
+        a bake, each surface by the split tree of its patch (SPLIT_TREE: a patch not baked yet gets the flat shading, a
+        patch whose query timed out or failed is drawn unresolved); without, by Monte Carlo with aSamples. */
+        void setScene(const visilib::VisibilityLightGeometry& aLight, bool aGround, std::shared_ptr<const DemoBakedScene> aBake, int aSamples);
 
         /* Supersampling: aSide x aSide view rays per pixel, on a regular grid of the pixel, averaged. */
         void setSupersampling(int aSide) { mSupersampling = std::max(1, aSide); }
@@ -100,6 +111,10 @@ namespace visilibDemo
         two renders of one view. */
         void getVisibilityRatios(std::vector<float>& someRatios) const;
 
+        /* The surface the first view ray of each pixel met (row by row, top first): the triangle, -2 the ground or
+        the receiver, -1 none. To find what a pixel shows. */
+        void getHits(std::vector<int>& someHits) const;
+
         int getWidth() const { return mWidth; }
         int getHeight() const { return mHeight; }
         const Statistics& getStatistics() const { return mStatistics; }
@@ -115,11 +130,12 @@ namespace visilibDemo
             int left = -1, right = -1;    /* children, -1 for a leaf */
             int first = 0, count = 0;     /* triangles of a leaf */
         };
-        enum SampleKind : unsigned char { BACKGROUND, SURFACE, RECEIVER };
+        enum SampleKind : unsigned char { BACKGROUND, SURFACE, RECEIVER, UNRESOLVED };
         /* What one view ray meets. */
         struct Sample
         {
             SampleKind kind = BACKGROUND;
+            int hit = -1;                 /* the triangle met, -2 the receiver */
             float shade = 0.0f;           /* the flat shading of a surface */
             float visible = 0.0f;         /* the receiver: form factors (see VisibilitySplitTree::Lighting) */
             float undecided = 0.0f;
@@ -129,8 +145,10 @@ namespace visilibDemo
         struct Pixel
         {
             unsigned short samples = 0;
+            int hit = -1;                 /* what the first ray met (see getHits) */
             unsigned short surface = 0;   /* the rays meeting a surface of the scene */
             unsigned short receiver = 0;  /* the rays meeting the receiver */
+            unsigned short unresolved = 0; /* the rays meeting a patch whose query timed out or failed (scene mode) */
             float shade = 0.0f;           /* the sum of the shading of the surfaces met */
             float visible = 0.0f;         /* sums over the receiver rays */
             float ratio = 0.0f;           /* visible / unoccluded */
@@ -148,6 +166,12 @@ namespace visilibDemo
         double sampleLight(const visilib::MathVector3d& x, const visilib::MathVector3d& n, double anUnoccluded, unsigned aSeed, size_t& aRays) const;
         /* The view ray through the window point (wx, wy). */
         void traceSample(const Camera& aCamera, double wx, double wy, unsigned aSeed, Sample& aSample, size_t& aVisited, size_t& aRays) const;
+        /* The scene mode: the light at the point of the triangle hit (-2 the ground) the view ray of direction aUnit meets. */
+        void traceSceneSample(const visilib::MathVector3d& aPoint, int aHit, const visilib::MathVector3d& aUnit, unsigned aSeed, Sample& aSample, size_t& aVisited, size_t& aRays) const;
+        /* The form factor of the part of the light in front of the side n of x (unoccluded), and that of the
+        fragments of the light the split tree finds visible and undecided from x. */
+        double getUnoccluded(const visilib::MathVector3d& x, const visilib::MathVector3d& n) const;
+        void lightFromTree(const visilib::VisibilitySplitTree& aTree, const visilib::MathVector3d& x, const visilib::MathVector3d& n, Sample& aSample, size_t& aVisited) const;
         void tracePixel(const Camera& aCamera, int x, int y, Pixel& aPixel, size_t& aVisited, size_t& aRays) const;
 
         std::vector<visilib::MathVector3d> mTriangles;
@@ -157,6 +181,13 @@ namespace visilibDemo
         std::shared_ptr<const visilib::VisibilitySplitTree> mTree;
         visilib::VisibilityLightGeometry mLight;  /* the light and the receiver, of the tree or as given */
         int mSamples = 64;
+        bool mSceneMode = false;
+        std::vector<visilib::MathVector3d> mGround;              /* scene mode: the ground polygon (empty without) */
+        std::vector<DemoBakeEntry> mEntries;                      /* scene mode, SPLIT_TREE: the bake, per patch and side (copied: no lock) */
+        std::vector<visilib::MathVector3d> mPatchNormals;         /* the normal of each patch: its FRONT side */
+        std::vector<int> mTrianglePatches;                        /* the patch of each triangle */
+        int mGroundPatch = -1;
+        double mOffset = 0.0;                                     /* scene mode, Monte Carlo: the shadow rays leave the surface this far */
         int mSupersampling = 1;
         std::vector<Pixel> mPixels;
         int mWidth = 0, mHeight = 0;

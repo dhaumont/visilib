@@ -27,7 +27,11 @@ set(Tests
     ./src/test_solvers.cpp
     ./src/test_shadow.cpp
     ./src/test_image.cpp
+    ./src/test_scene.cpp
     ../demo/demo_helper.cpp
+    ../demo/demo_scene_receivers.cpp
+    ../demo/demo_bake_file.cpp
+    ../demo/demo_scene_baker.cpp
 )
 
 include_directories( ../visilib/ )
