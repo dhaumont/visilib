@@ -1992,10 +1992,6 @@ void DemoConfiguration::displaySummary()
     std::cout << "; precision: "<< toStr(precisionType) <<"; tolerance:" << tolerance << "; normalization: " << normalizationName(normalization) << "] ";
 }
 
-#if EMBREE
-RTCDevice SilhouetteContainerEmbree::mDevice = nullptr;
-#endif
-
 /* toStr spells the enums out for the console ("double 64 bits; tol = 1e-11"), which
 makes unreadable and space ridden file names, so the names use short codes. */
 std::string DemoHelper::precisionTag(VisibilityExactQueryConfiguration::PrecisionType precision)

@@ -24,8 +24,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <iostream>
 
-#include "embree3/rtcore.h"
-#include "embree3/rtcore_ray.h"
+#include "embree4/rtcore.h"
+#include "embree4/rtcore_ray.h"
 #include "helper_triangle_mesh_container.h"
 
 namespace visilib
@@ -33,6 +33,8 @@ namespace visilib
     /** @brief Represents a set of silhouettes, using Embree library from Intel to perform ray-tracing against those silhouettes.
 
     This class is performance oriented, and is intended to provide the fastest possible occluder ray intersection, by using a modern ray tracing engine.
+    Embree 4 (its API: the ray query context and the intersect arguments). One device for the process, created once
+    (thread safe: queries may run in several threads, as the scene bake does); one scene per container.
     */
 
     class SilhouetteContainerEmbree : public SilhouetteContainer
@@ -63,28 +65,23 @@ namespace visilib
         virtual void prepare();
     private:
 
+        /** @brief The Embree device of the process, created at the first call.*/
+        static RTCDevice getDevice()
+        {
+            static RTCDevice device = rtcNewDevice(nullptr);
+            return device;
+        }
+
         RTCScene mScene;            /**< @brief The Embree scene*/
-        static RTCDevice mDevice;   /**< @brief The Embree device*/
         std::unordered_map<unsigned int, std::pair<size_t, size_t>> ids;
     };
 
     inline SilhouetteContainerEmbree::SilhouetteContainerEmbree()
         :SilhouetteContainer()
     {
-        if (mDevice == nullptr)
-        {
-            mDevice = rtcNewDevice("verbose=1");
-           // rtcSetDeviceProperty(mDevice, RTC_DEVICE_PROPERTY_BACKFACE_CULLING_ENABLED, 1);
-            //error_handler(rtcDeviceGetError(mDevice));
-
-            /* set error handler */
-            //	rtcDeviceSetErrorFunction(mDevice, error_handler);
-        }
-        mScene = rtcNewScene(mDevice);
-    //    rtcSetSceneFlags(mScene, RTC_SCENE_FLAG_ROBUST);
-        //rtcSetSceneFlags(mScene, RTC_CONFIG_BACKFACE_CULLING);
+        mScene = rtcNewScene(getDevice());
+        // robust traversal (no hit lost between adjacent triangles); the filter is that of each geometry (see prepare)
         rtcSetSceneFlags(mScene, RTC_SCENE_FLAG_ROBUST);
-        rtcSetSceneFlags(mScene, RTC_SCENE_FLAG_CONTEXT_FILTER_FUNCTION);
     }
 
     inline SilhouetteContainerEmbree::~SilhouetteContainerEmbree()
@@ -105,9 +102,11 @@ namespace visilib
         unsigned int hit_geomIDs[HIT_LIST_LENGTH];
     };
 
+    /** @brief The ray query context of a cast, followed by its ray: the filter reaches the ray through it (the
+    context is the first member, as Embree hands it to the filter).*/
     struct GeometryIntersectContextMultiHit
     {
-        RTCIntersectContext context;
+        RTCRayQueryContext context;
         GeometryRayMultiHit* ray;
     };
 
@@ -176,12 +175,15 @@ namespace visilib
 
         ray.rayHit.hit.geomID = RTC_INVALID_GEOMETRY_ID;
         GeometryIntersectContextMultiHit context;
-        rtcInitIntersectContext(&context.context);
+        rtcInitRayQueryContext(&context.context);
+        RTCIntersectArguments arguments;
+        rtcInitIntersectArguments(&arguments);
+        arguments.context = &context.context;
 
         while (true)
         {
             context.ray = &ray;
-            rtcIntersect1(mScene, &context.context, RTCRayHit_(ray));
+            rtcIntersect1(mScene, RTCRayHit_(ray), &arguments);
             if (ray.rayHit.hit.geomID == RTC_INVALID_GEOMETRY_ID)
                 break;
         }
@@ -201,7 +203,7 @@ namespace visilib
             const auto& myMeshFaces = s->getMeshFaces();
             for (size_t faceIndex : s->getSilhouetteFaces())
             {
-                RTCGeometry mesh = rtcNewGeometry(mDevice, RTC_GEOMETRY_TYPE_TRIANGLE);
+                RTCGeometry mesh = rtcNewGeometry(getDevice(), RTC_GEOMETRY_TYPE_TRIANGLE);
 
                 MathVector3f* vertices = (MathVector3f*)rtcSetNewGeometryBuffer(mesh, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, sizeof(MathVector3f), 3);
                 for (int i = 0; i < 3; i++)
