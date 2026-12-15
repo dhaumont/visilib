@@ -34,8 +34,10 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 namespace visilibDemo
 {
     /* The bake of the scene rendering mode: one exact query from the light to each receiver patch, its split tree
-    written to the bake file as soon as it is found. Runs in a thread of its own; stopped, it drops the query in
-    progress and keeps every record already written, and a new start resumes from the file.
+    written to the bake file as soon as it is found. Runs in a thread of its own, the queries in a pool of worker
+    threads (one query each at a time, the largest receivers first); stopped, it drops the queries in progress and
+    keeps every record already written, and a new start resumes from the file. The queries of the LEDA precision run
+    one at a time: LEDA is built without its thread support.
 
     For each side of each patch not baked yet (see DemoBakedScene::Side):
     - a side the light is wholly behind, the back of a one-sided patch, or a patch wholly behind the light, is UNLIT,
@@ -64,6 +66,7 @@ namespace visilibDemo
             double maximumSeconds = 0.0;                        /* the budget per receiver, 0 for none */
             bool retryFailed = false;                           /* query again the patches TIMED_OUT or FAILED */
             size_t maximumRecords = 0;                          /* stop once this many records are written (0: all), as a stop would */
+            size_t threads = 0;                                 /* the worker threads (0: one per core) */
         };
 
         ~DemoSceneBaker() { stop(); }
@@ -94,7 +97,7 @@ namespace visilibDemo
         another thread. aScene must have been read from the file (DemoBakeFile::open). False when a bake runs. */
         bool start(std::shared_ptr<DemoBakedScene> aScene, const Job& aJob);
 
-        /* Ask the bake to stop: the query in progress ends at its next check, and is not recorded. */
+        /* Ask the bake to stop: the queries in progress end at their next check, and are not recorded. */
         void requestStop();
 
         /* Stop the bake and wait for its thread. */
@@ -105,12 +108,21 @@ namespace visilibDemo
 
         bool isRunning() const { return mThread.joinable(); }
 
-        /* The patch the query in progress is of (-1 between queries), and the time it has run. */
-        int getCurrentPatch() const { return mCurrentPatch; }
-        double getCurrentSeconds() const;
+        /* A query in progress: its patch, and the time it has run. */
+        struct Query
+        {
+            size_t patch = 0;
+            double seconds = 0.0;
+        };
 
-        /* The result of the query in progress (without a debugger), or of the last one. */
-        std::shared_ptr<visilib::VisibilityQueryResult> getCurrentResult() const;
+        /* The queries in progress, one per busy worker. */
+        std::vector<Query> getCurrentQueries() const;
+
+        /* The worker threads of the bake that runs (or ran last). */
+        size_t getThreadCount() const { return mThreadCount; }
+
+        /* The worker threads a bake of these settings gets (see Job::threads). */
+        static size_t getThreadCount(const Job& aJob);
 
         /* What went wrong (the bake file could not be written), empty otherwise. */
         std::string getError() const;
@@ -118,14 +130,20 @@ namespace visilibDemo
     private:
         void run();
 
+        /* The bake of one side of one patch: its record, or false when stopped (the query is dropped). aSlot is the
+        worker's, in mCurrent. */
+        bool bakeSide(size_t aPatch, size_t aSide, double aTolerance, size_t aSlot, DemoBakeEntry& anEntry);
+
         std::shared_ptr<DemoBakedScene> mScene;
         Job mJob;
         std::thread mThread;
         std::atomic<bool> mRunning{ false };
         std::atomic<bool> mStop{ false };
-        std::atomic<int> mCurrentPatch{ -1 };
-        mutable std::mutex mMutex;                                   /* guards the two below */
-        std::shared_ptr<visilib::VisibilityQueryResult> mCurrent;
+        std::atomic<size_t> mThreadCount{ 0 };
+        mutable std::mutex mMutex;                                   /* guards the three below */
+        std::vector<std::shared_ptr<visilib::VisibilityQueryResult>> mCurrent;   /* per worker: its query in progress, or null */
+        std::vector<size_t> mCurrentPatches;                         /* per worker: the patch of that query */
         std::string mError;
+        std::mutex mFileMutex;                                       /* one record written at a time */
     };
 }

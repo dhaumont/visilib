@@ -231,6 +231,7 @@ namespace visilibDemo
         int sceneGrouping = 1;
         bool sceneGround = true;
         double sceneMaxSeconds = 0.0;
+        int sceneThreads = 0;   /* the worker threads of the bake (0: one per core); not part of the case name (the trees do not depend on it) */
 
         /* What the interface shows, so that a case file opens on the very view it was written from: the drawn
         data, the edit mode of the sliders (active_source of the demo), and the model view matrix of the camera,

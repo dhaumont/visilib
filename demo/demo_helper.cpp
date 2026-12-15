@@ -1170,6 +1170,7 @@ void DemoConfiguration::resetSection(Section section)
         sceneGrouping = d.sceneGrouping;
         sceneGround = d.sceneGround;
         sceneMaxSeconds = d.sceneMaxSeconds;
+        sceneThreads = d.sceneThreads;
         break;
     case SECTION_ADVANCED:
         // the occluder ordering is read by both exact solvers; the solver and the large occluders are of the shadow mode
@@ -1487,7 +1488,7 @@ std::string DemoConfiguration::jsonString() const
     root["receiverRotation"] = asJsonNumber(receiverRotation);
     root["occluderHeight"] = asJsonNumber(occluderHeight);
     root["enlargedReceiver"] = enlargedReceiver;
-    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "ground", sceneGround }, { "maxSeconds", sceneMaxSeconds } };
+    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "ground", sceneGround }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
 
     root["monteCarlo"] = monteCarlo;
     root["minimumApertureEnabled"] = minimumApertureEnabled;
@@ -1840,6 +1841,8 @@ void DemoConfiguration::readConfig(const std::string& filename)
         readBool(scene, "ground", sceneGround);
         readNumber(scene, "maxSeconds", sceneMaxSeconds);
         sceneMaxSeconds = std::max(0.0, sceneMaxSeconds);
+        readNumber(scene, "threads", sceneThreads);
+        sceneThreads = std::max(0, sceneThreads);
     }
 
     /* The view: without it, or without its matrix, the demo keeps its display and resets the camera. */

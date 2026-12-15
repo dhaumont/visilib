@@ -455,6 +455,7 @@ namespace visilibDemo
             aJob.path = getBakePath();
             aJob.maximumSeconds = c.sceneMaxSeconds;
             aJob.retryFailed = mBakeRetryFailed;
+            aJob.threads = size_t(std::max(0, c.sceneThreads));
             aJob.triangles = std::make_shared<const DemoSceneTriangles>(triangles);
 
             std::error_code error;
@@ -499,10 +500,21 @@ namespace visilibDemo
             const DemoBakedScene::Counts counts = mBake->getCounts(0);
             if (mBaker.isRunning())
             {
-                char text[160];
-                const int patch = mBaker.getCurrentPatch();
-                if (patch >= 0)
-                    snprintf(text, sizeof(text), "%zu / %zu receiver sides, receiver %d for %.1f s", counts.getDone(), counts.total, patch, mBaker.getCurrentSeconds());
+                char text[200];
+                const std::vector<DemoSceneBaker::Query> queries = mBaker.getCurrentQueries();
+                double longest = 0.0;
+                size_t longestPatch = 0;
+                for (const DemoSceneBaker::Query& query : queries)
+                {
+                    if (query.seconds >= longest)
+                    {
+                        longest = query.seconds;
+                        longestPatch = query.patch;
+                    }
+                }
+                if (!queries.empty())
+                    snprintf(text, sizeof(text), "%zu / %zu receiver sides, %zu queries on %zu threads, the longest receiver %zu for %.1f s", counts.getDone(), counts.total,
+                        queries.size(), mBaker.getThreadCount(), longestPatch, longest);
                 else
                     snprintf(text, sizeof(text), "%zu / %zu receiver sides", counts.getDone(), counts.total);
                 ImGui::ProgressBar(counts.total > 0 ? float(counts.getDone()) / float(counts.total) : 0.0f, ImVec2(-FLT_MIN, 0), text);
@@ -534,6 +546,12 @@ namespace visilibDemo
             ImGui::SameLine();
             ImGui::TextDisabled("(0: none)");
             ImGui::Checkbox("Retry the receivers timed out or failed", &mBakeRetryFailed);
+            const int cores = int(std::max(1u, std::thread::hardware_concurrency()));
+            int threads = c.sceneThreads > 0 ? c.sceneThreads : cores;
+            if (ImGui::SliderInt("Threads", &threads, 1, cores))
+                c.sceneThreads = threads == cores ? 0 : threads;
+            ImGui::SameLine();
+            ImGui::TextDisabled("(queries at once; LEDA: one)");
             ImGui::EndDisabled();
             if (mBakeStale && !baking)
             {
@@ -2003,13 +2021,17 @@ namespace visilibDemo
         }
 
         /* The scene rendering mode: the receivers over the scene, by what the bake found (green: a tree, blue: unlit,
-        magenta: timed out or failed, none: pending), and the receiver of the query in progress in yellow. */
+        magenta: timed out or failed, none: pending), and the receivers of the queries in progress in yellow. */
         void drawBakeOverlay()
         {
 #ifdef USE_GLUT
             if (mBake == nullptr)
                 return;
-            const int current = mBaker.isRunning() ? mBaker.getCurrentPatch() : -1;
+            std::vector<char> current(mBake->getPatches().size(), 0);
+            if (mBaker.isRunning())
+                for (const DemoSceneBaker::Query& query : mBaker.getCurrentQueries())
+                    if (query.patch < current.size())
+                        current[query.patch] = 1;
             const std::vector<DemoReceiverPatch>& patches = mBake->getPatches();
             glPushAttrib(GL_ENABLE_BIT | GL_POLYGON_BIT | GL_DEPTH_BUFFER_BIT | GL_CURRENT_BIT | GL_LINE_BIT);
             glDisable(GL_LIGHTING);
@@ -2027,7 +2049,7 @@ namespace visilibDemo
                 const DemoBakeStatus status = front == DemoBakeStatus::TREE || back == DemoBakeStatus::TREE ? DemoBakeStatus::TREE
                     : front == DemoBakeStatus::PENDING || back == DemoBakeStatus::PENDING ? DemoBakeStatus::PENDING
                     : front == DemoBakeStatus::UNLIT && back == DemoBakeStatus::UNLIT ? DemoBakeStatus::UNLIT : DemoBakeStatus::FAILED;
-                if (int(p) == current)
+                if (current[p])
                     glColor4f(1.0f, 0.9f, 0.1f, 0.8f);
                 else if (status == DemoBakeStatus::TREE)
                     glColor4f(0.2f, 0.8f, 0.3f, 0.3f);

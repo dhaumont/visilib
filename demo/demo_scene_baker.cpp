@@ -291,8 +291,9 @@ namespace visilibDemo
     {
         mStop = true;
         std::lock_guard<std::mutex> lock(mMutex);
-        if (mCurrent != nullptr)
-            mCurrent->getTimeout().requestStop();
+        for (const std::shared_ptr<VisibilityQueryResult>& current : mCurrent)
+            if (current != nullptr)
+                current->getTimeout().requestStop();
     }
 
     void DemoSceneBaker::stop()
@@ -313,16 +314,21 @@ namespace visilibDemo
         return false;
     }
 
-    double DemoSceneBaker::getCurrentSeconds() const
+    std::vector<DemoSceneBaker::Query> DemoSceneBaker::getCurrentQueries() const
     {
         std::lock_guard<std::mutex> lock(mMutex);
-        return mCurrent != nullptr && mCurrentPatch >= 0 ? mCurrent->getTimeout().getElapsed() : 0.0;
-    }
-
-    std::shared_ptr<VisibilityQueryResult> DemoSceneBaker::getCurrentResult() const
-    {
-        std::lock_guard<std::mutex> lock(mMutex);
-        return mCurrent;
+        std::vector<Query> queries;
+        for (size_t slot = 0; slot < mCurrent.size(); slot++)
+        {
+            if (mCurrent[slot] != nullptr)
+            {
+                Query query;
+                query.patch = mCurrentPatches[slot];
+                query.seconds = mCurrent[slot]->getTimeout().getElapsed();
+                queries.push_back(query);
+            }
+        }
+        return queries;
     }
 
     std::string DemoSceneBaker::getError() const
@@ -331,12 +337,68 @@ namespace visilibDemo
         return mError;
     }
 
+    size_t DemoSceneBaker::getThreadCount(const Job& aJob)
+    {
+#if ENABLE_LEDA
+        // LEDA is built without LEDA_MULTI_THREAD: its memory manager is not thread safe
+        if (aJob.config.precision == VisibilityExactQueryConfiguration::LEDA_REAL)
+            return 1;
+#endif
+        return aJob.threads > 0 ? aJob.threads : std::max<size_t>(1, std::thread::hardware_concurrency());
+    }
+
+    bool DemoSceneBaker::bakeSide(size_t aPatch, size_t aSide, double aTolerance, size_t aSlot, DemoBakeEntry& anEntry)
+    {
+        const DemoReceiverPatch& patch = mScene->getPatches()[aPatch];
+        anEntry = DemoBakeEntry();
+        const std::vector<float> receiver = getReceiver(patch, aSide);
+        HelperTriangleMeshContainer* occluders = isUnlit(patch, aSide, mJob.light) ? nullptr : clipOccluders(*mJob.triangles, mJob.light, receiver, aTolerance);
+        if (occluders == nullptr)
+        {
+            anEntry.status = DemoBakeStatus::UNLIT;
+            return !mStop;
+        }
+        GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(occluders);
+        // no debugger: the bake runs many queries, and their debug data would only slow it down
+        std::shared_ptr<VisibilityQueryResult> result = std::make_shared<VisibilityQueryResult>();
+        if (mJob.maximumSeconds > 0.0)
+            result->getTimeout().setMaximumDuration(mJob.maximumSeconds);
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mCurrent[aSlot] = result;
+            mCurrentPatches[aSlot] = aPatch;
+        }
+        if (!mStop)   // a stop asked before the query was registered: requestStop did not see it
+            visilib::computeVisibility(occluderSet, &mJob.light[0], mJob.light.size() / 3, &receiver[0], receiver.size() / 3, mJob.config, *result);
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mCurrent[aSlot] = nullptr;
+        }
+        delete occluderSet;
+        delete occluders;
+        anEntry.seconds = float(result->getTimeout().getElapsed());
+        if (mStop)
+            return false;   // stopped: the query is dropped
+        std::shared_ptr<const VisibilitySplitTree> tree = result->getSplitTree();
+        if (result->isComplete() && tree != nullptr && tree->isValid())
+        {
+            anEntry.status = DemoBakeStatus::TREE;
+            anEntry.tree = tree;
+        }
+        else if (mJob.maximumSeconds > 0.0 && result->getTimeout().isOver())
+        {
+            anEntry.status = DemoBakeStatus::TIMED_OUT;
+        }
+        else
+        {
+            anEntry.status = DemoBakeStatus::FAILED;
+        }
+        return true;
+    }
+
     void DemoSceneBaker::run()
     {
-        // the default precisions are set in the thread that computes (that of MPFR is per thread)
-#if ENABLE_MPFR
-        MathMpfr::set_default_precision(MathArithmetic<MathMpfr>::bitsCount());
-#endif
+        // the default precision of GMP is global, that of MPFR per thread (set again by each worker)
 #if ENABLE_GMP
         MathGmpFloat::set_default_precision(MathArithmetic<MathGmpFloat>::bitsCount());
 #endif
@@ -348,72 +410,70 @@ namespace visilibDemo
             for (const MathVector3d& v : triangle.vertices)
                 extent = std::max(extent, std::max(std::fabs(v.x), std::max(std::fabs(v.y), std::fabs(v.z))));
         const double tolerance = 1e-6 * std::max(extent, 1e-30);
-        size_t records = 0;
-        for (size_t p = 0; p < patches.size() && !mStop; p++)
+
+        // the sides to bake, the largest receivers first: their queries tend to be the longest, and started last they
+        // would leave the other workers idle at the end
+        std::vector<std::pair<size_t, size_t>> work;
+        std::vector<double> areas(patches.size(), 0.0);
+        for (size_t p = 0; p < patches.size(); p++)
         {
-            for (size_t side = 0; side < DemoBakedScene::SIDE_COUNT && !mStop; side++)
+            const std::vector<MathVector3d>& polygon = patches[p].polygon;
+            for (size_t i = 1; i + 1 < polygon.size(); i++)
+                areas[p] += 0.5 * MathVector3d::cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]).getNorm();
+            for (size_t side = 0; side < DemoBakedScene::SIDE_COUNT; side++)
             {
                 const DemoBakeStatus status = mScene->getEntry(light, p, side).status;
-                if (status == DemoBakeStatus::TREE || status == DemoBakeStatus::UNLIT
-                    || (!mJob.retryFailed && (status == DemoBakeStatus::TIMED_OUT || status == DemoBakeStatus::FAILED)))
-                {
-                    continue;
-                }
-                const DemoReceiverPatch& patch = patches[p];
+                if (status == DemoBakeStatus::PENDING || (mJob.retryFailed && (status == DemoBakeStatus::TIMED_OUT || status == DemoBakeStatus::FAILED)))
+                    work.push_back(std::make_pair(p, side));
+            }
+        }
+        std::stable_sort(work.begin(), work.end(), [&areas](const std::pair<size_t, size_t>& a, const std::pair<size_t, size_t>& b) { return areas[a.first] > areas[b.first]; });
+
+        const size_t threads = std::max<size_t>(1, std::min(getThreadCount(mJob), work.size()));
+        mThreadCount = threads;
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mCurrent.assign(threads, nullptr);
+            mCurrentPatches.assign(threads, 0);
+        }
+        std::atomic<size_t> next{ 0 };
+        size_t records = 0;   // under mFileMutex
+        auto worker = [&](size_t aSlot)
+        {
+#if ENABLE_MPFR
+            MathMpfr::set_default_precision(MathArithmetic<MathMpfr>::bitsCount());
+#endif
+            while (!mStop)
+            {
+                const size_t w = next++;
+                if (w >= work.size())
+                    break;
+                const size_t p = work[w].first, side = work[w].second;
                 DemoBakeEntry entry;
-                const std::vector<float> receiver = getReceiver(patch, side);
-                HelperTriangleMeshContainer* occluders = isUnlit(patch, side, mJob.light) ? nullptr : clipOccluders(*mJob.triangles, mJob.light, receiver, tolerance);
-                if (occluders == nullptr)
-                {
-                    entry.status = DemoBakeStatus::UNLIT;
-                }
-                else
-                {
-                    GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(occluders);
-                    // no debugger: the bake runs many queries, and their debug data would only slow it down
-                    std::shared_ptr<VisibilityQueryResult> result = std::make_shared<VisibilityQueryResult>();
-                    if (mJob.maximumSeconds > 0.0)
-                        result->getTimeout().setMaximumDuration(mJob.maximumSeconds);
-                    {
-                        std::lock_guard<std::mutex> lock(mMutex);
-                        mCurrent = result;
-                    }
-                    mCurrentPatch = int(p);
-                    if (!mStop)
-                        visilib::computeVisibility(occluderSet, &mJob.light[0], mJob.light.size() / 3, &receiver[0], receiver.size() / 3, mJob.config, *result);
-                    delete occluderSet;
-                    delete occluders;
-                    mCurrentPatch = -1;
-                    entry.seconds = float(result->getTimeout().getElapsed());
-                    if (mStop)
-                        break;   // stopped by the user: the query is dropped
-                    std::shared_ptr<const VisibilitySplitTree> tree = result->getSplitTree();
-                    if (result->isComplete() && tree != nullptr && tree->isValid())
-                    {
-                        entry.status = DemoBakeStatus::TREE;
-                        entry.tree = tree;
-                    }
-                    else if (mJob.maximumSeconds > 0.0 && result->getTimeout().isOver())
-                    {
-                        entry.status = DemoBakeStatus::TIMED_OUT;
-                    }
-                    else
-                    {
-                        entry.status = DemoBakeStatus::FAILED;
-                    }
-                }
+                if (!bakeSide(p, side, tolerance, aSlot, entry))
+                    break;
+                std::lock_guard<std::mutex> lock(mFileMutex);
+                if (mStop)
+                    break;   // stopped (or the record count reached) while this query ended: dropped
                 if (!DemoBakeFile::append(mJob.path, p, light, side, entry))
                 {
-                    std::lock_guard<std::mutex> lock(mMutex);
-                    mError = "cannot write the bake file " + mJob.path;
-                    mStop = true;
+                    {
+                        std::lock_guard<std::mutex> errorLock(mMutex);
+                        mError = "cannot write the bake file " + mJob.path;
+                    }
+                    requestStop();
                     break;
                 }
                 mScene->setEntry(light, p, side, entry);
                 if (mJob.maximumRecords > 0 && ++records >= mJob.maximumRecords)
-                    mStop = true;
+                    requestStop();
             }
-        }
-        mCurrentPatch = -1;
+        };
+        std::vector<std::thread> pool;
+        for (size_t slot = 1; slot < threads; slot++)
+            pool.emplace_back(worker, slot);
+        worker(0);
+        for (std::thread& thread : pool)
+            thread.join();
     }
 }

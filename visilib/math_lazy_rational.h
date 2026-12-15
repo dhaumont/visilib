@@ -217,7 +217,8 @@ struct MathLazyRational
 
     static MathLazyRationalStatistics& getStatistics()
     {
-        static MathLazyRationalStatistics statistics;
+        // per thread: queries may run in several threads at once (the scene bake), each reading its own counts
+        static thread_local MathLazyRationalStatistics statistics;
         return statistics;
     }
 

@@ -328,6 +328,21 @@ namespace
             largest = std::max(largest, std::fabs(lightA[i] - lightB[i]));
         SCENE_CHECK(largest == 0.0);
 
+        // the pool against one worker: the same trees (the queries are independent)
+        {
+            const std::string single = folder + "/single.vbake";
+            std::filesystem::remove(single);
+            BakeScene c(single);
+            c.job.threads = 1;
+            std::shared_ptr<DemoBakedScene> sceneC = c.open(opened);
+            c.bake(sceneC, 0);
+            a.job.threads = 4;
+            SCENE_CHECK(DemoSceneBaker::getThreadCount(c.job) == 1 && DemoSceneBaker::getThreadCount(a.job) == 4);
+            const std::vector<double> lightC = sampleLighting(*sceneC, c.triangles);
+            SCENE_CHECK(lightC == lightA);
+            std::filesystem::remove(single);
+        }
+
         // read back from the file: the same again
         std::shared_ptr<DemoBakedScene> reread = a.open(opened);
         SCENE_CHECK(opened == DemoBakeFile::RESUMED);

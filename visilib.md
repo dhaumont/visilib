@@ -414,9 +414,16 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
 - `GeometryOccluderSet::setExcludedFaces` / `clearExcludedFaces` (library): leaves faces out of the occluders (their
   neighbours' links to them cut, restored after; the silhouette extraction, the large occluders and the enlarged
   receiver skip them). Not needed by the bake since the clipping, kept and tested (`SolverExcludedFacesTest`).
-- **Bake** (`demo/demo_scene_baker.*`): a worker thread; LIGHTING post-processing only, exact solver, no early stop,
-  optional budget per receiver (TIMED_OUT); Stop drops the query in progress. Directional light not supported: the
-  library takes its axis from the light center to each receiver's center.
+- **Bake** (`demo/demo_scene_baker.*`): LIGHTING post-processing only, exact solver, no early stop, optional budget
+  per receiver (TIMED_OUT). A pool of worker threads ("Threads", default one per core), one query each at a time, the
+  largest receivers first (the longest queries, so that none starts last on its own); the records are written one at
+  a time, in any order. Stop drops the queries in progress. The queries are independent (each its own clipped
+  occluder set and result), and the library keeps no shared state but the lazy-rational statistics (thread_local);
+  LEDA is built without `LEDA_MULTI_THREAD`, so its precision bakes on one thread. Directional light not supported:
+  the library takes its axis from the light center to each receiver's center.
+- **Cost against the shadow mode** (centerplant case, ground, SEQ): the bake's query 81 s; the shadow mode 101 s
+  (enlarged receiver, measure, arcs requested, debugger) plus 92 s of Phase 2 (20802 arcs), and with the live arcs
+  (`liveShadowArcs`) 399 s plus 137 s: the live monitor is most of it.
 - **File** (`demo/demo_bake_file.*`, `<test cases>/bake/<case name>.vbake`): header VBAK, version 2, FNV-1a hash of the
   triangles, patches, light and query settings, the patch table; then appended records (patch, light, side, status,
   seconds, tree via `VisibilitySplitTree::write`), flushed one by one. A truncated last record is cut off on open; a
