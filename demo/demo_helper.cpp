@@ -1148,6 +1148,7 @@ void DemoConfiguration::resetSection(Section section)
         scaling1 = d.scaling1;
         receiverRotation = d.receiverRotation;
         enlargedReceiver = d.enlargedReceiver;
+        shadowArcs = d.shadowArcs;
         break;
     case SECTION_DISPLAY:
         display = d.display;
@@ -1235,7 +1236,7 @@ namespace
         "lightKind", "areaLightVertexCount", "pencilCoordinates",
         "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "occluderHeight",
         "occluderRotationX", "occluderRotationY", "occluderRotationZ", "occluderScaling",
-        "enlargedReceiver", "view",
+        "enlargedReceiver", "shadowArcs", "view",
         /* The keys of the case files of before the two modes, still in the test case folder until the tests are
         refactored: "scaling" and "normalization" are read, the others are known and ignored. */
         "scaling", "normalization", "phi", "eta", "detectApertureOnly", "directionalLight", "lightType", "lightingLayout",
@@ -1490,6 +1491,7 @@ std::string DemoConfiguration::jsonString() const
     root["receiverRotation"] = asJsonNumber(receiverRotation);
     root["occluderHeight"] = asJsonNumber(occluderHeight);
     root["enlargedReceiver"] = enlargedReceiver;
+    root["shadowArcs"] = shadowArcs;
     root["sceneRendering"] = { { "grouping", sceneGrouping }, { "ground", sceneGround }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
 
     root["monteCarlo"] = monteCarlo;
@@ -1641,6 +1643,8 @@ std::string DemoConfiguration::caseFileName() const
             segment(sceneGround != d.sceneGround, "gnd", sceneGround ? "1" : "0");
         }
         segment(enlargedReceiver != d.enlargedReceiver, "enl", enlargedReceiver ? "1" : "0");
+        if (mode == SHADOW_DISCONTINUITY)
+            segment(shadowArcs != d.shadowArcs, "arc", shadowArcs ? "1" : "0");
         segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));
     }
 
@@ -1832,6 +1836,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
     readNumber(root, "occluderScaling", occluderScaling);
 
     readBool(root, "enlargedReceiver", enlargedReceiver);
+    readBool(root, "shadowArcs", shadowArcs);
     if (root.contains("sceneRendering") && root["sceneRendering"].is_object())
     {
         const nlohmann::json& scene = root["sceneRendering"];

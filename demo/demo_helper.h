@@ -225,6 +225,11 @@ namespace visilibDemo
         /* The shadow mode traces the arcs on the receiver polygon, or on the whole plane of the receiver. */
         bool enlargedReceiver = false;
 
+        /* The shadow mode traces the shadow discontinuities (with the form factor), or, off, records only the split
+        tree of the query, from which the soft shadow image is lit: the very query the scene rendering mode bakes for
+        a receiver (see DemoSceneBaker::makeConfiguration). */
+        bool shadowArcs = true;
+
         /* The scene rendering mode: how the triangles are grouped into receivers (DemoReceiverGrouping::Type), whether
         the ground (the receiver polygon of the lighting layout) is lit too, and the budget of the query of one
         receiver in seconds (0: none; a receiver whose query runs out of it is drawn unresolved). */

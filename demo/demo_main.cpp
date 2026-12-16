@@ -158,6 +158,7 @@ namespace visilibDemo
             std::vector<float> v1;
             VisibilityExactQueryConfiguration config;
             bool shadowDiscontinuities = false;
+            bool splitTreeOnly = false;   // the exact shadow query without its arcs: only the split tree, as the scene bake records it
             VisibilityResult result = UNKNOWN;
             /* What the query computes (Phase 1), and its debug data, read live by the interface: the cells, the split
             tree for the soft shadow image (shared, so that a render can go on reading the tree of a query once another
@@ -202,7 +203,8 @@ namespace visilibDemo
             // the exact solvers drop the cells smaller than the aperture when it is checked (Monte Carlo always reads it)
             config.exactMinimumAperture = mDemoConfiguration.minimumApertureEnabled && !mDemoConfiguration.monteCarlo;
             // shadow mode: the visible share of the lines from the light to the receiver, measured on the cells
-            config.computeVisibilityMeasure = mDemoConfiguration.isShadowDiscontinuity() && !mDemoConfiguration.monteCarlo;
+            config.computeVisibilityMeasure = mDemoConfiguration.isShadowDiscontinuity() && !mDemoConfiguration.monteCarlo
+                && mDemoConfiguration.shadowArcs;
             config.visibilityMeasureSamples = size_t(std::max(1, mDemoConfiguration.measureSamples));
 #if EMBREE 
             config.useEmbree = mDemoConfiguration.embree;
@@ -235,6 +237,10 @@ namespace visilibDemo
                     | VisibilityExactQueryConfiguration::FORM_FACTOR | VisibilityExactQueryConfiguration::LIGHTING;
                 if (config.shadowMonitor != nullptr)
                     config.shadowMonitor->clear();
+            }
+            else if (job.splitTreeOnly)
+            {
+                // the query the scene bake runs for a receiver (startQuery set it): the split tree, nothing else
             }
             else
             {
@@ -271,7 +277,14 @@ namespace visilibDemo
                 std::swap(mJob.v0, mJob.v1);
             mJob.config = makeQueryConfiguration();
             // Monte Carlo samples the visibility of the light: the shadow arcs are only traced by the exact search
-            mJob.shadowDiscontinuities = mDemoConfiguration.isShadowDiscontinuity() && !mDemoConfiguration.monteCarlo;
+            const bool exactShadow = mDemoConfiguration.isShadowDiscontinuity() && !mDemoConfiguration.monteCarlo;
+            mJob.shadowDiscontinuities = exactShadow && mDemoConfiguration.shadowArcs;
+            /* Without the arcs, the query of the scene bake for this receiver: the lighting only (the split tree), no
+            measure, the occluders clipped to the slab between the light and the receiver. It is set before the enlarged
+            receiver below, which then reads the clip as the bake does. */
+            mJob.splitTreeOnly = exactShadow && !mDemoConfiguration.shadowArcs;
+            if (mJob.splitTreeOnly)
+                mJob.config = DemoSceneBaker::makeConfiguration(mJob.config);
             // the arcs found so far are read from the monitor while the query runs (see pollShadowArcs)
             mJob.config.shadowMonitor = mJob.shadowDiscontinuities ? &mShadowMonitor : nullptr;
             mLastArcPoll = std::chrono::steady_clock::time_point();
@@ -1614,6 +1627,11 @@ namespace visilibDemo
                 forceDisplay |= ImGui::SliderFloat("Size##receiver", &c.scaling1, 0.01f, 1.0f);
                 forceDisplay |= ImGui::SliderFloat("Rotation", &c.receiverRotation, 0.0f, twoPi);
                 forceDisplay |= ImGui::Checkbox("enlarged receiver", &c.enlargedReceiver);
+                if (c.isShadowDiscontinuity())
+                {
+                    // off: only the split tree of the soft shadow image, the query the scene mode bakes for a receiver
+                    forceDisplay |= ImGui::Checkbox("shadow discontinuities", &c.shadowArcs);
+                }
             }
         }
 
