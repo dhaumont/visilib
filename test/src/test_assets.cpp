@@ -24,6 +24,7 @@ tests read, then reads every description of that folder back, and checks that a 
 very meshes it was written from, to the bit: the exact alignments of the degenerate scenes live in the last digit of
 the floats. */
 
+#include <algorithm>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -87,14 +88,17 @@ bool CreateAssets(std::string& errorMessage)
 
     // every description of the folder reads, and so does its geometry
     const std::vector<DemoOccludersScene> scenes = DemoOccludersScene::list(folder);
-    const size_t expected = DemoAssetGenerator::generatedStems().size() + DemoAssetGenerator::importedStems().size();
-    if (scenes.size() < expected)
-    {
-        errorMessage = std::to_string(scenes.size()) + " descriptions read back from " + folder + ", " + std::to_string(expected) + " written";
-        return false;
-    }
+    /* The scenes the generator writes must read. The other descriptions of the folder (models of the data folder not
+    in the repository, formats not read yet) are only parsed: list leaves out the formats that cannot be read. */
+    std::vector<std::string> owned = DemoAssetGenerator::generatedStems();
+    const std::vector<std::string> imported = DemoAssetGenerator::importedStems();
+    owned.insert(owned.end(), imported.begin(), imported.end());
+    size_t found = 0;
     for (const DemoOccludersScene& scene : scenes)
     {
+        if (std::find(owned.begin(), owned.end(), scene.stem) == owned.end())
+            continue;
+        found++;
         HelperTriangleMeshContainer* container = DemoHelper::loadOccluders(scene, 1.0f);
         if (container == nullptr)
         {
@@ -102,6 +106,11 @@ bool CreateAssets(std::string& errorMessage)
             return false;
         }
         delete container;
+    }
+    if (found != owned.size())
+    {
+        errorMessage = std::to_string(found) + " of the " + std::to_string(owned.size()) + " scenes written read back from " + folder;
+        return false;
     }
 
     // a generated scene reads back as it was written

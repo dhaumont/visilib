@@ -99,8 +99,22 @@ const char* DemoOccludersScene::formatName(FileFormat aFormat)
     switch (aFormat)
     {
     case OBJ: return "obj";
+    case GLB: return "glb";
+    case FBX: return "fbx";
     default: return "unknown";
     }
+}
+
+bool DemoOccludersScene::isSupported(FileFormat aFormat)
+{
+    // the formats with a reader: extended as readers are added
+    static const FileFormat supported[] = { OBJ };
+    for (FileFormat format : supported)
+    {
+        if (format == aFormat)
+            return true;
+    }
+    return false;
 }
 
 bool DemoOccludersScene::read(const std::string& aJsonPath)
@@ -189,13 +203,13 @@ std::string DemoOccludersScene::folder()
     return DemoHelper::dataFolder() + "/occluders";
 }
 
-std::vector<DemoOccludersScene> DemoOccludersScene::list(const std::string& aFolder)
+std::vector<DemoOccludersScene> DemoOccludersScene::list(const std::string& aFolder, bool aSupportedOnly)
 {
     std::vector<DemoOccludersScene> scenes;
     for (const std::string& file : DemoHelper::listJsonFiles(aFolder))
     {
         DemoOccludersScene scene;
-        if (scene.read(aFolder + "/" + file))
+        if (scene.read(aFolder + "/" + file) && (!aSupportedOnly || isSupported(scene.format)))
             scenes.push_back(scene);
     }
     std::stable_sort(scenes.begin(), scenes.end(),

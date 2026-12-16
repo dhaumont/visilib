@@ -31,11 +31,18 @@ namespace visilibDemo
     and the tests refer to it by that stem. */
     struct DemoOccludersScene
     {
+        /* The formats a description may name. Only those of isSupported are read: the others are listed in the
+        folder ahead of their reader, and left out of the Geometry combo. */
         enum FileFormat
         {
             OBJ,
+            GLB,
+            FBX,
             FILE_FORMAT_COUNT
         };
+
+        /* Whether the geometry of this format can be read (OBJ only, for now). */
+        static bool isSupported(FileFormat aFormat);
 
         std::string name;               /* the label of the Geometry combo */
         std::string filename;           /* the geometry file, relative to the folder of the JSON file */
@@ -71,8 +78,8 @@ namespace visilibDemo
         static std::string folder();
 
         /* The descriptions of a folder, sorted by name (the order of the Geometry combo). The files that do not read
-        are reported and left out. */
-        static std::vector<DemoOccludersScene> list(const std::string& aFolder);
+        are reported and left out, and so, with aSupportedOnly, are those of a format that cannot be read yet. */
+        static std::vector<DemoOccludersScene> list(const std::string& aFolder, bool aSupportedOnly = true);
 
         /* The description of the given stem in the occluder folder. False when there is none. */
         static bool find(const std::string& aStem, DemoOccludersScene& aScene);

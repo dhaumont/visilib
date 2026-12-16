@@ -481,10 +481,19 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
 - **Cost against the shadow mode** (centerplant case, ground, SEQ): the bake's query 81 s; the shadow mode 101 s
   (enlarged receiver, measure, arcs requested, debugger) plus 92 s of Phase 2 (20802 arcs), and with the live arcs
   (`liveShadowArcs`) 399 s plus 137 s: the live monitor is most of it.
-- **File** (`demo/demo_bake_file.*`, `<test cases>/bake/<case name>.vbake`): header VBAK, version 2, FNV-1a hash of the
+- **Extract** (`DemoConfiguration::sceneExtract`, case name `ext1` / `ext2`): what each receiver's query keeps —
+  the split tree (shadow, the ray-traced image), the shadow discontinuities (`SHADOW_DISCONTINUITIES` post-processing,
+  kept as `ShadowDiscontinuityTrace`s in the record and drawn in the 3D view as the bake goes, `pollBakeTraces`), or
+  both. `DemoSceneBaker::makeConfiguration(config, aTree, anArcs)`; the hash takes the post-processing only when it
+  is not the tree alone. Arcs alone: status TREE with no tree (the renderer shades it flat; the exact image is
+  refused, Monte Carlo still works). Checked by `SceneBakeTest`: on a ground under boxes inside the slab, the baked arcs
+  are the shadow mode's. The clip at the light plane adds no arcs (its edges lie in the light plane: no line from the
+  light through them reaches the receiver); at the receiver plane its edges are true contact lines.
+- **File** (`demo/demo_bake_file.*`, `<test cases>/bake/<case name>.vbake`): header VBAK, version 3, FNV-1a hash of the
   triangles, patches, light and query settings, the patch table; then appended records (patch, light, side, status,
-  seconds, tree via `VisibilitySplitTree::write`), flushed one by one. A truncated last record is cut off on open; a
-  hash mismatch is STALE (the UI offers to discard). Resume = open + bake the pending sides.
+  seconds; for a TREE a byte of flags, the tree via `VisibilitySplitTree::write`, the arcs), flushed one by one. A
+  version-2 file (no flags, a tree only) is read and written again in version 3 on open. A truncated last record is
+  cut off on open; a hash mismatch is STALE (the UI offers to discard). Resume = open + bake the pending sides.
 - **Render** (`DemoRayTracer::setScene`): every triangle and the ground; the side the view ray meets picks the tree;
   the light is clipped to the front of that side (the polygon form factor has no horizon). Pending: flat shading;
   timed out / failed: magenta. Monte Carlo (no bake) lights every surface the same way and is the reference.

@@ -342,6 +342,13 @@ namespace visilibDemo
         switch (entry.status)
         {
         case DemoBakeStatus::TREE:
+            // a bake of the shadow discontinuities alone has no tree: the flat shading, as a patch not baked yet
+            if (entry.tree == nullptr)
+            {
+                aSample.kind = SURFACE;
+                aSample.shade = float(0.2 + 0.6 * std::fabs(normal.dot(aUnit)));
+                return;
+            }
             lightFromTree(*entry.tree, aPoint, normal, aSample, aVisited);
             return;
         case DemoBakeStatus::UNLIT:

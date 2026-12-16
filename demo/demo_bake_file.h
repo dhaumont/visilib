@@ -27,6 +27,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <vector>
 
 #include "visibility_split_tree.h"
+#include "visibility_event.h"
 #include "demo_scene_receivers.h"
 
 namespace visilibDemo
@@ -35,7 +36,7 @@ namespace visilibDemo
     enum class DemoBakeStatus : uint8_t
     {
         PENDING,     /* not baked yet (never in the file) */
-        TREE,        /* the split tree of a complete query */
+        TREE,        /* a complete query: its split tree when the shadow is extracted, its arcs when the discontinuities are */
         UNLIT,       /* the light is wholly behind this side of the receiver: no query */
         TIMED_OUT,   /* the query ran out of its budget */
         FAILED,      /* the query failed, or gave no valid tree */
@@ -45,7 +46,8 @@ namespace visilibDemo
     struct DemoBakeEntry
     {
         DemoBakeStatus status = DemoBakeStatus::PENDING;
-        std::shared_ptr<const visilib::VisibilitySplitTree> tree;   /* TREE only */
+        std::shared_ptr<const visilib::VisibilitySplitTree> tree;   /* TREE only, when the shadow is extracted (else null) */
+        std::vector<visilib::ShadowDiscontinuityTrace> traces;      /* TREE only: the shadow discontinuities, when they are extracted */
         float seconds = 0.0f;                                       /* the time of the query */
     };
 
@@ -85,10 +87,17 @@ namespace visilibDemo
         DemoBakeEntry getEntry(size_t aLight, size_t aPatch, size_t aSide) const;
         void setEntry(size_t aLight, size_t aPatch, size_t aSide, const DemoBakeEntry& anEntry);
 
+        /* The shadow discontinuities of every side baked for aLight, appended to someTraces. */
+        void getTraces(size_t aLight, std::vector<visilib::ShadowDiscontinuityTrace>& someTraces) const;
+
+        /* Bumped by every setEntry: whoever shows the bake reads it again when it changed. */
+        size_t getRevision() const;
+
         /* The counts of the sides of the patches (two per patch). */
         struct Counts
         {
             size_t total = 0, trees = 0, unlit = 0, timedOut = 0, failed = 0;
+            size_t arcs = 0;        /* the shadow discontinuities of the sides done */
             size_t getDone() const { return trees + unlit + timedOut + failed; }
             double seconds = 0.0;   /* the sum of the query times */
         };
@@ -99,6 +108,7 @@ namespace visilibDemo
         std::vector<int> mTrianglePatches;
         int mGroundPatch = -1;
         std::vector<std::vector<DemoBakeEntry>> mEntries;   /* [light][2 patch + side] */
+        size_t mRevision = 0;
         mutable std::mutex mMutex;
     };
 
@@ -107,13 +117,14 @@ namespace visilibDemo
       the query settings: see DemoSceneBaker::computeHash), the light count, then the patch table (each patch: its kind,
       ground and one-sided flags, polygon, normal and triangles) and the triangle count.
     - The records, appended: a length prefix, then the patch, the light, the side, the status, the time of the query
-      and, for a TREE, the tree (VisibilitySplitTree::write). A later record of a side replaces an earlier one (a
-      retry).
+      and, for a TREE, a byte of flags (1: a tree, 2: arcs), the tree (VisibilitySplitTree::write) and the arcs (their
+      count, then for each its event, containment, receiver normal and polyline). A later record of a side replaces an
+      earlier one (a retry). A file of version 2 has no flags: a TREE record is its tree.
     A crash during a write leaves a truncated last record: the reading stops before it, and open cuts it off. */
     class DemoBakeFile
     {
     public:
-        static constexpr uint32_t cVersion = 2;
+        static constexpr uint32_t cVersion = 3;
 
         enum OpenResult
         {
@@ -134,7 +145,9 @@ namespace visilibDemo
         static uint64_t hash(const std::string& someBytes);
 
     private:
+        /* The result of a TREE record of a file of aVersion: its tree and its arcs. */
+        static bool readResult(std::istream& aRecord, uint32_t aVersion, DemoBakeEntry& anEntry);
         static void writeHeader(std::ostream& aStream, uint64_t aHash, const DemoBakedScene& aScene);
-        static bool readHeader(std::istream& aStream, uint64_t& aHash, std::vector<DemoReceiverPatch>& somePatches, size_t& aTriangleCount, size_t& aLightCount);
+        static bool readHeader(std::istream& aStream, uint32_t& aVersion, uint64_t& aHash, std::vector<DemoReceiverPatch>& somePatches, size_t& aTriangleCount, size_t& aLightCount);
     };
 }

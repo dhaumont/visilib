@@ -35,14 +35,16 @@ using namespace visilib;
 
 namespace visilibDemo
 {
-    VisibilityExactQueryConfiguration DemoSceneBaker::makeConfiguration(const VisibilityExactQueryConfiguration& aConfiguration)
+    VisibilityExactQueryConfiguration DemoSceneBaker::makeConfiguration(const VisibilityExactQueryConfiguration& aConfiguration, bool aTree, bool anArcs)
     {
         VisibilityExactQueryConfiguration config(aConfiguration);
         if (config.solverType != VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER)
             config.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
         config.detectApertureOnly = false;
         // kept: the ground is baked on its enlarged receiver when asked (computeVisibility itself does not read it)
-        config.postProcessing = VisibilityExactQueryConfiguration::LIGHTING;
+        // what is extracted of each receiver: its split tree (the shadow), its shadow discontinuities, or both
+        config.postProcessing = (aTree ? VisibilityExactQueryConfiguration::LIGHTING : 0)
+            | (anArcs ? VisibilityExactQueryConfiguration::SHADOW_DISCONTINUITIES : 0);
         config.computeShadowDiscontinuities = false;
         config.computeVisibilityMeasure = false;
         config.splitTree = nullptr;
@@ -77,6 +79,9 @@ namespace visilibDemo
         HelperBinaryStream::write(bytes, int32_t(c.solverType));
         if (c.enlargedReceiver && aScene.getGroundPatch() >= 0)   // only when on: the bakes made before it stay valid
             HelperBinaryStream::write(bytes, uint8_t(0xE1));
+        // what is extracted, only when it is not the split tree alone: the bakes made before it stay valid
+        if (c.postProcessing != VisibilityExactQueryConfiguration::LIGHTING)
+            HelperBinaryStream::write(bytes, uint32_t(0xE2000000u | c.postProcessing));
         HelperBinaryStream::write(bytes, int32_t(c.precision));
         HelperBinaryStream::write(bytes, int32_t(c.normalization));
         HelperBinaryStream::write(bytes, c.tolerance);
@@ -336,10 +341,18 @@ namespace visilibDemo
         if (mStop)
             return false;   // stopped: the query is dropped
         std::shared_ptr<const VisibilitySplitTree> tree = result->getSplitTree();
-        if (result->isComplete() && tree != nullptr && tree->isValid())
+        const bool wantsTree = mJob.config.isRequested(VisibilityExactQueryConfiguration::LIGHTING);
+        const bool wantsArcs = mJob.config.isRequested(VisibilityExactQueryConfiguration::SHADOW_DISCONTINUITIES);
+        std::vector<ShadowDiscontinuityArc> arcs;
+        if (result->isComplete() && (!wantsTree || (tree != nullptr && tree->isValid()))
+            && (!wantsArcs || result->computeShadowDiscontinuities(arcs)))
         {
             anEntry.status = DemoBakeStatus::TREE;
-            anEntry.tree = tree;
+            if (wantsTree)
+                anEntry.tree = tree;
+            // the arcs as the shadow mode draws them: by their traces
+            for (const ShadowDiscontinuityArc& arc : arcs)
+                anEntry.traces.push_back(ShadowDiscontinuityTrace(arc));
         }
         else if (mJob.maximumSeconds > 0.0 && result->getTimeout().isOver())
         {

@@ -169,6 +169,12 @@ namespace visilibDemo
         receiver in seconds (0: none; a receiver whose query runs out of it is drawn unresolved). */
         int sceneGrouping = 1;
         bool sceneGround = true;
+        /* What the query of each receiver extracts: its split tree (the shadow, lighting the ray-traced image), its
+        shadow discontinuities (drawn in the 3D view, as in the shadow mode), or both. The order of the "Extract" combo. */
+        enum SceneExtract { EXTRACT_SHADOW, EXTRACT_DISCONTINUITY, EXTRACT_SHADOW_AND_DISCONTINUITY, SCENE_EXTRACT_COUNT };
+        int sceneExtract = EXTRACT_SHADOW;
+        bool extractsShadow() const { return sceneExtract != EXTRACT_DISCONTINUITY; }
+        bool extractsDiscontinuities() const { return sceneExtract != EXTRACT_SHADOW; }
         double sceneMaxSeconds = 0.0;
         int sceneThreads = 0;   /* the worker threads of the bake (0: one per core); not part of the case name (the trees do not depend on it) */
 

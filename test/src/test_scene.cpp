@@ -22,6 +22,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 bake of their split trees, its file, and the resume of an interrupted bake. */
 
 #include <chrono>
+#include <cstring>
+#include <iterator>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -398,10 +400,177 @@ namespace
         std::filesystem::remove_all(folder);
         return true;
     }
+
+    /* The same traces, in any order: each trace of one set has a trace of the other of the same event and the same
+    polyline within aTolerance (or reversed). */
+    bool sameTraces(const std::vector<ShadowDiscontinuityTrace>& a, const std::vector<ShadowDiscontinuityTrace>& b, double aTolerance)
+    {
+        if (a.size() != b.size())
+            return false;
+        auto close = [aTolerance](const MathVector3d& p, const MathVector3d& q) { return (p - q).getNorm() <= aTolerance; };
+        std::vector<bool> used(b.size(), false);
+        for (const ShadowDiscontinuityTrace& t : a)
+        {
+            bool found = false;
+            for (size_t j = 0; j < b.size() && !found; j++)
+            {
+                const ShadowDiscontinuityTrace& u = b[j];
+                if (used[j] || u.mEvent != t.mEvent || u.mPoints.size() != t.mPoints.size() || t.mPoints.empty())
+                    continue;
+                bool forward = true, backward = true;
+                for (size_t k = 0; k < t.mPoints.size(); k++)
+                {
+                    forward = forward && close(t.mPoints[k], u.mPoints[k]);
+                    backward = backward && close(t.mPoints[k], u.mPoints[t.mPoints.size() - 1 - k]);
+                }
+                if (forward || backward)
+                    used[j] = found = true;
+            }
+            if (!found)
+                return false;
+        }
+        return true;
+    }
+
+    /* The scene mode extracting the shadow discontinuities (see DemoConfiguration::SceneExtract): the ground under the
+    boxes of checkBake, baked with its arcs, and the arcs of the shadow mode's query on that ground; the arcs kept by the
+    bake file; the bake of the arcs alone, without a tree; a file of version 2 read and converted. */
+    bool checkBakeArcs(std::string& errorMessage)
+    {
+        const std::string folder = (std::filesystem::temp_directory_path() / "visilib_scene_arcs_test").string();
+        std::filesystem::create_directories(folder);
+        DemoBakeFile::OpenResult opened;
+        DemoReceiverPatch ground;
+        SCENE_CHECK(DemoReceiverGrouping::makePatch({ MathVector3d(-1.0, -1.0, -0.1), MathVector3d(2.0, -1.0, -0.1), MathVector3d(2.0, 2.0, -0.1), MathVector3d(-1.0, 2.0, -0.1) }, ground));
+        ground.ground = true;
+        ground.oneSided = true;
+        VisibilityExactQueryConfiguration base;
+        base.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
+
+        // the shadow and the arcs, on the ground alone
+        const std::string both = folder + "/both.vbake";
+        std::filesystem::remove(both);
+        BakeScene a(both);
+        a.patches = { ground };
+        const uint64_t shadowHash = (a.open(opened), a.job.hash);
+        a.job.config = DemoSceneBaker::makeConfiguration(base, true, true);
+        std::shared_ptr<DemoBakedScene> sceneA = a.open(opened, true);
+        SCENE_CHECK(opened == DemoBakeFile::CREATED && a.job.hash != shadowHash);
+        a.bake(sceneA, 0);
+        const DemoBakeEntry entry = sceneA->getEntry(0, 0, DemoBakedScene::FRONT);
+        SCENE_CHECK(entry.status == DemoBakeStatus::TREE && entry.tree != nullptr && entry.tree->isValid() && !entry.traces.empty());
+        SCENE_CHECK(sceneA->getCounts(0).arcs == entry.traces.size());
+
+        /* The shadow mode on the same ground: the query from the light to it, every occluder, its arcs. The boxes lie
+        between the planes of the light and of the ground, so the clip of the bake cuts nothing and the arcs agree. */
+        {
+            GeometryOccluderSet* set = DemoHelper::createOccluderSet(a.container);
+            std::vector<float> receiver;
+            for (const MathVector3d& v : ground.polygon)
+            {
+                receiver.push_back(float(v.x)); receiver.push_back(float(v.y)); receiver.push_back(float(v.z));
+            }
+            VisibilityExactQueryConfiguration config(base);
+            config.detectApertureOnly = false;
+            config.postProcessing = VisibilityExactQueryConfiguration::SHADOW_DISCONTINUITIES;
+            VisibilityQueryResult result;
+            visilib::computeVisibility(set, &a.job.light[0], a.job.light.size() / 3, &receiver[0], receiver.size() / 3, config, result);
+            std::vector<ShadowDiscontinuityArc> arcs;
+            SCENE_CHECK(result.computeShadowDiscontinuities(arcs));
+            delete set;
+            std::vector<ShadowDiscontinuityTrace> traces;
+            for (const ShadowDiscontinuityArc& arc : arcs)
+                traces.push_back(ShadowDiscontinuityTrace(arc));
+            std::cout << "    the ground with its arcs: " << entry.traces.size() << " arcs baked, " << traces.size() << " traced by the shadow mode" << std::endl;
+            SCENE_CHECK(sameTraces(entry.traces, traces, 1e-6));
+        }
+
+        // read back from the file: the same arcs, to the bit
+        {
+            std::shared_ptr<DemoBakedScene> reread = a.open(opened);
+            SCENE_CHECK(opened == DemoBakeFile::RESUMED);
+            std::vector<ShadowDiscontinuityTrace> traces;
+            reread->getTraces(0, traces);
+            SCENE_CHECK(sameTraces(entry.traces, traces, 0.0) && reread->getEntry(0, 0, DemoBakedScene::FRONT).tree != nullptr);
+        }
+
+        // the arcs alone: no tree, the same arcs, a bake of its own
+        {
+            const std::string arcsOnly = folder + "/arcs.vbake";
+            std::filesystem::remove(arcsOnly);
+            BakeScene b(arcsOnly);
+            b.patches = { ground };
+            b.job.config = DemoSceneBaker::makeConfiguration(base, false, true);
+            std::shared_ptr<DemoBakedScene> sceneB = b.open(opened);
+            SCENE_CHECK(opened == DemoBakeFile::CREATED && b.job.hash != a.job.hash && b.job.hash != shadowHash);
+            const size_t revision = sceneB->getRevision();
+            b.bake(sceneB, 0);
+            const DemoBakeEntry arcs = sceneB->getEntry(0, 0, DemoBakedScene::FRONT);
+            SCENE_CHECK(arcs.status == DemoBakeStatus::TREE && arcs.tree == nullptr && sameTraces(arcs.traces, entry.traces, 1e-9));
+            SCENE_CHECK(sceneB->getRevision() > revision);
+            std::shared_ptr<DemoBakedScene> reread = b.open(opened);
+            SCENE_CHECK(opened == DemoBakeFile::RESUMED && reread->getEntry(0, 0, DemoBakedScene::FRONT).tree == nullptr
+                && sameTraces(reread->getEntry(0, 0, DemoBakedScene::FRONT).traces, arcs.traces, 0.0));
+        }
+
+        /* A file of version 2 (the shadow of the boxes of checkBake, written in this version, then taken back: the
+        version 2 in its header, the byte of flags out of each TREE record): read, and written again in version 3. */
+        {
+            const std::string old = folder + "/old.vbake";
+            std::filesystem::remove(old);
+            BakeScene c(old);
+            std::shared_ptr<DemoBakedScene> fresh = c.open(opened);
+            const uintmax_t header = std::filesystem::file_size(old);
+            c.bake(fresh, 0);
+            const std::vector<double> expected = sampleLighting(*fresh, c.triangles);
+            std::string bytes;
+            {
+                std::ifstream input(old, std::ios::binary);
+                bytes.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+            }
+            const uint32_t two = 2;
+            bytes.replace(4, 4, reinterpret_cast<const char*>(&two), 4);
+            std::string records = bytes.substr(size_t(header)), converted = bytes.substr(0, size_t(header));
+            size_t trees = 0;
+            for (size_t at = 0; at + 4 <= records.size();)
+            {
+                uint32_t length = 0;
+                std::memcpy(&length, &records[at], 4);
+                std::string record = records.substr(at + 4, length);
+                if (uint8_t(record[9]) == uint8_t(DemoBakeStatus::TREE))
+                {
+                    record.erase(14, 1);   // after the patch, light, side, status and seconds
+                    trees++;
+                }
+                const uint32_t shorter = uint32_t(record.size());
+                converted.append(reinterpret_cast<const char*>(&shorter), 4);
+                converted += record;
+                at += 4 + length;
+            }
+            {
+                std::ofstream output(old, std::ios::binary | std::ios::trunc);
+                output << converted;
+            }
+            std::shared_ptr<DemoBakedScene> reread = c.open(opened);
+            SCENE_CHECK(trees >= 2 && opened == DemoBakeFile::RESUMED && sampleLighting(*reread, c.triangles) == expected);
+            std::ifstream input(old, std::ios::binary);
+            char head[8] = {};
+            input.read(head, 8);
+            uint32_t version = 0;
+            std::memcpy(&version, head + 4, 4);
+            SCENE_CHECK(version == DemoBakeFile::cVersion);
+            std::shared_ptr<DemoBakedScene> again = c.open(opened);
+            SCENE_CHECK(opened == DemoBakeFile::RESUMED && sampleLighting(*again, c.triangles) == expected);
+            std::cout << "    a bake file of version 2: " << trees << " trees read, written again in version " << version << std::endl;
+        }
+
+        std::filesystem::remove_all(folder);
+        return true;
+    }
 #undef SCENE_CHECK
 }
 
 bool SceneBakeTest(std::string& errorMessage)
 {
-    return checkGroupings(errorMessage) && checkBake(errorMessage);
+    return checkGroupings(errorMessage) && checkBake(errorMessage) && checkBakeArcs(errorMessage);
 }

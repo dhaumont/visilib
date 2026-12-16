@@ -104,7 +104,9 @@ HelperTriangleMeshContainer* DemoHelper::loadOccluders(const DemoOccludersScene&
         loaded = load(container, aScene.geometryPath(), aScene.fitToUnitBox);
         break;
     default:
-        break;
+        std::cerr << "occluders: the format " << DemoOccludersScene::formatName(aScene.format) << " of '" << aScene.stem << "' cannot be read yet" << std::endl;
+        delete container;
+        return nullptr;
     }
     if (!loaded || container->getGeometryCount() == 0)
     {
@@ -491,6 +493,7 @@ void DemoConfiguration::resetSection(Section section)
     case SECTION_SCENE_RENDERING:
         sceneGrouping = d.sceneGrouping;
         sceneGround = d.sceneGround;
+        sceneExtract = d.sceneExtract;
         sceneMaxSeconds = d.sceneMaxSeconds;
         sceneThreads = d.sceneThreads;
         break;
@@ -813,7 +816,7 @@ std::string DemoConfiguration::jsonString() const
     root["occluderHeight"] = asJsonNumber(occluderHeight);
     root["enlargedReceiver"] = enlargedReceiver;
     root["shadowArcs"] = shadowArcs;
-    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "ground", sceneGround }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
+    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "ground", sceneGround }, { "extract", sceneExtract }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
 
     root["monteCarlo"] = monteCarlo;
     root["minimumApertureEnabled"] = minimumApertureEnabled;
@@ -910,6 +913,7 @@ std::string DemoConfiguration::caseFileName() const
         if (mode == SCENE_RENDERING)
         {
             segment(sceneGrouping != d.sceneGrouping, "grp", std::to_string(sceneGrouping));
+            segment(sceneExtract != d.sceneExtract, "ext", std::to_string(sceneExtract));
             segment(sceneGround != d.sceneGround, "gnd", sceneGround ? "1" : "0");
         }
         // the scene mode enlarges only the ground: without it, the flag changes nothing
@@ -1117,6 +1121,8 @@ void DemoConfiguration::readConfig(const std::string& filename)
         readNumber(scene, "grouping", sceneGrouping);
         sceneGrouping = std::max(0, std::min(1, sceneGrouping));
         readBool(scene, "ground", sceneGround);
+        readNumber(scene, "extract", sceneExtract);
+        sceneExtract = std::max(0, std::min(int(SCENE_EXTRACT_COUNT) - 1, sceneExtract));
         readNumber(scene, "maxSeconds", sceneMaxSeconds);
         sceneMaxSeconds = std::max(0.0, sceneMaxSeconds);
         readNumber(scene, "threads", sceneThreads);

@@ -43,6 +43,7 @@ namespace visilibDemo
         mTrianglePatches = anOther.mTrianglePatches;
         mGroundPatch = anOther.mGroundPatch;
         mEntries = anOther.mEntries;
+        mRevision = anOther.mRevision;
     }
 
     void DemoBakedScene::setPatches(std::vector<DemoReceiverPatch> somePatches, size_t aTriangleCount, size_t aLightCount)
@@ -76,7 +77,25 @@ namespace visilibDemo
         std::lock_guard<std::mutex> lock(mMutex);
         const size_t index = SIDE_COUNT * aPatch + aSide;
         if (aLight < mEntries.size() && aSide < SIDE_COUNT && index < mEntries[aLight].size())
+        {
             mEntries[aLight][index] = anEntry;
+            mRevision++;
+        }
+    }
+
+    void DemoBakedScene::getTraces(size_t aLight, std::vector<ShadowDiscontinuityTrace>& someTraces) const
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        if (aLight >= mEntries.size())
+            return;
+        for (const DemoBakeEntry& entry : mEntries[aLight])
+            someTraces.insert(someTraces.end(), entry.traces.begin(), entry.traces.end());
+    }
+
+    size_t DemoBakedScene::getRevision() const
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        return mRevision;
     }
 
     std::vector<MathVector3d> DemoBakedScene::getGroundPolygon(size_t aLight) const
@@ -107,6 +126,7 @@ namespace visilibDemo
             default: break;
             }
             counts.seconds += entry.seconds;
+            counts.arcs += entry.traces.size();
         }
         return counts;
     }
@@ -142,16 +162,17 @@ namespace visilibDemo
         }
     }
 
-    bool DemoBakeFile::readHeader(std::istream& aStream, uint64_t& aHash, std::vector<DemoReceiverPatch>& somePatches, size_t& aTriangleCount, size_t& aLightCount)
+    bool DemoBakeFile::readHeader(std::istream& aStream, uint32_t& aVersion, uint64_t& aHash, std::vector<DemoReceiverPatch>& somePatches, size_t& aTriangleCount, size_t& aLightCount)
     {
         char magic[4] = { 0, 0, 0, 0 };
         uint32_t version = 0, lights = 0, triangles = 0, patches = 0;
         if (!aStream.read(magic, 4) || std::string(magic, 4) != std::string(cMagic, 4) || !HelperBinaryStream::read(aStream, version)
-            || version != cVersion || !HelperBinaryStream::read(aStream, aHash) || !HelperBinaryStream::read(aStream, lights)
+            || (version != cVersion && version != 2) || !HelperBinaryStream::read(aStream, aHash) || !HelperBinaryStream::read(aStream, lights)
             || !HelperBinaryStream::read(aStream, triangles) || !HelperBinaryStream::read(aStream, patches))
         {
             return false;
         }
+        aVersion = version;
         aTriangleCount = triangles;
         aLightCount = lights;
         somePatches.clear();
@@ -182,6 +203,41 @@ namespace visilibDemo
         return true;
     }
 
+    bool DemoBakeFile::readResult(std::istream& aRecord, uint32_t aVersion, DemoBakeEntry& anEntry)
+    {
+        // version 2: the tree alone
+        uint8_t flags = 1;
+        if (aVersion >= 3 && !HelperBinaryStream::read(aRecord, flags))
+            return false;
+        if ((flags & 1) != 0)
+        {
+            std::shared_ptr<VisibilitySplitTree> tree = std::make_shared<VisibilitySplitTree>();
+            if (!tree->read(aRecord))
+                return false;
+            anEntry.tree = tree;
+        }
+        if ((flags & 2) != 0)
+        {
+            uint32_t count = 0;
+            if (!HelperBinaryStream::read(aRecord, count) || count > (1u << 24))
+                return false;
+            anEntry.traces.resize(count);
+            for (ShadowDiscontinuityTrace& trace : anEntry.traces)
+            {
+                uint8_t event = 0, containment = 0;
+                if (!HelperBinaryStream::read(aRecord, event) || event > uint8_t(ShadowDiscontinuityArc::EE_COPLANAR)
+                    || !HelperBinaryStream::read(aRecord, containment) || containment > uint8_t(ShadowDiscontinuityArc::INDETERMINATE)
+                    || !HelperBinaryStream::read(aRecord, trace.mNormal) || !HelperBinaryStream::read(aRecord, trace.mPoints))
+                {
+                    return false;
+                }
+                trace.mEvent = ShadowDiscontinuityArc::Event(event);
+                trace.mContainment = ShadowDiscontinuityArc::Containment(containment);
+            }
+        }
+        return true;
+    }
+
     DemoBakeFile::OpenResult DemoBakeFile::open(const std::string& aPath, uint64_t aHash, DemoBakedScene& aScene, bool aDiscard, std::string& aMessage)
     {
         std::error_code error;
@@ -206,7 +262,8 @@ namespace visilibDemo
         uint64_t hash = 0;
         std::vector<DemoReceiverPatch> patches;
         size_t triangles = 0, lights = 0;
-        if (!readHeader(input, hash, patches, triangles, lights))
+        uint32_t version = 0;
+        if (!readHeader(input, version, hash, patches, triangles, lights))
         {
             aMessage = "not a bake file of this version: " + aPath;
             return DAMAGED;
@@ -245,13 +302,8 @@ namespace visilibDemo
                 break;
             }
             entry.status = DemoBakeStatus(status);
-            if (entry.status == DemoBakeStatus::TREE)
-            {
-                std::shared_ptr<VisibilitySplitTree> tree = std::make_shared<VisibilitySplitTree>();
-                if (!tree->read(record))
-                    break;
-                entry.tree = tree;
-            }
+            if (entry.status == DemoBakeStatus::TREE && !readResult(record, version, entry))
+                break;
             aScene.setEntry(light, patch, side, entry);
             good = input.tellg();
             records++;
@@ -266,6 +318,26 @@ namespace visilibDemo
         {
             aMessage = "bake resumed, " + std::to_string(records) + " records";
         }
+        if (version != cVersion)
+        {
+            /* A file of an older version: written again in this one, its records with it, so that the records the bake
+            appends next are read as the header says. */
+            std::ofstream output(aPath, std::ios::binary | std::ios::trunc);
+            writeHeader(output, aHash, aScene);
+            output.close();
+            for (size_t l = 0; l < aScene.getLightCount(); l++)
+                for (size_t p = 0; p < aScene.getPatches().size(); p++)
+                    for (size_t side = 0; side < DemoBakedScene::SIDE_COUNT; side++)
+                    {
+                        const DemoBakeEntry entry = aScene.getEntry(l, p, side);
+                        if (entry.status != DemoBakeStatus::PENDING && !append(aPath, p, l, side, entry))
+                        {
+                            aMessage = "cannot write the bake file " + aPath;
+                            return DAMAGED;
+                        }
+                    }
+            aMessage += ", converted to version " + std::to_string(cVersion);
+        }
         return RESUMED;
     }
 
@@ -277,8 +349,25 @@ namespace visilibDemo
         HelperBinaryStream::write(record, uint8_t(aSide));
         HelperBinaryStream::write(record, uint8_t(anEntry.status));
         HelperBinaryStream::write(record, anEntry.seconds);
-        if (anEntry.status == DemoBakeStatus::TREE && anEntry.tree != nullptr)
-            anEntry.tree->write(record);
+        if (anEntry.status == DemoBakeStatus::TREE)
+        {
+            const bool tree = anEntry.tree != nullptr;
+            const bool arcs = !anEntry.traces.empty();
+            HelperBinaryStream::write(record, uint8_t((tree ? 1 : 0) | (arcs ? 2 : 0)));
+            if (tree)
+                anEntry.tree->write(record);
+            if (arcs)
+            {
+                HelperBinaryStream::write(record, uint32_t(anEntry.traces.size()));
+                for (const ShadowDiscontinuityTrace& trace : anEntry.traces)
+                {
+                    HelperBinaryStream::write(record, uint8_t(trace.mEvent));
+                    HelperBinaryStream::write(record, uint8_t(trace.mContainment));
+                    HelperBinaryStream::write(record, trace.mNormal);
+                    HelperBinaryStream::write(record, trace.mPoints);
+                }
+            }
+        }
         const std::string bytes = record.str();
         std::ofstream output(aPath, std::ios::binary | std::ios::app);
         HelperBinaryStream::write(output, uint32_t(bytes.size()));

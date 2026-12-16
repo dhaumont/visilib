@@ -496,7 +496,7 @@ namespace visilibDemo
 
             aJob = DemoSceneBaker::Job();
             aJob.light = v0;
-            aJob.config = DemoSceneBaker::makeConfiguration(makeQueryConfiguration());
+            aJob.config = DemoSceneBaker::makeConfiguration(makeQueryConfiguration(), c.extractsShadow(), c.extractsDiscontinuities());
             aJob.hash = DemoSceneBaker::computeHash(triangles, *bake, aJob.light, aJob.config);
             aJob.path = getBakePath();
             aJob.maximumSeconds = c.sceneMaxSeconds;
@@ -576,8 +576,10 @@ namespace visilibDemo
                     snprintf(text, sizeof(text), "%zu / %zu receiver sides", counts.getDone(), counts.total);
                 ImGui::ProgressBar(counts.total > 0 ? float(counts.getDone()) / float(counts.total) : 0.0f, ImVec2(-FLT_MIN, 0), text);
             }
-            ImGui::Text("%zu receivers, %zu / %zu sides baked (%zu trees, %zu unlit, %zu timed out, %zu failed), %.1f s of queries",
+            ImGui::Text("%zu receivers, %zu / %zu sides baked (%zu done, %zu unlit, %zu timed out, %zu failed), %.1f s of queries",
                 mBake->getPatches().size(), counts.getDone(), counts.total, counts.trees, counts.unlit, counts.timedOut, counts.failed, counts.seconds);
+            if (mDemoConfiguration.extractsDiscontinuities())
+                ImGui::Text("%zu shadow discontinuities", counts.arcs);
             if (mBakeName != name)
                 ImGui::TextDisabled("the settings changed since: the bake shown is of the former ones");
             else if (!mBakeMessage.empty())
@@ -613,6 +615,16 @@ namespace visilibDemo
             {
                 ImGui::SameLine();
                 ImGui::TextDisabled("(baked without the ground: clear the bake to add it)");
+            }
+            /* What the query of each receiver extracts: the split tree that lights the ray-traced image (the shadow), the
+            shadow discontinuities drawn in the 3D view, or both. Each choice has a bake of its own. */
+            const char* extracts[] = { "shadow", "discontinuity", "shadow+discontinuity" };
+            if (ImGui::Combo("Extract", &c.sceneExtract, extracts, IM_ARRAYSIZE(extracts)))
+            {
+                forceDisplay = true;
+                // the bake of the new settings, when there is one
+                DemoSceneBaker::Job job;
+                prepareBake(false, false, job);
             }
             if (ImGui::InputDouble("Max seconds per receiver", &c.sceneMaxSeconds, 1.0, 10.0, "%.1f"))
                 c.sceneMaxSeconds = std::max(0.0, c.sceneMaxSeconds);
@@ -659,6 +671,11 @@ namespace visilibDemo
             {
                 if (isRendering() || !mHasCamera || meshContainer == nullptr || !getSceneLightGeometry(light))
                     return false;
+                if (!monteCarlo && !mDemoConfiguration.extractsShadow())
+                {
+                    setStatus("no shadow extracted (Extract: discontinuity): choose Monte Carlo, or extract the shadow");
+                    return false;
+                }
                 if (!monteCarlo)
                 {
                     // the bake of the current settings: the one in memory, or read from its file
@@ -931,6 +948,7 @@ namespace visilibDemo
             mFormFactorUndecided = -1.0;
             mSplitTree = nullptr;
             mShadowTraces.clear();
+            mTracesBake = nullptr;   // the scene mode reads the arcs of its bake again (see pollBakeTraces)
             mDisplayedReceiver = computeDisplayedReceiver();
             mInterrupted = false;
         }
@@ -1021,10 +1039,40 @@ namespace visilibDemo
             mDisplayedReceiver = mJob.receiver;
         }
 
+        /* The scene mode with the shadow discontinuities: the arcs of every receiver side baked, drawn in the 3D view, read
+        again whenever the bake recorded a side (a few times a second at most while it runs). */
+        void pollBakeTraces()
+        {
+            const DemoConfiguration& c = mDemoConfiguration;
+            const bool shown = c.isSceneRendering() && c.extractsDiscontinuities() && mBake != nullptr
+                && mBakeName == c.caseFileName();
+            if (!shown)
+            {
+                if (mTracesBake != nullptr)
+                {
+                    mShadowTraces.clear();
+                    mTracesBake = nullptr;
+                }
+                return;
+            }
+            const size_t revision = mBake->getRevision();
+            if (mTracesBake == mBake.get() && revision == mTracesRevision)
+                return;
+            const auto now = std::chrono::steady_clock::now();
+            if (mTracesBake == mBake.get() && now - mLastTracesPoll < std::chrono::milliseconds(250))
+                return;
+            mLastTracesPoll = now;
+            mTracesBake = mBake.get();
+            mTracesRevision = revision;
+            mShadowTraces.clear();
+            mBake->getTraces(0, mShadowTraces);
+        }
+
         void animate()
         {
             publishQuery();
             pollShadowArcs();
+            pollBakeTraces();
 
             /* The animation moves the light once the query of its last position is answered, and computes the new
             position: each step is computed in full, but the interface is not frozen meanwhile. */
@@ -2061,7 +2109,7 @@ namespace visilibDemo
             ImGui::SameLine();
             ImGui::Checkbox("axes", &d.axes);
             ImGui::Checkbox("cull source back faces", &d.cullSourceBackFaces);
-            if (c.isShadowDiscontinuity())
+            if (c.isShadowDiscontinuity() || (c.isSceneRendering() && c.extractsDiscontinuities()))
             {
                 // the number of arcs of each kind, those of a directional or a point light counted as VE
                 size_t eee = 0, ve = 0, internal = 0;
@@ -2739,6 +2787,9 @@ namespace visilibDemo
         std::string mBakeName;                // the case file name of the settings mBake is of
         std::string mBakeMessage;             // what the bake file said when opened
         bool mBakeStale = false;
+        const DemoBakedScene* mTracesBake = nullptr;   // the bake whose arcs mShadowTraces holds (scene mode), or null
+        size_t mTracesRevision = 0;                    // its revision then
+        std::chrono::steady_clock::time_point mLastTracesPoll;
         bool mRebakeRequested = false;        // bake the current settings anew once the change of the settings is applied              // the bake file is of other settings (or damaged): it can be discarded
         bool mBakeRetryFailed = false;        // a resumed bake queries again the receivers timed out or failed
 

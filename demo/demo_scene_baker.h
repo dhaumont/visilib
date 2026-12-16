@@ -47,7 +47,8 @@ namespace visilibDemo
       polygon facing that side, with the LIGHTING
       post-processing only, an exact solver and every line searched (the query clips the light to the front of the
       receiver: a light the plane of the patch cuts lights each side by its own part);
-    - its record: TREE, TIMED_OUT (the budget per receiver ran out) or FAILED.
+    - its record: TREE (a complete query: its split tree, its shadow discontinuities, or both, as the configuration asks),
+      TIMED_OUT (the budget per receiver ran out) or FAILED.
 
     Why the slab: the query decides on lines, not on segments. The planes of the light and of the receiver do not bound
     the shaft of its silhouette extraction, and a face the line crosses beyond the receiver (the other faces of the
@@ -76,8 +77,10 @@ namespace visilibDemo
 
         ~DemoSceneBaker() { stop(); }
 
-        /* The configuration of the queries of the bake, from the configuration of the demo. */
-        static visilib::VisibilityExactQueryConfiguration makeConfiguration(const visilib::VisibilityExactQueryConfiguration& aConfiguration);
+        /* The configuration of the queries of the bake, from the configuration of the demo: each extracts the split tree
+        of its receiver (aTree, the shadow), its shadow discontinuities (anArcs), or both. */
+        static visilib::VisibilityExactQueryConfiguration makeConfiguration(const visilib::VisibilityExactQueryConfiguration& aConfiguration,
+            bool aTree = true, bool anArcs = false);
 
         /* The hash of what the trees depend on: the scene triangles, the patches, the light and the query settings. */
         static uint64_t computeHash(const DemoSceneTriangles& someTriangles, const DemoBakedScene& aScene, const std::vector<float>& aLight,
