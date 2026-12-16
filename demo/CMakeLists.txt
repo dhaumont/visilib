@@ -21,6 +21,8 @@ set(Src
    demo_debug_visualisation_gl.cpp
    demo_helper.h
    demo_helper.cpp
+   demo_occluders_scene.h
+   demo_occluders_scene.cpp
    demo_main.cpp
    demo_ray_caster.h
    demo_ray_caster.cpp

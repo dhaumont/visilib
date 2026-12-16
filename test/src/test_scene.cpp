@@ -112,17 +112,17 @@ namespace
 
     bool checkGroupings(std::string& errorMessage)
     {
-        /* The noisy scenes take their noise from rand(): several seeds, so that the test does not depend on the tests
-        run before it. */
-        for (unsigned seed = 1; seed <= 8; seed++)
-        for (DemoConfiguration::SCENE_TYPE scene : { DemoConfiguration::SIMPLE_CUBE, DemoConfiguration::NOISY_CUBE, DemoConfiguration::CUBES_AND_GRID, DemoConfiguration::NOISY_SPHERE })
+        /* The noise of the noisy scenes is the one of their file (see DemoAssetGenerator): the same on every run. */
+        for (const std::string scene : { "simple_cube", "noisy_cube", "cubes_and_grid", "noisy_sphere" })
         {
-            if (seed > 1 && scene != DemoConfiguration::NOISY_CUBE && scene != DemoConfiguration::NOISY_SPHERE)
-                continue;
             DemoConfiguration configuration = DemoConfiguration::defaultsFor(DemoConfiguration::SCENE_RENDERING);
-            configuration.sceneIndex = scene;
-            srand(seed);
+            configuration.occluders = scene;
             HelperTriangleMeshContainer* container = DemoHelper::createLightingScene(configuration);
+            if (container == nullptr)
+            {
+                errorMessage = scene + ": the occluders do not read";
+                return false;
+            }
             DemoSceneTriangles triangles;
             triangles.build(*container);
             size_t counts[2] = { 0, 0 };
@@ -133,17 +133,16 @@ namespace
                 counts[type] = patches.size();
                 if (!checkPatches(triangles, patches, errorMessage))
                 {
-                    errorMessage = std::string(DemoConfiguration::sceneName(scene)) + " (seed " + std::to_string(seed) + "), " + DemoReceiverGrouping::typeName(DemoReceiverGrouping::Type(type)) + ": " + errorMessage;
+                    errorMessage = scene + ", " + DemoReceiverGrouping::typeName(DemoReceiverGrouping::Type(type)) + ": " + errorMessage;
                     delete container;
                     return false;
                 }
             }
-            if (seed == 1)
-                std::cout << "    " << DemoConfiguration::sceneName(scene) << ": " << triangles.size() << " triangles, " << counts[1] << " planar patches" << std::endl;
+            std::cout << "    " << scene << ": " << triangles.size() << " triangles, " << counts[1] << " planar patches" << std::endl;
             delete container;
             /* The simple cube is subdivided once: each face is two triangles cut in four, the vertices of the middle of
             the diagonal not shared (the two halves of a face are not adjacent, for the occluder set either). */
-            if (scene == DemoConfiguration::SIMPLE_CUBE && (triangles.size() != 48 || counts[0] != 48 || counts[1] != 12))
+            if (scene == "simple_cube" && (triangles.size() != 48 || counts[0] != 48 || counts[1] != 12))
             {
                 errorMessage = "the simple cube: 48 triangles in 48 patches, and in 12 planar patches";
                 return false;

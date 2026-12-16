@@ -65,6 +65,8 @@ struct TestDefinition
 
 const TestDefinition cTests[] =
 {
+    // first: the occluder scenes the other tests read, written again (the same files on every run)
+    { "CreateAssets", &CreateAssets },
     { "MathCombinatorialTest", &MathCombinatorialTest },
     { "MathPluckerParallelTest", &MathPluckerParallelTest },
     { "MathPluckerPerspectiveTest", &MathPluckerPerspectiveTest },

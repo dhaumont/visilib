@@ -24,6 +24,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <cstdlib>
+#include <iomanip>
+#include <limits>
 
 #include "helper_triangle_mesh_container.h"
 #include "helper_triangle_mesh.h"
@@ -122,6 +125,32 @@ namespace visilib
         size_t firstVertexIndex = 0;
         size_t indexCount = 0;
 
+        /* The vertices and faces read since the last object ("o") make one mesh: the indices of the file are global,
+        so the next mesh counts its vertices from the end of this one. */
+        auto flushMesh = [&]()
+        {
+            if (faceCount > 0 && vertices.size() > 0)
+            {
+                if (indices[0] < 0)
+                {
+                    size_t firstVertex = vertices.size() / 3 + 1;
+
+                    for (int i = 0; i < indices.size(); i++)
+                    {
+                        indices[i] = static_cast<int>(firstVertex + indices[i]);
+                    }
+                }
+                HelperTriangleMesh* mesh = new HelperTriangleMesh(vertices, indices);
+
+                mScene->add(mesh);
+            }
+            firstVertexIndex += vertices.size() / 3;
+            faceCount = 0;
+            indexCount = 0;
+            vertices.clear();
+            indices.clear();
+        };
+
         while (!stream.eof())
         {
             tokens.clear();
@@ -156,13 +185,18 @@ namespace visilib
                 vertices.clear();
                 indices.clear();			*/
             }
-            if (header.compare("v") == 0)	// vertex
+            if (header.compare("o") == 0)	// object: a mesh of its own (the groups "g" stay in the one mesh)
+            {
+                flushMesh();
+            }
+            else if (header.compare("v") == 0)	// vertex
             {
                 if (numTokens < 4) return false;
 
-                float x = (float)atof(tokens[1].c_str());
-                float y = (float)atof(tokens[2].c_str());
-                float z = (float)atof(tokens[3].c_str());
+                // strtof, not atof then a cast: the shortest decimal of a float reads back as that very float
+                float x = std::strtof(tokens[1].c_str(), nullptr);
+                float y = std::strtof(tokens[2].c_str(), nullptr);
+                float z = std::strtof(tokens[3].c_str(), nullptr);
                 vertices.push_back(x);
                 vertices.push_back(y);
                 vertices.push_back(z);
@@ -200,21 +234,7 @@ namespace visilib
             }
         }
 
-        if (faceCount > 0 && vertices.size() > 0)
-        {
-            if (indices[0] < 0)
-            {
-                size_t firstVertex = vertices.size() / 3 + 1;
-
-                for (int i = 0; i < indices.size(); i++)
-                {
-                    indices[i] = static_cast<int>(firstVertex + indices[i]);
-                }
-            }
-            HelperTriangleMesh* mesh = new HelperTriangleMesh(vertices, indices);
-
-            mScene->add(mesh);
-        }
+        flushMesh();
 
         return true;
     }
@@ -238,6 +258,8 @@ namespace visilib
                                                            const std::vector<int> & indices
                                                            )
     {   
+        // every digit a float needs to read back as itself: an exact alignment survives the file
+        stream << std::setprecision(std::numeric_limits<float>::max_digits10);
         stream << "#Mesh (v:" << vertices.size() << ", f:" << indices.size()/3 << ")" << std::endl;
         
         for (size_t i = 0; i < vertices.size(); i++)

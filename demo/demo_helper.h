@@ -24,6 +24,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <vector>
 #include "visilib.h"
 #include "helper_triangle_mesh_container.h"
+#include "demo_occluders_scene.h"
 
 namespace visilibDemo
 {
@@ -81,82 +82,6 @@ namespace visilibDemo
 
     struct DemoConfiguration
     {
-        enum SCENE_TYPE
-        {
-            SINGLE_TRIANGLE_01,
-            SINGLE_TRIANGLE_02,
-            SINGLE_TRIANGLE_03,
-            SINGLE_TRIANGLE_04,
-            SLOT_OFF_AXIS_01,
-            SLOT_OFF_AXIS_02,
-            SLOT_OFF_AXIS_03,
-            SLOT_OFF_AXIS_04,
-            SLOT_OFF_AXIS_05,
-            SLOT_ON_AXIS_01,
-            SPHERE_WITH_HOLES,
-            REGULAR_GRID,
-            NOISY_SPHERE,
-            SIMPLE_CUBE,
-            NOISY_CUBE,
-            CUBES_AND_GRID,
-            CUBES_AND_GRID_100,
-
-            /* The aligned geometries the degenerate suite runs. Each one puts a splitting
-            hyperplane close to a facet the polytope already has, which is where the exact
-            search stops being able to tell two answers apart: see the comment of the matching
-            branch of DemoHelper::createScene for what is aligned with what. */
-            DEGENERATE_FAN_PLATE,
-            DEGENERATE_HAIRLINE_SLOT,
-            DEGENERATE_ALIGNED_STACK,
-            DEGENERATE_REGULUS_FRAME,
-            DEGENERATE_CUBE_ON_GRID,
-            DEGENERATE_TRIANGLE_FAN_DISK,
-            DEGENERATE_CUBE_GRID,
-            DEGENERATE_CRACKED_CUBES,
-            DEGENERATE_OCCLUSION_FUSION,
-            DEGENERATE_SPIKE,
-            DEGENERATE_SPIRAL,
-            DEGENERATE_OCCLUSION_FUSION_BLOCKED,
-
-            /* The models shipped in demo/data, the suite SolverModelTests runs. Each one is read as
-            it stands and brought to the unit box, so that the blocker between the two query polygons
-            is of one size whatever units the file itself uses. Same order as the names of
-            DemoConfiguration::sceneName, the files of DemoConfiguration::modelName, and the Scene
-            combo of the interface. */
-            MODEL_ABACUS,
-            MODEL_BIRCH01,
-            MODEL_CAVATAP2,
-            MODEL_CENTERPLANT,
-            MODEL_CENTERPLANT3,
-            MODEL_CERCLE,
-            MODEL_CHAINLNK,
-            MODEL_CONE,
-            MODEL_DNA,
-            MODEL_GLASSES,
-            MODEL_HAND,
-            MODEL_SMALL,
-            MODEL_SPHERE_WITH_HOLES,
-            MODEL_SPHERE_WITH_HOLES2,
-            MODEL_TENNIS_RACKET,
-
-            /* Exact degeneracies made by the relative position of simple objects that do not touch
-            and are not degenerate themselves: the alignment holds to the float rounding, not to a few
-            thousandths as the DEGENERATE_ scenes above. They come after the models because the case
-            files store the scene as its index. See the matching branches of DemoHelper::createScene. */
-            DEGENERATE_FOUR_PILLARS,
-            DEGENERATE_COMMON_TRANSVERSAL,
-            DEGENERATE_DIAGONAL_CUBES,
-            DEGENERATE_COPLANAR_CHECKERBOARD,
-            DEGENERATE_LIGHT_ON_EDGE_LINE,
-            DEGENERATE_HOMOTHETIC_CUBES,
-            DEGENERATE_EXACT_REGULUS,
-            /* A saguaro, demo/data/cactus.obj written by demo/data/generate_cactus.py: a ribbed trunk, two
-            elbowed arms and spines along the rib crests. A model, but placed after the scenes above for
-            the same reason, the case files store the scene as its index. */
-            MODEL_CACTUS,
-            COUNT
-        };
-
         std::string getStatusString(bool enable)
         {
             return enable ? "ON" : "OFF";
@@ -266,7 +191,10 @@ namespace visilibDemo
         float eta0 = 0;
         float phi1 = 0;
         float eta1 = 0;
-        DemoConfiguration::SCENE_TYPE sceneIndex = DemoConfiguration::SINGLE_TRIANGLE_01;
+        /* The occluders: the stem of their description in the occluder folder (see DemoOccludersScene). Empty
+        when a case file names none, as the files of before the scenes became files: no geometry is read then. */
+        std::string occluders = cDefaultOccluders;
+        static constexpr const char* cDefaultOccluders = "single_triangle_01";
 
         /* The lighting layout of the shadow mode: the scene stands on the vertical axis z, instead of the x axis of
         the test cases. The receiver is the ground: horizontal at the height 0, centred on the axis. The occluders
@@ -380,11 +308,6 @@ namespace visilibDemo
         in message. */
         bool writeTestCase(const std::string& folder, std::string& message) const;
 
-        static const char* sceneName(SCENE_TYPE scene);
-
-        /* The file of a MODEL_* scene in the data folder, empty for every other scene. */
-        static const char* modelName(SCENE_TYPE scene);
-
         void displaySummary();
         static const std::string toStr(VisibilityExactQueryConfiguration::PrecisionType p);
         static const std::string toStr(VisibilityExactQueryConfiguration::SolverType p);
@@ -402,15 +325,25 @@ namespace visilibDemo
         /* The two query polygons of the region mode: S at phi0 + pi, eta0, and R at phi1, eta1. */
         static void generateRegionQuery(const DemoConfiguration& configuration, std::vector<float>& v0, std::vector<float>& v1);
         static bool load(visilib::HelperTriangleMeshContainer* scene, const std::string& fileName, bool removeDegeneratedTriangles = false);
-        static double getApertureSize(DemoConfiguration::SCENE_TYPE s);
-        static int getSubdivision(DemoConfiguration::SCENE_TYPE s);
-        static visilib::HelperTriangleMeshContainer* createScene(DemoConfiguration::SCENE_TYPE s, float globalScalingFactor);
+
+        /* The occluders a description imports, in the x layout of the test cases: the geometry file as it stands,
+        or brought to the unit box with its degenerate faces dropped (fitToUnitBox), then scaled by
+        aGlobalScaling. nullptr when the file does not read. The Size and Rotations of the description are the
+        starting values of the Occluders section, applied by transformOccluders, not here. */
+        static visilib::HelperTriangleMeshContainer* loadOccluders(const DemoOccludersScene& aScene, float aGlobalScaling);
+
+        /* The same, from the stem of a description in the occluder folder. nullptr when there is none. */
+        static visilib::HelperTriangleMeshContainer* loadOccluders(const std::string& aStem, float aGlobalScaling);
+
+        /* Puts the Size and Rotations of the Occluders section back to the values of the description of the
+        occluders of the configuration (1 and 0 without one). */
+        static void resetOccluderTransform(DemoConfiguration& aConfiguration);
 
         /* The lighting layout of the shadow mode (see DemoConfiguration::isLightingLayout). The default orientation of a scene in it: the
         rotation by phi about y then by theta about z that stands the scene on the vertical axis. Every scene starts
         at phi = pi/2, theta = 0, which turns the x axis of the test cases into -z: the side of the scene the source
         faced at -x faces the light above. */
-        static void getDefaultOrientation(DemoConfiguration::SCENE_TYPE s, float& theta, float& phi);
+        static void getDefaultOrientation(float& theta, float& phi);
 
         /* The occluders of the lighting layout: the scene turned by its default
         orientation, then by the occluder transform (transformOccluders), centred on the origin. */
@@ -444,6 +377,9 @@ namespace visilibDemo
         time for the same reason. */
         static std::string dataFolder();
         static std::vector<std::string> listTestCaseFiles(const std::string& folder, bool withLightingLayout = true);
+
+        /* The names of the .json files of a folder, sorted (none for a missing folder). */
+        static std::vector<std::string> listJsonFiles(const std::string& folder);
 
         /* The tag of the cases written in the lighting layout, in their file names: the tests, which replay the x
         layout, leave them out. */

@@ -28,7 +28,10 @@ set(Tests
     ./src/test_shadow.cpp
     ./src/test_image.cpp
     ./src/test_scene.cpp
+    ./src/test_assets.cpp
     ../demo/demo_helper.cpp
+    ../demo/demo_occluders_scene.cpp
+    ../demo/demo_asset_generator.cpp
     ../demo/demo_scene_receivers.cpp
     ../demo/demo_bake_file.cpp
     ../demo/demo_scene_baker.cpp

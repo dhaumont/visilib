@@ -521,7 +521,7 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
 - **Follow one line**: pick a line known to be free (a ray cast with clearance against the boxes, in Python), then
   test cell membership with `getCellFacets` at every place a solver drops a cell (HIDDEN returns, *and* the silent
   "LEAF REJECTED" path) and in the extractor's visible cells.
-- **Symmetric scenes** (cracked cubes, `sceneIndex` 24) expose asymmetric losses quickly: compare each arc with its
+- **Symmetric scenes** (cracked cubes, occluders `degenerate_cracked_cubes`) expose asymmetric losses quickly: compare each arc with its
   mirror images.
 - Check the edge registry (`registerOccluderEdge`) to see whether a silhouette edge was ever used as a splitter.
 

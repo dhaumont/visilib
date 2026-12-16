@@ -1,0 +1,10 @@
+{
+  "name": "MODEL_CENTERPLANT3",
+  "filename": "../centerplant3.obj",
+  "format": "obj",
+  "size": 1.0,
+  "rotationX": 0.0,
+  "rotationY": 0.0,
+  "rotationZ": 0.0,
+  "fitToUnitBox": true
+}

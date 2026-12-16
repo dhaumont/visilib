@@ -107,8 +107,12 @@ namespace visilibDemo
 //            _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
 //            _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
             readConfig("config.json");
+            // a configuration naming no occluders (written before the scenes became files) starts on the default ones
+            if (mDemoConfiguration.occluders.empty())
+                mDemoConfiguration.occluders = DemoConfiguration::cDefaultOccluders;
             forceDisplay = true;
-            return initScene(mDemoConfiguration.sceneIndex);
+            initScene();
+            return true;
         }
 
         /* The view of both layouts: from the side and a little above, with z up. In the lighting layout the light is
@@ -124,7 +128,19 @@ namespace visilibDemo
             getMatrix();
 #endif
         }
-        bool initScene(DemoConfiguration::SCENE_TYPE)
+        /* The occluders of a description of the occluder folder, with the Size and Rotations it starts them with. */
+        void selectOccluders(const std::string& aStem)
+        {
+            mDemoConfiguration.occluders = aStem;
+            DemoHelper::resetOccluderTransform(mDemoConfiguration);
+            initScene();
+            forceDisplay = true;
+        }
+
+        std::vector<DemoOccludersScene> mOccluderScenes;   // the Geometry combo, in the order of the names
+        bool mOccluderScenesListed = false;
+
+        bool initScene()
         {
             /* The query in progress reads the occluder set and writes to the debugger of its result, both rebuilt
             here: it is stopped first, and waited for (it ends at the next check of its solver). */
@@ -141,13 +157,21 @@ namespace visilibDemo
             meshContainer = mDemoConfiguration.isLightingLayout()
                 ? DemoHelper::createLightingScene(mDemoConfiguration)
                 : DemoHelper::createRegionScene(mDemoConfiguration);
+            /* No occluders read (a file naming none, as those of before the scenes became files, or a description
+            gone from the folder): the scene goes on with no occluder rather than with no container. */
+            const bool loaded = meshContainer != nullptr;
+            if (!loaded)
+            {
+                std::cerr << "no occluders read for '" << mDemoConfiguration.occluders << "': the scene is empty" << std::endl;
+                meshContainer = new HelperTriangleMeshContainer();
+            }
 
             delete occluderSet;
             occluderSet = DemoHelper::createOccluderSet(meshContainer);
             // the split tree was of the old scene (a render in progress keeps its own copy)
             mSplitTree = nullptr;
 
-            return true;
+            return loaded;
         }
 
         /* What a query reads and writes, owned by its worker thread while it runs: the interface edits its own v0,
@@ -1368,7 +1392,7 @@ namespace visilibDemo
         void openTestCase(const std::string& filename)
         {
             readConfig(DemoHelper::testCaseFolder() + "/" + filename);
-            initScene(mDemoConfiguration.sceneIndex);
+            initScene();
             setStatus("loaded " + filename);
             forceDisplay = true;
         }
@@ -1386,7 +1410,7 @@ namespace visilibDemo
             {
                 mDemoConfiguration.resetSection(section);
                 if (rebuildsScene)
-                    initScene(mDemoConfiguration.sceneIndex);
+                    initScene();
                 forceDisplay = true;
             }
             ImGui::PopID();
@@ -1749,7 +1773,7 @@ namespace visilibDemo
                 c.setMode(DemoConfiguration::Mode(mode));
                 active_source = 0;
                 resetView();
-                initScene(c.sceneIndex);
+                initScene();
                 forceDisplay = true;
             }
         }
@@ -1807,16 +1831,36 @@ namespace visilibDemo
             if (!sectionHeader("Scene", DemoConfiguration::SECTION_SCENE, true, true))
                 return;
 
-            std::vector<const char*> names;
-            for (int i = 0; i < int(DemoConfiguration::COUNT); ++i)
-                names.push_back(DemoConfiguration::sceneName(DemoConfiguration::SCENE_TYPE(i)));
-            int sceneIndex = int(c.sceneIndex);
-            if (ImGui::Combo("Geometry", &sceneIndex, names.data(), int(names.size())))
+            /* The descriptions of the occluder folder, listed once and again on demand: a scene written to the
+            folder while the demo runs shows up on Rescan. */
+            if (!mOccluderScenesListed)
             {
-                c.sceneIndex = DemoConfiguration::SCENE_TYPE(sceneIndex);
-                initScene(c.sceneIndex);
-                forceDisplay = true;
+                mOccluderScenes = DemoOccludersScene::list(DemoOccludersScene::folder());
+                mOccluderScenesListed = true;
             }
+            std::vector<const char*> names;
+            int current = -1;
+            for (size_t i = 0; i < mOccluderScenes.size(); ++i)
+            {
+                names.push_back(mOccluderScenes[i].name.c_str());
+                if (mOccluderScenes[i].stem == c.occluders)
+                    current = int(i);
+            }
+            const char* preview = current >= 0 ? names[current] : (c.occluders.empty() ? "(none)" : c.occluders.c_str());
+            if (ImGui::BeginCombo("Geometry", preview))
+            {
+                for (int i = 0; i < int(names.size()); ++i)
+                {
+                    if (ImGui::Selectable(names[i], i == current) && i != current)
+                        selectOccluders(mOccluderScenes[i].stem);
+                    if (i == current)
+                        ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Rescan"))
+                mOccluderScenesListed = false;
 
             ImGui::Indent();
             if (sectionHeader("Occluders", DemoConfiguration::SECTION_OCCLUDERS, true, true))
@@ -1841,7 +1885,7 @@ namespace visilibDemo
                     changed |= ImGui::SliderFloat("Height##occluders", &c.occluderHeight, 0.0f, 3.0f);
                 if (changed)
                 {
-                    initScene(c.sceneIndex);
+                    initScene();
                     forceDisplay = true;
                 }
             }
@@ -2160,7 +2204,7 @@ namespace visilibDemo
                 c.globalScaling /= 2;
                 forceDisplay = true;
                 setViewPortScaling(c.globalScaling);
-                initScene(c.sceneIndex);
+                initScene();
             }
             ImGui::SameLine();
             if (ImGui::Button("+"))
@@ -2168,7 +2212,7 @@ namespace visilibDemo
                 c.globalScaling *= 2;
                 forceDisplay = true;
                 setViewPortScaling(c.globalScaling);
-                initScene(c.sceneIndex);
+                initScene();
             }
             ImGui::Unindent();
 
@@ -2180,7 +2224,7 @@ namespace visilibDemo
 #if EMBREE
             if (ImGui::Checkbox("embree ray tracing", &c.embree))
             {
-                initScene(c.sceneIndex);
+                initScene();
                 forceDisplay = true;
             }
 #endif
@@ -2261,7 +2305,7 @@ namespace visilibDemo
                 if (ImGui::BeginMenu("File")) {
                     if (ImGui::MenuItem("Open...", NULL, false, true)) {
                         readConfig("config.json");
-                        initScene(mDemoConfiguration.sceneIndex);
+                        initScene();
                         forceDisplay = true;
                     }
                     if (ImGui::MenuItem("Save...", NULL, false, true)) {
@@ -2538,7 +2582,7 @@ namespace visilibDemo
                 mDemoConfiguration.globalScaling *= 2;
                 forceDisplay = true;
                 setViewPortScaling(mDemoConfiguration.globalScaling);
-                initScene(mDemoConfiguration.sceneIndex);
+                initScene();
 
                 break;
 
@@ -2547,7 +2591,7 @@ namespace visilibDemo
 
                 forceDisplay = true;
                 setViewPortScaling(mDemoConfiguration.globalScaling);
-                initScene(mDemoConfiguration.sceneIndex);
+                initScene();
 
                 break;
 
@@ -2588,16 +2632,16 @@ namespace visilibDemo
                 forceDisplay = true;
                break;
 
-            case '0': mDemoConfiguration.sceneIndex = DemoConfiguration::SINGLE_TRIANGLE_01; forceDisplay = true; initScene(mDemoConfiguration.sceneIndex); break;
-            case '1': mDemoConfiguration.sceneIndex = DemoConfiguration::SINGLE_TRIANGLE_02; forceDisplay = true;  initScene(mDemoConfiguration.sceneIndex);break;
-            case '2': mDemoConfiguration.sceneIndex = DemoConfiguration::SINGLE_TRIANGLE_03; forceDisplay = true;  initScene(mDemoConfiguration.sceneIndex);break;
-            case '3': mDemoConfiguration.sceneIndex = DemoConfiguration::SINGLE_TRIANGLE_04; forceDisplay = true; initScene(mDemoConfiguration.sceneIndex); break;
-            case '4': mDemoConfiguration.sceneIndex = DemoConfiguration::SLOT_OFF_AXIS_05; forceDisplay = true; initScene(mDemoConfiguration.sceneIndex); break;
-            case '5': mDemoConfiguration.sceneIndex = DemoConfiguration::SLOT_ON_AXIS_01; forceDisplay = true;  initScene(mDemoConfiguration.sceneIndex);break;
-            case '6': mDemoConfiguration.sceneIndex = DemoConfiguration::SPHERE_WITH_HOLES; forceDisplay = true; initScene(mDemoConfiguration.sceneIndex); break;
-            case '7': mDemoConfiguration.sceneIndex = DemoConfiguration::NOISY_SPHERE; forceDisplay = true; initScene(mDemoConfiguration.sceneIndex); break;
-            case '8': mDemoConfiguration.sceneIndex = DemoConfiguration::SIMPLE_CUBE; forceDisplay = true; initScene(mDemoConfiguration.sceneIndex); break;
-            case '9': mDemoConfiguration.sceneIndex = DemoConfiguration::NOISY_CUBE; forceDisplay = true; initScene(mDemoConfiguration.sceneIndex); break;
+            case '0': selectOccluders("single_triangle_01"); break;
+            case '1': selectOccluders("single_triangle_02"); break;
+            case '2': selectOccluders("single_triangle_03"); break;
+            case '3': selectOccluders("single_triangle_04"); break;
+            case '4': selectOccluders("slot_off_axis_05"); break;
+            case '5': selectOccluders("slot_on_axis_01"); break;
+            case '6': selectOccluders("sphere_with_holes"); break;
+            case '7': selectOccluders("noisy_sphere"); break;
+            case '8': selectOccluders("simple_cube"); break;
+            case '9': selectOccluders("noisy_cube"); break;
 
             case 'e':
                 current = static_cast<int>(mDemoConfiguration.precisionType);
@@ -2611,7 +2655,7 @@ namespace visilibDemo
             case 'g':
                 mDemoConfiguration.embree = !mDemoConfiguration.embree;
 
-                initScene(mDemoConfiguration.sceneIndex);
+                initScene();
                 forceDisplay = true;
 
                 break;

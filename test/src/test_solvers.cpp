@@ -495,7 +495,7 @@ namespace
         DemoHelper::generatePolygon(v0, settings.vertexCount0, settings.scaling0, settings.phi0 - cSourceHalfTurn, settings.globalScaling);
         DemoHelper::generatePolygon(v1, settings.vertexCount1, settings.scaling1, settings.phi1, settings.globalScaling);
 
-        HelperTriangleMeshContainer* meshContainer = DemoHelper::createScene(settings.sceneIndex, settings.globalScaling);
+        HelperTriangleMeshContainer* meshContainer = DemoHelper::loadOccluders(settings.occluders, settings.globalScaling);
         V_ASSERT(meshContainer != nullptr);
 
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
@@ -511,7 +511,7 @@ namespace
         std::string imagePath;
         const auto start = std::chrono::steady_clock::now();
         outcome.mAnswer = solveWith(occluderSet, v0, v1, settings, sweepVariant.mSolver, sweepVariant.mDetectApertureOnly, queryBudgetSeconds(), budgetExhausted,
-                                    "#" + std::to_string(variantId) + "_" + DemoConfiguration::sceneName(settings.sceneIndex) + "_" + description, imagePath);
+                                    "#" + std::to_string(variantId) + "_" + settings.occluders + "_" + description, imagePath);
         const long elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
 
         outcome.mDescription += " (" + std::to_string(elapsedMs) + "ms)";
@@ -541,7 +541,17 @@ namespace
         DemoConfiguration configuration;
         configuration.readConfig(path);
 
-        if (configuration.vertexCount0 == 0 || configuration.vertexCount1 == 0 || configuration.sceneIndex >= DemoConfiguration::COUNT)
+        /* A case file of before the scenes became files names no occluders: it is skipped, not run on a geometry it
+        was not written for. */
+        if (configuration.occluders.empty())
+        {
+            std::cout << "Case '" << name << "' skipped: it names no occluders" << std::endl;
+            return;
+        }
+        HelperTriangleMeshContainer* probe = DemoHelper::loadOccluders(configuration.occluders, configuration.globalScaling);
+        const bool readable = probe != nullptr;
+        delete probe;
+        if (configuration.vertexCount0 == 0 || configuration.vertexCount1 == 0 || !readable)
         {
             std::cout << "Case '" << name <<  std::endl;
 
@@ -791,20 +801,22 @@ bool DegenerateSceneGeometryTest(std::string& errorMessage)
     /* The exact degenerate scenes only test something while their alignment holds: a change to the mesh
     builder, or to the way the query polygons are placed, could take it away and leave a general scene
     that the solver answers without ever meeting the degeneracy. This checks, scene by scene, that what
-    the comment of DemoHelper::createScene says is aligned is aligned, and that no two objects touch. */
+    the comment of the scene in DemoAssetGenerator says is aligned is aligned, and that no two objects touch. */
     const float cTolerance = 1e-6f;
     typedef std::vector<MathVector3f> Vertices;
 
-    auto fail = [&](DemoConfiguration::SCENE_TYPE aScene, const std::string& aReason)
+    auto fail = [&](const std::string& aScene, const std::string& aReason)
     {
-        errorMessage = std::string(DemoConfiguration::sceneName(aScene)) + ": " + aReason;
+        errorMessage = aScene + ": " + aReason;
         std::cout << "DegenerateSceneGeometryTest FAILED " << errorMessage << std::endl;
         return false;
     };
-    auto build = [](DemoConfiguration::SCENE_TYPE aScene)
+    auto build = [](const std::string& aScene)
     {
         std::vector<Vertices> meshes;
-        HelperTriangleMeshContainer* container = DemoHelper::createScene(aScene, 1.0f);
+        HelperTriangleMeshContainer* container = DemoHelper::loadOccluders(aScene, 1.0f);
+        if (container == nullptr)
+            return meshes;
         for (HelperTriangleMesh* mesh : container->getMeshArray())
             meshes.push_back(mesh->getVertices());
         delete container;
@@ -827,13 +839,13 @@ bool DegenerateSceneGeometryTest(std::string& errorMessage)
         return std::sqrt((double)(q.x - p.x) * (q.x - p.x) + (double)(q.y - p.y) * (q.y - p.y) + (double)(q.z - p.z) * (q.z - p.z));
     };
 
-    const DemoConfiguration::SCENE_TYPE scenes[] = {
-        DemoConfiguration::DEGENERATE_FOUR_PILLARS, DemoConfiguration::DEGENERATE_COMMON_TRANSVERSAL,
-        DemoConfiguration::DEGENERATE_DIAGONAL_CUBES, DemoConfiguration::DEGENERATE_COPLANAR_CHECKERBOARD,
-        DemoConfiguration::DEGENERATE_LIGHT_ON_EDGE_LINE, DemoConfiguration::DEGENERATE_HOMOTHETIC_CUBES,
-        DemoConfiguration::DEGENERATE_EXACT_REGULUS };
+    const char* const scenes[] = {
+        "degenerate_four_pillars", "degenerate_common_transversal",
+        "degenerate_diagonal_cubes", "degenerate_coplanar_checkerboard",
+        "degenerate_light_on_edge_line", "degenerate_homothetic_cubes",
+        "degenerate_exact_regulus" };
 
-    for (DemoConfiguration::SCENE_TYPE scene : scenes)
+    for (const std::string scene : scenes)
     {
         const std::vector<Vertices> meshes = build(scene);
         if (meshes.size() < 2)
@@ -857,9 +869,7 @@ bool DegenerateSceneGeometryTest(std::string& errorMessage)
             }
         }
 
-        switch (scene)
-        {
-        case DemoConfiguration::DEGENERATE_FOUR_PILLARS:
+        if (scene == "degenerate_four_pillars")
         {
             /* Each pillar has an edge along x on the line joining a corner of the source square to the
             same corner of the receiver square. */
@@ -885,8 +895,8 @@ bool DegenerateSceneGeometryTest(std::string& errorMessage)
                 if (!found)
                     return fail(scene, "a pillar has no edge on a corner line");
             }
-        }break;
-        case DemoConfiguration::DEGENERATE_COMMON_TRANSVERSAL:
+        }
+        else if (scene == "degenerate_common_transversal")
         {
             /* One long edge of each plate crosses the view axis. */
             for (const Vertices& plate : meshes)
@@ -898,8 +908,8 @@ bool DegenerateSceneGeometryTest(std::string& errorMessage)
                 if (!found)
                     return fail(scene, "a plate has no long edge across the view axis");
             }
-        }break;
-        case DemoConfiguration::DEGENERATE_DIAGONAL_CUBES:
+        }
+        else if (scene == "degenerate_diagonal_cubes")
         {
             /* Two vertices of each cube on the view axis, and the same outline seen along it. */
             for (const Vertices& cube : meshes)
@@ -912,8 +922,8 @@ bool DegenerateSceneGeometryTest(std::string& errorMessage)
                         return fail(scene, "the cubes are not seen as the same hexagon along the view axis");
                 }
             }
-        }break;
-        case DemoConfiguration::DEGENERATE_COPLANAR_CHECKERBOARD:
+        }
+        else if (scene == "degenerate_coplanar_checkerboard")
         {
             /* Every cube has a face on z = 0, exactly, alternately above and below it. */
             for (const Vertices& cube : meshes)
@@ -921,8 +931,8 @@ bool DegenerateSceneGeometryTest(std::string& errorMessage)
                 if (count(cube, [](const MathVector3f& v) { return v.z == 0.0f; }) != 4)
                     return fail(scene, "a cube has no face exactly on z = 0");
             }
-        }break;
-        case DemoConfiguration::DEGENERATE_LIGHT_ON_EDGE_LINE:
+        }
+        else if (scene == "degenerate_light_on_edge_line")
         {
             /* An edge of the first cube on the view axis (the point light is on it), a face of the second
             in the plane z = 0. */
@@ -930,8 +940,8 @@ bool DegenerateSceneGeometryTest(std::string& errorMessage)
                 return fail(scene, "the first cube has no edge on the view axis");
             if (count(meshes[1], [](const MathVector3f& v) { return v.z == 0.0f; }) != 4)
                 return fail(scene, "the second cube has no face on z = 0");
-        }break;
-        case DemoConfiguration::DEGENERATE_HOMOTHETIC_CUBES:
+        }
+        else if (scene == "degenerate_homothetic_cubes")
         {
             /* The far cube is the near one scaled by two about the point light. */
             const MathVector3f light(-1.0f, 0.0f, 0.0f);
@@ -942,8 +952,8 @@ bool DegenerateSceneGeometryTest(std::string& errorMessage)
                 if (length(light + (meshes[0][k] - light) * 2.0f, meshes[1][k]) > cTolerance)
                     return fail(scene, "the far cube is not the image of the near one");
             }
-        }break;
-        case DemoConfiguration::DEGENERATE_EXACT_REGULUS:
+        }
+        else if (scene == "degenerate_exact_regulus")
         {
             /* The long axis of each slat, through the midpoints of its two short sides, lies on z = x y. */
             for (const Vertices& slat : meshes)
@@ -962,9 +972,6 @@ bool DegenerateSceneGeometryTest(std::string& errorMessage)
                 if (onSaddle != 2)
                     return fail(scene, "a slat is off the saddle");
             }
-        }break;
-        default:
-            break;
         }
     }
 
@@ -1045,13 +1052,13 @@ namespace
 
     A client that keeps one debugger and asks several queries of it is the way the statistics are
     really read, so a run may be handed the debugger to report into rather than build its own. */
-    FatRayOutcome runSlotQuery(const DemoConfiguration::SCENE_TYPE scene,
+    FatRayOutcome runSlotQuery(const std::string& scene,
                                const VisibilityExactQueryConfiguration::SolverType solver,
                                const bool detectApertureOnly,
                                HelperVisualDebugger* sharedDebugger = nullptr)
     {
         DemoConfiguration configuration;
-        configuration.sceneIndex = scene;
+        configuration.occluders = scene;
         configuration.vertexCount0 = 3;
         configuration.vertexCount1 = 3;
         configuration.scaling0 = 2.0f;
@@ -1063,7 +1070,7 @@ namespace
         DemoHelper::generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi0 - cSourceHalfTurn, configuration.globalScaling);
         DemoHelper::generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi1, configuration.globalScaling);
 
-        HelperTriangleMeshContainer* meshContainer = DemoHelper::createScene(configuration.sceneIndex, configuration.globalScaling);
+        HelperTriangleMeshContainer* meshContainer = DemoHelper::loadOccluders(configuration.occluders, configuration.globalScaling);
         V_ASSERT(meshContainer != nullptr);
 
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
@@ -1093,7 +1100,7 @@ namespace
 
         FatRayOutcome outcome;
         outcome.mAnswer = visilib::areVisible(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, query, &debugger);
-        writeTestImage(std::string(DemoConfiguration::sceneName(scene)) + (solver == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER ? "_sequential" : "_aperture")
+        writeTestImage(std::string(scene) + (solver == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER ? "_sequential" : "_aperture")
                        + (detectApertureOnly ? "_earlyStop" : ""), occluderSet, v0, v1, outcome.mAnswer, debugger.getTimeout().isOver(), detectApertureOnly, debugger);
 
         /* The two counters are of the map only when a cast was made, which is how a mode that
@@ -1131,8 +1138,8 @@ bool SolverFatRayTest(std::string& errorMessage)
 
     const VisibilityExactQueryConfiguration::SolverType cFinder = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
 
-    const FatRayOutcome finderFull = runSlotQuery(DemoConfiguration::SLOT_OFF_AXIS_01, cFinder, false);
-    const FatRayOutcome finderEarly = runSlotQuery(DemoConfiguration::SLOT_OFF_AXIS_01, cFinder, true);
+    const FatRayOutcome finderFull = runSlotQuery("slot_off_axis_01", cFinder, false);
+    const FatRayOutcome finderEarly = runSlotQuery("slot_off_axis_01", cFinder, true);
 
     displayFatRayLine("finder, full visibility", finderFull);
     displayFatRayLine("finder, early stop", finderEarly);
@@ -1171,10 +1178,10 @@ bool SolverFatRayTest(std::string& errorMessage)
     {
         HelperVisualDebugger reused;
 
-        const FatRayOutcome fullOnShared = runSlotQuery(DemoConfiguration::SLOT_OFF_AXIS_01, cFinder, false, &reused);
+        const FatRayOutcome fullOnShared = runSlotQuery("slot_off_axis_01", cFinder, false, &reused);
         const bool reportedByFull = reused.getCounters().count("  fat casts") != 0;
 
-        runSlotQuery(DemoConfiguration::SLOT_OFF_AXIS_01, cFinder, true, &reused);
+        runSlotQuery("slot_off_axis_01", cFinder, true, &reused);
         const std::map<std::string, int>& afterEarly = reused.getCounters();
 
         displayFatRayLine("shared debugger, after full run", fullOnShared);
@@ -1419,10 +1426,10 @@ scene must find every face a segment crosses away from the edges of the face. */
 bool MathFaceBvhTest(std::string& errorMessage)
 {
     size_t shaftFaces = 0, segmentFaces = 0, capsuleFaces = 0, embreeFaces = 0, collected = 0, missed = 0, embreeMissed = 0;
-    for (DemoConfiguration::SCENE_TYPE scene : { DemoConfiguration::NOISY_SPHERE, DemoConfiguration::CUBES_AND_GRID })
+    for (const std::string scene : { "noisy_sphere", "cubes_and_grid" })
     {
         DemoConfiguration configuration = DemoConfiguration::defaultsFor(DemoConfiguration::SCENE_RENDERING);
-        configuration.sceneIndex = scene;
+        configuration.occluders = scene;
         srand(1);
         HelperTriangleMeshContainer* container = DemoHelper::createLightingScene(configuration);
         GeometryOccluderSet* set = DemoHelper::createOccluderSet(container);
@@ -1744,14 +1751,15 @@ bool SolverOrderingTest(std::string& errorMessage)
     {
         DemoConfiguration configuration;
         configuration.readConfig(path);
-        if (configuration.vertexCount0 == 0 || configuration.vertexCount1 == 0 || configuration.sceneIndex >= DemoConfiguration::COUNT)
+        HelperTriangleMeshContainer* meshContainer = DemoHelper::loadOccluders(configuration.occluders, configuration.globalScaling);
+        if (configuration.vertexCount0 == 0 || configuration.vertexCount1 == 0 || meshContainer == nullptr)
         {
+            delete meshContainer;
             continue;
         }
         std::vector<float> v0, v1;
         DemoHelper::generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi0 - cSourceHalfTurn, configuration.globalScaling);
         DemoHelper::generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi1, configuration.globalScaling);
-        HelperTriangleMeshContainer* meshContainer = DemoHelper::createScene(configuration.sceneIndex, configuration.globalScaling);
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
 
         VisibilityResult reference = UNKNOWN;
@@ -1844,14 +1852,15 @@ bool SolverOrderingTest(std::string& errorMessage)
     {
         DemoConfiguration configuration;
         configuration.readConfig(path);
-        if (configuration.vertexCount0 == 0 || configuration.vertexCount1 == 0 || configuration.sceneIndex >= DemoConfiguration::COUNT)
+        HelperTriangleMeshContainer* meshContainer = DemoHelper::loadOccluders(configuration.occluders, configuration.globalScaling);
+        if (configuration.vertexCount0 == 0 || configuration.vertexCount1 == 0 || meshContainer == nullptr)
         {
+            delete meshContainer;
             continue;
         }
         std::vector<float> v0, v1;
         DemoHelper::generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi0 - cSourceHalfTurn, configuration.globalScaling);
         DemoHelper::generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi1, configuration.globalScaling);
-        HelperTriangleMeshContainer* meshContainer = DemoHelper::createScene(configuration.sceneIndex, configuration.globalScaling);
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
 
         VisibilityResult reference = UNKNOWN;
@@ -1931,7 +1940,7 @@ bool SolverOrderingTest(std::string& errorMessage)
 }
 
 /* The minimum aperture of the exact solvers (exactMinimumAperture): a cell smaller than the aperture is not searched any
-further, an optimization. The slot scenes have a known slot width (DemoHelper::getApertureSize). The aperture finder keeps
+further, an optimization. The slot scenes have a known slot width (DemoAssetGenerator). The aperture finder keeps
 the visibility its rays find, through a slot of any width: its answer is the one without the option, in no more splits.
 The sequential solver drops the small cells as blocked: asked for an aperture well above the slot it answers HIDDEN, and
 well below it still sees through. The linear program the inradius is computed by is checked first on a square. */
@@ -1953,9 +1962,12 @@ bool SolverMinimumApertureTest(std::string& errorMessage)
         }
     }
 
-    for (DemoConfiguration::SCENE_TYPE scene : { DemoConfiguration::SLOT_OFF_AXIS_01, DemoConfiguration::SLOT_OFF_AXIS_02, DemoConfiguration::SLOT_OFF_AXIS_03 })
+    // the slot scenes and the width of their slot (see DemoAssetGenerator: 0.07, halved from one to the next)
+    const std::pair<const char*, double> slotScenes[] = { { "slot_off_axis_01", 0.07 }, { "slot_off_axis_02", 0.07 / 2 }, { "slot_off_axis_03", 0.07 / 4 } };
+    for (const auto& slotScene : slotScenes)
     {
-        const double slot = DemoHelper::getApertureSize(scene);
+        const std::string scene = slotScene.first;
+        const double slot = slotScene.second;
         for (VisibilityExactQueryConfiguration::SolverType solver : { VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER, VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER })
         {
             struct Run { const char* name; bool enabled; double aperture; VisibilityResult expected; };
@@ -1968,7 +1980,7 @@ bool SolverMinimumApertureTest(std::string& errorMessage)
                 std::vector<float> v0, v1;
                 DemoHelper::generatePolygon(v0, 3, size, -cSourceHalfTurn, 1.0f);
                 DemoHelper::generatePolygon(v1, 3, size, 0.0f, 1.0f);
-                HelperTriangleMeshContainer* meshContainer = DemoHelper::createScene(scene, 1.0f);
+                HelperTriangleMeshContainer* meshContainer = DemoHelper::loadOccluders(scene, 1.0f);
                 GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
 
                 VisibilityExactQueryConfiguration query;
@@ -1999,14 +2011,14 @@ bool SolverMinimumApertureTest(std::string& errorMessage)
                 }
                 const VisibilityResult expected = finder ? VISIBLE : run.expected;
                 const bool good = answer == expected && !debugger.getTimeout().isOver() && (!run.enabled || counts["Splits"] <= offSplits);
-                std::cout << "    " << DemoConfiguration::sceneName(scene) << " (slot " << slot << "), "
+                std::cout << "    " << scene << " (slot " << slot << "), "
                           << (solver == VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER ? "aperture finder" : "sequential") << ", aperture " << run.name
                           << ": " << DemoConfiguration::toStr(answer) << " in " << counts["Splits"] << " splits, small cells " << counts["Small cells (diameter)"]
                           << " by diameter, " << counts["Small cells (inradius)"] << " by inradius (" << counts["Small cell programs"] << " programs)"
                           << (good ? " OK" : " FAILED") << std::endl;
                 if (!good)
                 {
-                    errorMessage += std::string(DemoConfiguration::sceneName(scene)) + ", aperture " + run.name + ": expected " + DemoConfiguration::toStr(expected)
+                    errorMessage += std::string(scene) + ", aperture " + run.name + ": expected " + DemoConfiguration::toStr(expected)
                         + " in no more splits than without the option\n";
                     ok = false;
                 }

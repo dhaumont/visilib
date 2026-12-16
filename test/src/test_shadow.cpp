@@ -47,7 +47,7 @@ namespace
     /* One light and receiver configuration, and what its discontinuities must be made of. */
     struct ShadowCase
     {
-        DemoConfiguration::SCENE_TYPE mScene;
+        const char* mScene;     // the stem of the occluder scene
         size_t mLightVertices;
         float mLightSize;
         float mReceiverSize;
@@ -103,7 +103,7 @@ namespace
         DemoHelper::generatePolygon(v0, c.mLightVertices, c.mLightSize, -3.14519f, 1.0f);
         DemoHelper::generatePolygon(v1, 3, c.mReceiverSize, 0.0f, 1.0f);
 
-        auto meshContainer = DemoHelper::createScene(c.mScene, 1.0f);
+        auto meshContainer = DemoHelper::loadOccluders(c.mScene, 1.0f);
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
 
         VisibilityExactQueryConfiguration config;
@@ -124,7 +124,7 @@ namespace
         const VisibilityResult result = computeShadowDiscontinuities(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, arcs, config, &debugger);
 
         std::ostringstream out;
-        out << DemoConfiguration::sceneName(c.mScene) << " light=" << c.mLightVertices << (c.mDirectional ? " directional" : "") << (aPencil ? " pencil" : "")
+        out << c.mScene << " light=" << c.mLightVertices << (c.mDirectional ? " directional" : "") << (aPencil ? " pencil" : "")
             << " size=" << c.mLightSize << "/" << c.mReceiverSize << (c.mEnlarged ? " enlarged" : "")
             << (aSolver == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER ? " sequential" : "") << ": ";
         writeTestImage(out.str(), occluderSet, v0, v1, result, debugger.getTimeout().isOver(), false, debugger);
@@ -297,7 +297,7 @@ namespace
     triangle are cut in collinear pieces), make none. The check goes both ways: the traces of the reference are covered
     by the arcs (nothing missing), and the arcs lie on the traces of the reference (nothing spurious). The samples close
     to the boundary of the receiver are left out: a trace along that boundary is a coincidence of the geometry. */
-    bool checkPlanarOccluder(DemoConfiguration::SCENE_TYPE aScene, float aPhi, bool aSilhouetteOptimization, bool anIntegerPredicates,
+    bool checkPlanarOccluder(const char* aScene, float aPhi, bool aSilhouetteOptimization, bool anIntegerPredicates,
                              VisibilityExactQueryConfiguration::PrecisionType aPrecision, std::string& message)
     {
         const float lightSize = 0.1f;
@@ -306,7 +306,7 @@ namespace
         DemoHelper::generatePolygon(v0, 3, lightSize, aPhi - float(M_PI), 1.0f);
         DemoHelper::generatePolygon(v1, 3, receiverSize, aPhi, 1.0f);
 
-        auto meshContainer = DemoHelper::createScene(aScene, 1.0f);
+        auto meshContainer = DemoHelper::loadOccluders(aScene, 1.0f);
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
 
         VisibilityExactQueryConfiguration config;
@@ -323,7 +323,7 @@ namespace
         if (testImagesEnabled())
         {
             std::ostringstream label;
-            label << DemoConfiguration::sceneName(aScene) << "_phi" << aPhi << (aSilhouetteOptimization ? "_silhouette" : "")
+            label << aScene << "_phi" << aPhi << (aSilhouetteOptimization ? "_silhouette" : "")
                   << (anIntegerPredicates ? "_integer" : "") << (aPrecision == VisibilityExactQueryConfiguration::DOUBLE ? "" : "_exact");
             writeTestImage(label.str(), occluderSet, v0, v1, result, debugger.getTimeout().isOver(), false, debugger);
         }
@@ -629,7 +629,7 @@ namespace
 
         const bool ok = expected > 0 && missing == 0 && spurious == 0 && misclassified == 0;
         std::ostringstream out;
-        out << DemoConfiguration::sceneName(aScene) << " phi=" << aPhi << " silhouette=" << (aSilhouetteOptimization ? "on" : "off")
+        out << aScene << " phi=" << aPhi << " silhouette=" << (aSilhouetteOptimization ? "on" : "off")
             << (anIntegerPredicates ? " integer" : "") << (aPrecision == VisibilityExactQueryConfiguration::DOUBLE ? "" : " exact")
             << ": arcs=" << arcs.size() << " missing " << missing << "/" << expected << " spurious " << spurious << "/" << samples
             << " misclassified " << misclassified << "/" << classified << (ok ? " OK" : " FAILED");
@@ -657,7 +657,11 @@ namespace
         std::vector<float> v0, v1;
         DemoHelper::generatePolygon(v0, c.vertexCount0, c.scaling0, c.phi0 - float(M_PI), c.globalScaling);
         DemoHelper::generatePolygon(v1, c.vertexCount1, c.scaling1, c.phi1, c.globalScaling);
-        auto meshContainer = DemoHelper::createScene(c.sceneIndex, c.globalScaling);
+        auto meshContainer = DemoHelper::loadOccluders(c.occluders, c.globalScaling);
+        if (meshContainer == nullptr)
+        {
+            return false;
+        }
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
         VisibilityExactQueryConfiguration config;
         config.precision = aPrecision;
@@ -774,7 +778,7 @@ namespace
         const bool generalOnPencil = coversTraces(aGeneral, aPencil, tolerance);
         const bool ok = pencilOnGeneral && generalOnPencil;
         std::ostringstream out;
-        out << DemoConfiguration::sceneName(c.mScene) << " point light, pencil against the general path: arcs " << aPencil.size() << " and " << aGeneral.size()
+        out << c.mScene << " point light, pencil against the general path: arcs " << aPencil.size() << " and " << aGeneral.size()
             << (pencilOnGeneral ? "" : ", a pencil trace is not traced by the general path") << (generalOnPencil ? "" : ", a general trace is not traced by the pencil")
             << (ok ? " OK" : " FAILED");
         std::cout << "  " << out.str() << std::endl;
@@ -797,7 +801,7 @@ namespace
         const bool apertureOnSequential = coversTraces(anAperture, aSequential, tolerance);
         const bool ok = sequentialOnAperture && apertureOnSequential;
         std::ostringstream out;
-        out << DemoConfiguration::sceneName(c.mScene) << " light=" << c.mLightVertices << (c.mDirectional ? " directional" : "") << (c.mEnlarged ? " enlarged" : "")
+        out << c.mScene << " light=" << c.mLightVertices << (c.mDirectional ? " directional" : "") << (c.mEnlarged ? " enlarged" : "")
             << ", sequential solver against the aperture finder: arcs " << aSequential.size() << " and " << anAperture.size()
             << (sequentialOnAperture ? "" : ", a sequential trace is not traced by the aperture finder")
             << (apertureOnSequential ? "" : ", an aperture finder trace is not traced by the sequential solver") << (ok ? " OK" : " FAILED");
@@ -811,12 +815,12 @@ namespace
 
     /* The traces read from another thread while the query runs (ShadowDiscontinuityMonitor): every reading must be a set of
     valid polylines, and once the query is over the monitor gives the arcs the query returned, and one trace per arc. */
-    bool checkMonitor(DemoConfiguration::SCENE_TYPE aScene, VisibilityExactQueryConfiguration::SolverType aSolver, std::string& message)
+    bool checkMonitor(const char* aScene, VisibilityExactQueryConfiguration::SolverType aSolver, std::string& message)
     {
         std::vector<float> v0, v1;
         DemoHelper::generatePolygon(v0, 3, 0.5f, -3.14519f, 1.0f);
         DemoHelper::generatePolygon(v1, 3, 0.5f, 0.0f, 1.0f);
-        auto meshContainer = DemoHelper::createScene(aScene, 1.0f);
+        auto meshContainer = DemoHelper::loadOccluders(aScene, 1.0f);
         GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
 
         ShadowDiscontinuityMonitor monitor;
@@ -869,7 +873,7 @@ namespace
         const bool ok = result != FAILURE && result != UNKNOWN && !arcs.empty() && invalid == 0 && same && !monitor.isGathering();
 
         std::ostringstream out;
-        out << DemoConfiguration::sceneName(aScene) << (aSolver == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER ? " sequential" : " aperture finder")
+        out << aScene << (aSolver == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER ? " sequential" : " aperture finder")
             << ", traces read during the query: " << readings << " readings, " << readingsWithArcs << " with traces, " << invalid << " invalid traces; "
             << arcs.size() << " arcs at the end" << (same ? "" : ", the monitor differs from the result") << (ok ? " OK" : " FAILED");
         std::cout << "  " << out.str() << std::endl;
@@ -1192,22 +1196,22 @@ bool ShadowDiscontinuityTest(std::string& message)
     const ShadowCase cases[] =
     {
         // scene                                     light  sizes        directional EEE    point  enlarged
-        { DemoConfiguration::SINGLE_TRIANGLE_01,     3,     0.12f, 0.12f, false,      false, false, false },
-        { DemoConfiguration::SINGLE_TRIANGLE_02,     3,     0.12f, 0.12f, false,      false, false, false },
-        { DemoConfiguration::SINGLE_TRIANGLE_03,     3,     0.12f, 0.12f, false,      false, false, false },
-        { DemoConfiguration::SINGLE_TRIANGLE_04,     3,     0.12f, 0.12f, false,      false, false, false },
-        { DemoConfiguration::SIMPLE_CUBE,            3,     1.0f,  1.0f,  false,      false, false, false },
-        { DemoConfiguration::SLOT_OFF_AXIS_01,       3,     0.5f,  0.5f,  false,      true,  false, false },
-        { DemoConfiguration::SLOT_OFF_AXIS_02,       3,     0.5f,  0.5f,  false,      true,  false, false },
-        { DemoConfiguration::NOISY_CUBE,             3,     0.5f,  0.5f,  false,      true,  false, false },
-        { DemoConfiguration::SINGLE_TRIANGLE_02,     1,     0.12f, 0.3f,  false,      false, true, false  },
-        { DemoConfiguration::SLOT_OFF_AXIS_01,       1,     0.5f,  0.8f,  false,      false, true, false  },
-        { DemoConfiguration::SINGLE_TRIANGLE_01,     3,     0.12f, 0.12f, true,       false, false, false },
-        { DemoConfiguration::SLOT_OFF_AXIS_01,       3,     0.5f,  0.5f,  true,       false, false, false },
-        { DemoConfiguration::SINGLE_TRIANGLE_01,     3,     0.12f, 0.05f, false,      false, false, true  },
-        { DemoConfiguration::SLOT_OFF_AXIS_01,       3,     0.5f,  0.2f,  false,      true,  false, true  },
-        { DemoConfiguration::SINGLE_TRIANGLE_02,     1,     0.12f, 0.05f, false,      false, true,  true  },
-        { DemoConfiguration::SINGLE_TRIANGLE_01,     3,     0.12f, 0.05f, true,       false, false, true  },
+        { "single_triangle_01",     3,     0.12f, 0.12f, false,      false, false, false },
+        { "single_triangle_02",     3,     0.12f, 0.12f, false,      false, false, false },
+        { "single_triangle_03",     3,     0.12f, 0.12f, false,      false, false, false },
+        { "single_triangle_04",     3,     0.12f, 0.12f, false,      false, false, false },
+        { "simple_cube",            3,     1.0f,  1.0f,  false,      false, false, false },
+        { "slot_off_axis_01",       3,     0.5f,  0.5f,  false,      true,  false, false },
+        { "slot_off_axis_02",       3,     0.5f,  0.5f,  false,      true,  false, false },
+        { "noisy_cube",             3,     0.5f,  0.5f,  false,      true,  false, false },
+        { "single_triangle_02",     1,     0.12f, 0.3f,  false,      false, true, false  },
+        { "slot_off_axis_01",       1,     0.5f,  0.8f,  false,      false, true, false  },
+        { "single_triangle_01",     3,     0.12f, 0.12f, true,       false, false, false },
+        { "slot_off_axis_01",       3,     0.5f,  0.5f,  true,       false, false, false },
+        { "single_triangle_01",     3,     0.12f, 0.05f, false,      false, false, true  },
+        { "slot_off_axis_01",       3,     0.5f,  0.2f,  false,      true,  false, true  },
+        { "single_triangle_02",     1,     0.12f, 0.05f, false,      false, true,  true  },
+        { "single_triangle_01",     3,     0.12f, 0.05f, true,       false, false, true  },
     };
 
     bool ok = true;
@@ -1221,9 +1225,9 @@ bool ShadowDiscontinuityTest(std::string& message)
         /* Known instability: the arcs of NOISY_CUBE depend on the queries run before in the process (the same query gives 25
         or 122 arcs with the aperture finder, 48 or 126 with the sequential solver), so the two solvers are not compared on
         it; each of its arcs is still checked by checkCase. */
-        if (c.mScene == DemoConfiguration::NOISY_CUBE)
+        if (std::string(c.mScene) == "noisy_cube")
         {
-            std::cout << "  " << DemoConfiguration::sceneName(c.mScene) << ", sequential solver against the aperture finder: arcs " << sequential.size()
+            std::cout << "  " << c.mScene << ", sequential solver against the aperture finder: arcs " << sequential.size()
                       << " and " << general.size() << ", not compared (the arcs of this scene depend on the run)" << std::endl;
         }
         else
@@ -1244,7 +1248,7 @@ bool ShadowDiscontinuityTest(std::string& message)
     ok = checkCrackedCubes(message) && ok;
     ok = checkCrackedCubesSymmetry(message) && ok;
 
-    for (DemoConfiguration::SCENE_TYPE scene : { DemoConfiguration::SLOT_OFF_AXIS_01, DemoConfiguration::NOISY_CUBE })
+    for (const char* scene : { "slot_off_axis_01", "noisy_cube" })
     {
         for (VisibilityExactQueryConfiguration::SolverType solver : { VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER, VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER })
         {
@@ -1252,12 +1256,12 @@ bool ShadowDiscontinuityTest(std::string& message)
         }
     }
 
-    const DemoConfiguration::SCENE_TYPE planarScenes[] =
+    const char* const planarScenes[] =
     {
-        DemoConfiguration::SINGLE_TRIANGLE_01, DemoConfiguration::SINGLE_TRIANGLE_02,
-        DemoConfiguration::SINGLE_TRIANGLE_03, DemoConfiguration::SINGLE_TRIANGLE_04
+        "single_triangle_01", "single_triangle_02",
+        "single_triangle_03", "single_triangle_04"
     };
-    for (DemoConfiguration::SCENE_TYPE scene : planarScenes)
+    for (const char* scene : planarScenes)
     {
         for (float phi : { 0.3f, 1.1f, 1.9f })
         {

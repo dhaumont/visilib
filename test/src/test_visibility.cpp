@@ -44,8 +44,7 @@ bool testConfiguration(const DemoConfiguration& configuration, VisibilityResult 
     config.precision = configuration.precisionType;
     config.detectApertureOnly = false;
 
-    DemoConfiguration::SCENE_TYPE s = DemoConfiguration::SLOT_OFF_AXIS_01;
-    auto meshContainer = DemoHelper::createScene(s, configuration.globalScaling);
+    auto meshContainer = DemoHelper::loadOccluders("slot_off_axis_01", configuration.globalScaling);
     GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
 
      HelperVisualDebugger debugger;
