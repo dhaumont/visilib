@@ -360,6 +360,7 @@ namespace visilibDemo
             // the tree of a complete query replaces that of the last one (an interrupted query has none)
             std::shared_ptr<const visilib::VisibilitySplitTree> tree = mJob.queryResult->getSplitTree();
             mSplitTree = tree != nullptr && tree->isValid() ? tree : nullptr;
+            requestRender();
             // the form factor of the cells of the result, once the query is done (the debugger had the running one)
             mFormFactor = mJob.formFactor;
             mFormFactorUndecided = mJob.formFactorUndecided;
@@ -612,9 +613,10 @@ namespace visilibDemo
         }
 
         /* The soft shadow image: traced in a thread of its own from the split tree of the last complete exact shadow
-        query, through the view as it was drawn last. The renderer holds copies of what it reads (the occluder
-        triangles, the tree, the camera), so that the scene and the query can change while it runs. */
-        void startRender()
+        query, through the view as it was drawn last, at the size of the right view (see getImageCamera). The renderer
+        holds copies of what it reads (the occluder triangles, the tree, the camera), so that the scene and the query
+        can change while it runs. False when there is nothing to trace. */
+        bool startRender()
         {
             const bool monteCarlo = mDemoConfiguration.display.softShadowMethod == DemoRayTracer::MONTE_CARLO;
             const bool scene = mDemoConfiguration.isSceneRendering();
@@ -623,7 +625,7 @@ namespace visilibDemo
             if (scene)
             {
                 if (isRendering() || !mHasCamera || meshContainer == nullptr || !getSceneLightGeometry(light))
-                    return;
+                    return false;
                 if (!monteCarlo)
                 {
                     // the bake of the current settings: the one in memory, or read from its file
@@ -633,12 +635,15 @@ namespace visilibDemo
                         prepareBake(false, false, job);
                     }
                     if (mBake == nullptr)
-                        return;
+                        return false;
                     bake = std::make_shared<const DemoBakedScene>(*mBake);
                 }
             }
             else if (isRendering() || !mHasCamera || meshContainer == nullptr || (monteCarlo ? !getLightGeometry(light) : mSplitTree == nullptr))
-                return;
+                return false;
+            DemoRayTracer::Camera camera;
+            if (!getImageCamera(camera))
+                return false;
             std::vector<MathVector3d> triangles;
             for (size_t id : meshContainer->getGeometryIds())
             {
@@ -658,6 +663,8 @@ namespace visilibDemo
                 delete mesh;
             }
             mRenderer = std::make_unique<DemoRayTracer>();
+            // before the triangles: they are built once
+            mRenderer->setEmbree(mDemoConfiguration.display.rayTracing == DemoDisplayOptions::RAY_TRACING_EMBREE);
             mRenderer->setTriangles(std::move(triangles));
             mRenderer->setSupersampling(std::max(1, std::min(8, mDemoConfiguration.display.softShadowSupersampling)));
             if (scene)
@@ -682,15 +689,44 @@ namespace visilibDemo
             mRenderProgress = 0.0f;
             mRenderRunning = true;
             mRenderStart = std::chrono::steady_clock::now();
-            const DemoRayTracer::Camera camera = mCamera;
-            const int width = std::max(16, mDemoConfiguration.display.softShadowWidth);
+            const int width = camera.viewport[2];
             DemoRayTracer* renderer = mRenderer.get();
             mRenderThread = std::thread([this, renderer, camera, width]()
             {
                 renderer->render(camera, width, mRenderProgress, mRenderStop);
                 mRenderRunning = false;
             });
-            mShowImage = true;
+            return true;
+        }
+
+        /* The camera of the image: that of the interactive view (its modelview), at the same scale and center,
+        framing the right view: its orthographic projection rebuilt for the size of the right view, one pixel of the
+        image per pixel of the view. */
+        bool getImageCamera(DemoRayTracer::Camera& aCamera) const
+        {
+            int x0, x1, height;
+            getImageRect(x0, x1, height);
+            const int width = x1 - x0;
+            const int viewWidth = mCamera.viewport[2];
+            if (!mHasCamera || width < 16 || height < 16 || viewWidth <= 0)
+                return false;
+            aCamera = mCamera;
+            // the interactive view spans 2 x scaling across its width (see zprSetViewport)
+            const double scaling = zprGetScaling();
+            const double right = scaling * double(width) / double(viewWidth), top = scaling * double(height) / double(viewWidth);
+            const double zNear = -100.0 * scaling, zFar = 100.0 * scaling;
+            for (double& m : aCamera.projection)
+                m = 0.0;
+            aCamera.projection[0] = 1.0 / right;
+            aCamera.projection[5] = 1.0 / top;
+            aCamera.projection[10] = -2.0 / (zFar - zNear);
+            aCamera.projection[14] = -(zFar + zNear) / (zFar - zNear);
+            aCamera.projection[15] = 1.0;
+            aCamera.viewport[0] = 0;
+            aCamera.viewport[1] = 0;
+            aCamera.viewport[2] = width;
+            aCamera.viewport[3] = height;
+            return true;
         }
 
         /* Stop the render in progress and wait for it (its image is then incomplete). */
@@ -719,7 +755,8 @@ namespace visilibDemo
                 mImageDirty = true;
                 const DemoRayTracer::Statistics& statistics = mRenderer->getStatistics();
                 std::cout << "Soft shadow image: " << mRenderer->getWidth() << "x" << mRenderer->getHeight() << " in " << statistics.seconds
-                    << " s, " << statistics.receiverPixels << " receiver pixels, " << statistics.meanVisited << " nodes visited per pixel" << std::endl;
+                    << " s, " << statistics.receiverPixels << " receiver pixels, " << statistics.meanVisited << " nodes visited per pixel"
+                    << (statistics.embree ? ", Embree x" + std::to_string(statistics.packetWidth) : std::string(", BVH")) << std::endl;
             }
             if (!mImageDirty || mRenderer == nullptr || isRendering() || mRenderer->getWidth() <= 0)
                 return;
@@ -748,25 +785,29 @@ namespace visilibDemo
             if (!sectionHeader("Soft shadow image", DemoConfiguration::SECTION_SOFT_SHADOW, false))
                 return;
             ImGui::TextDisabled("the receiver lit through the split tree of the exact query (lazy visibility, Mora et al. 2012)");
-            if (ImGui::InputInt("Width", &d.softShadowWidth, 32, 128))
-                d.softShadowWidth = std::max(16, std::min(4096, d.softShadowWidth));
+            // each change traces the image again (see the Ray tracing menu)
             const char* methods[] = { "Split tree (exact)", "Monte Carlo" };
-            ImGui::Combo("Method", &d.softShadowMethod, methods, IM_ARRAYSIZE(methods));
+            if (ImGui::Combo("Method", &d.softShadowMethod, methods, IM_ARRAYSIZE(methods)))
+                requestRender();
             const bool monteCarlo = d.softShadowMethod == DemoRayTracer::MONTE_CARLO;
             if (monteCarlo && ImGui::InputInt("Samples per point", &d.softShadowSamples, 16, 64))
+            {
                 d.softShadowSamples = std::max(1, std::min(4096, d.softShadowSamples));
+                requestRender();
+            }
             // the view rays per pixel, on a grid: n x n
             const char* supersampling[] = { "1", "4 (2x2)", "9 (3x3)", "16 (4x4)", "25 (5x5)", "36 (6x6)", "49 (7x7)", "64 (8x8)" };
             int side = std::max(1, std::min(8, d.softShadowSupersampling)) - 1;
             if (ImGui::Combo("Rays per pixel", &side, supersampling, IM_ARRAYSIZE(supersampling)))
+            {
                 d.softShadowSupersampling = side + 1;
+                requestRender();
+            }
             const char* shadings[] = { "Irradiance", "Visibility ratio" };
             if (ImGui::Combo("Shading", &d.softShadowShading, shadings, IM_ARRAYSIZE(shadings)))
                 mImageDirty = true;
 
-            // Monte Carlo needs no query: only the light, the receiver and the occluders; the scene mode renders its bake
             const bool scene = mDemoConfiguration.isSceneRendering();
-            const bool canRender = !isQueryRunning() && (scene || monteCarlo || mSplitTree != nullptr);
             if (isRendering())
             {
                 if (ImGui::Button("Stop"))
@@ -776,24 +817,6 @@ namespace visilibDemo
                 snprintf(text, sizeof(text), "%.0f%%, %.1f s", 100.0f * mRenderProgress.load(),
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - mRenderStart).count());
                 ImGui::ProgressBar(mRenderProgress.load(), ImVec2(-FLT_MIN, 0), text);
-            }
-            else
-            {
-                ImGui::BeginDisabled(!canRender);
-                if (ImGui::Button("Render"))
-                    startRender();
-                ImGui::EndDisabled();
-                if (mRenderer != nullptr)
-                {
-                    ImGui::SameLine();
-                    ImGui::Checkbox("show image", &mShowImage);
-                }
-                if (!canRender)
-                {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled(isQueryRunning() ? "(the query runs)"
-                        : mDemoConfiguration.monteCarlo ? "(an exact solver is needed)" : "(compute a complete query first)");
-                }
             }
             if (mSplitTree != nullptr && !scene)
             {
@@ -811,24 +834,16 @@ namespace visilibDemo
                 else
                     ImGui::Text("Image %dx%d, %d rays per pixel (split tree) in %.2f s, %.1f nodes visited per receiver ray", mRenderer->getWidth(), mRenderer->getHeight(),
                         mRenderer->getSupersampling() * mRenderer->getSupersampling(), r.seconds, r.meanVisited);
+                // the ray casts: Embree packets when the demo is built with it, else the BVH of the demo
+                if (r.embree)
+                    ImGui::TextDisabled("rays cast with Embree, %d at once", r.packetWidth);
+                else
+                    ImGui::TextDisabled("rays cast with the BVH of the demo");
                 if (r.undecidedPixels > 0)
                     ImGui::Text("%zu of %zu receiver pixels with undecided light", r.undecidedPixels, r.receiverPixels);
                 if (r.unresolvedPixels > 0)
                     ImGui::Text("%zu pixels of receivers whose query timed out or failed (magenta)", r.unresolvedPixels);
             }
-        }
-
-        /* The soft shadow image, in a window of its own, at the size of its texture (one pixel per texel): the window
-        fits the image and cannot be resized. */
-        void drawSoftShadowWindow()
-        {
-            if (!mShowImage || mImageTexture == 0 || mImageWidth <= 0)
-                return;
-            if (ImGui::Begin("Soft shadow image", &mShowImage, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize))
-            {
-                ImGui::Image((ImTextureID)(intptr_t)mImageTexture, ImVec2(float(mImageWidth), float(mImageHeight)));
-            }
-            ImGui::End();
         }
 
         double getQueryElapsed() const
@@ -1003,6 +1018,7 @@ namespace visilibDemo
                     clearResults();
                     mStale = true;
                     forceDisplay = false;
+                    requestRender();
                 }
             }
 
@@ -1021,21 +1037,263 @@ namespace visilibDemo
                 std::cout << "Bake: " << counts.getDone() << " of " << counts.total << " receivers" << (error.empty() ? "" : ", ") << error << std::endl;
                 if (!error.empty())
                     mBakeMessage = error;
+                requestRender();
             }
 
             if (mComputeRequested && !forceDisplay && !isQueryRunning())
             {
                 mComputeRequested = false;
                 mStale = false;
-                // the scene rendering mode computes its image: the bake is a button of its own
+                // the scene rendering mode has no query: its image is traced again (the bake is a button of its own)
                 if (mDemoConfiguration.isSceneRendering())
-                    startRender();
+                    requestRender();
                 else
                     startQuery();
             }
+            // the view released after a move, then the image traced again when asked and possible
+            if (zprTakeViewReleased())
+                requestRender();
+            serveRenderRequest();
 #ifdef USE_GLUT
             glutPostRedisplay();
 #endif
+        }
+
+        /* Ask for the image to be traced again (see serveRenderRequest). */
+        void requestRender()
+        {
+            mRenderRequested = true;
+        }
+
+        /* The image traced again when asked: with the split view and ray tracing on, once no mouse button is held over
+        the view or its border and no query runs (the request waits meanwhile). A render in progress is dropped for
+        the new one; when nothing can be traced (no split tree yet), the image of before is withdrawn. */
+        void serveRenderRequest()
+        {
+            if (!mRenderRequested || !isSplitView())
+                return;
+            if (mDemoConfiguration.display.rayTracing == DemoDisplayOptions::RAY_TRACING_OFF)
+            {
+                mRenderRequested = false;
+                return;
+            }
+            if (zprIsDragging() || mSplitDragging || isQueryRunning())
+                return;
+            mRenderRequested = false;
+            stopRender();
+            if (!startRender())
+                clearImage();
+        }
+
+        /* Withdraw the image (the right view is then empty). */
+        void clearImage()
+        {
+            stopRender();
+            mRenderer = nullptr;
+            mImageWidth = 0;
+            mImageHeight = 0;
+            mImageDirty = false;
+        }
+
+        /* The Ray tracing menu of the split view: Embree (when the demo is built with it), the BVH of the demo, or
+        no image. */
+        void drawRayTracingMenu()
+        {
+            int& mode = mDemoConfiguration.display.rayTracing;
+            const char* names[] = { "embree", "default", "off" };
+            const std::string preview = std::string("Ray tracing: ") + names[std::max(0, std::min(2, mode))];
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##raytracing", preview.c_str()))
+            {
+                for (int i = 0; i < DemoDisplayOptions::RAY_TRACING_COUNT; i++)
+                {
+#ifndef EMBREE
+                    ImGui::BeginDisabled(i == DemoDisplayOptions::RAY_TRACING_EMBREE);
+#endif
+                    if (ImGui::Selectable(names[i], mode == i) && mode != i)
+                    {
+                        mode = i;
+                        if (mode == DemoDisplayOptions::RAY_TRACING_OFF)
+                            clearImage();
+                        else
+                            requestRender();
+                    }
+#ifndef EMBREE
+                    ImGui::EndDisabled();
+#endif
+                }
+                ImGui::EndCombo();
+            }
+        }
+
+        /* The split view: the shadow and the scene rendering modes show the interactive view on the left and the
+        ray-traced image on the right, a border between them. */
+        bool isSplitView() const
+        {
+            return mDemoConfiguration.isLightingLayout();
+        }
+
+        /* The window size, in pixels. */
+        void getWindowSize(int& aWidth, int& aHeight) const
+        {
+            const ImGuiIO& io = ImGui::GetIO();
+            aWidth = std::max(1, int(io.DisplaySize.x));
+            aHeight = std::max(1, int(io.DisplaySize.y));
+        }
+
+        /* The x of the border between the two views (the window width without the split view). */
+        int getSplitX() const
+        {
+            int width, height;
+            getWindowSize(width, height);
+            return isSplitView() ? int(std::lround(mSplit * width)) : width;
+        }
+
+        /* The right view: from x0 to x1, the height of the window. */
+        void getImageRect(int& x0, int& x1, int& aHeight) const
+        {
+            int width;
+            getWindowSize(width, aHeight);
+            x0 = std::min(width, getSplitX() + cBorderHalfWidth);
+            x1 = width;
+        }
+
+        /* The mouse on the border of the split view: a press there drags it, a press in the right view does nothing;
+        else the event goes to the camera of the interactive view. */
+        void mouse(int button, int state, int x, int y)
+        {
+            ImGui_ImplGLUT_MouseFunc(button, state, x, y);
+            const bool imgui = ImGui::GetIO().WantCaptureMouse;
+            if (state == GLUT_UP && mSplitDragging)
+            {
+                mSplitDragging = false;
+                requestRender();   // the right view has its new size
+            }
+            else if (state == GLUT_DOWN && !imgui && isSplitView() && x >= getSplitX() - cBorderHalfWidth)
+            {
+                // the border, or the image: not the camera
+                if (button == GLUT_LEFT_BUTTON && x <= getSplitX() + cBorderHalfWidth)
+                    mSplitDragging = true;
+                return;
+            }
+            // a release always reaches the camera: a drag ended over a window would otherwise leave its button held
+            if (!imgui || state == GLUT_UP)
+                zprMouseView(button, state, x, y);
+        }
+
+        void motion(int x, int y)
+        {
+            if (mSplitDragging)
+            {
+                ImGui_ImplGLUT_MotionFunc(x, y);
+                int width, height;
+                getWindowSize(width, height);
+                mSplit = std::max(0.15f, std::min(0.85f, float(x) / float(width)));
+                glutPostRedisplay();
+                return;
+            }
+            zprMotion(x, y);
+        }
+
+        void reshape(int aWidth, int aHeight)
+        {
+            zprReshape(aWidth, aHeight);
+            requestRender();
+        }
+
+        /* The right view, drawn after the interactive one: the image at one texel per pixel, at the top left, on a
+        dark background. */
+        void drawImagePane()
+        {
+#ifdef USE_GLUT
+            if (!isSplitView())
+                return;
+            int x0, x1, height;
+            getImageRect(x0, x1, height);
+            const int width = x1 - x0;
+            if (width <= 0)
+                return;
+            glPushAttrib(GL_ALL_ATTRIB_BITS);
+            glViewport(x0, 0, width, height);
+            glMatrixMode(GL_PROJECTION);
+            glPushMatrix();
+            glLoadIdentity();
+            glOrtho(0, width, 0, height, -1, 1);
+            glMatrixMode(GL_MODELVIEW);
+            glPushMatrix();
+            glLoadIdentity();
+            // the scene leaves the polygons drawn as lines (see DemoDebugVisualisationGl)
+            glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+            glDisable(GL_LIGHTING);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_CULL_FACE);
+            glDisable(GL_BLEND);
+            glDisable(GL_TEXTURE_2D);
+            glColor3f(0.12f, 0.12f, 0.12f);
+            glBegin(GL_QUADS);
+            glVertex2f(0.0f, 0.0f); glVertex2f(float(width), 0.0f); glVertex2f(float(width), float(height)); glVertex2f(0.0f, float(height));
+            glEnd();
+            if (mImageTexture != 0 && mImageWidth > 0 && mDemoConfiguration.display.rayTracing != DemoDisplayOptions::RAY_TRACING_OFF)
+            {
+                // the rows of the image top first: its first row at the top of the view
+                const float w = float(mImageWidth), h = float(mImageHeight), top = float(height);
+                glEnable(GL_TEXTURE_2D);
+                glBindTexture(GL_TEXTURE_2D, mImageTexture);
+                glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+                glColor3f(1.0f, 1.0f, 1.0f);
+                glBegin(GL_QUADS);
+                glTexCoord2f(0.0f, 0.0f); glVertex2f(0.0f, top);
+                glTexCoord2f(1.0f, 0.0f); glVertex2f(w, top);
+                glTexCoord2f(1.0f, 1.0f); glVertex2f(w, top - h);
+                glTexCoord2f(0.0f, 1.0f); glVertex2f(0.0f, top - h);
+                glEnd();
+                glBindTexture(GL_TEXTURE_2D, 0);
+            }
+            glPopMatrix();
+            glMatrixMode(GL_PROJECTION);
+            glPopMatrix();
+            glMatrixMode(GL_MODELVIEW);
+            glPopAttrib();
+#endif
+        }
+
+        /* Over the views (ImGui's background): the border of the split view, and in the right view the progress of the
+        render, or why there is no image. */
+        void drawViewOverlay()
+        {
+            if (!isSplitView())
+                return;
+            ImDrawList* draw = ImGui::GetBackgroundDrawList();
+            int width, height;
+            getWindowSize(width, height);
+            const float x = float(getSplitX());
+            const ImVec2 mousePosition = ImGui::GetIO().MousePos;
+            const bool hover = mSplitDragging || (!ImGui::GetIO().WantCaptureMouse && std::fabs(mousePosition.x - x) <= cBorderHalfWidth);
+            draw->AddRectFilled(ImVec2(x - cBorderHalfWidth, 0.0f), ImVec2(x + cBorderHalfWidth, float(height)),
+                hover ? IM_COL32(200, 200, 90, 255) : IM_COL32(90, 90, 90, 255));
+            if (hover)
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+
+            std::string text;
+            const bool split = mDemoConfiguration.display.softShadowMethod != DemoRayTracer::MONTE_CARLO;
+            if (mDemoConfiguration.display.rayTracing == DemoDisplayOptions::RAY_TRACING_OFF)
+                text = "Ray tracing is off";
+            else if (isRendering())
+            {
+                char buffer[96];
+                snprintf(buffer, sizeof(buffer), "ray tracing %.0f%%, %.1f s", 100.0f * mRenderProgress.load(),
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - mRenderStart).count());
+                text = buffer;
+            }
+            else if (mImageWidth <= 0)
+            {
+                if (isQueryRunning())
+                    text = "the query runs";
+                else if (!mDemoConfiguration.isSceneRendering() && split && mSplitTree == nullptr)
+                    text = mDemoConfiguration.monteCarlo ? "an exact solver is needed" : "compute a complete query first";
+            }
+            if (!text.empty())
+                draw->AddText(ImVec2(x + cBorderHalfWidth + 10.0f, float(height) - 24.0f), IM_COL32(230, 230, 230, 255), text.c_str());
         }
 
         void writeConfig(const std::string & filename)
@@ -1397,43 +1655,40 @@ namespace visilibDemo
             const float available = ImGui::GetContentRegionAvail().x;
             mComputeLeftWidth = std::max(120.0f, std::min(available - 60.0f, mComputeLeftWidth));
             ImGui::BeginChild("computeLeft", ImVec2(mComputeLeftWidth, 0));
-            // the scene rendering mode: Bake (or Stop), then Compute, which renders the image
+            /* The main button: Bake (or Stop bake) in the scene rendering mode, else Compute (or Interrupt while a query
+            runs). With the split view, the Ray tracing menu beside it: the image is traced again on its own. */
+            const bool split = isSplitView();
+            const float half = 0.5f * (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x);
+            const ImVec2 buttonSize(split ? half : -FLT_MIN, 0);
             if (mDemoConfiguration.isSceneRendering())
             {
-                const float half = 0.5f * (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x);
                 if (mBaker.isRunning())
                 {
-                    if (ImGui::Button("Stop bake##bake", ImVec2(half, 0)))
+                    if (ImGui::Button("Stop bake##bake", buttonSize))
                         mBaker.requestStop();
                 }
-                else if (ImGui::Button("Bake##bake", ImVec2(half, 0)))
+                else if (ImGui::Button("Bake##bake", buttonSize))
                 {
                     startBake(false);
                 }
-                ImGui::SameLine();
-                if (isRendering())
-                {
-                    if (ImGui::Button("Stop##render", ImVec2(-FLT_MIN, 0)))
-                        stopRender();
-                }
-                else if (ImGui::Button("Compute##compute", ImVec2(-FLT_MIN, 0)))
-                {
-                    requestCompute();
-                }
             }
-            // one button: Compute, or Interrupt while a query runs
             else if (isQueryRunning())
             {
-                if (ImGui::Button("Interrupt##compute", ImVec2(-FLT_MIN, 0)))
+                if (ImGui::Button("Interrupt##compute", buttonSize))
                 {
                     // the animation stops too, or it would start the next query at once
                     animated = false;
                     stopQuery(false);
                 }
             }
-            else if (ImGui::Button("Compute##compute", ImVec2(-FLT_MIN, 0)))
+            else if (ImGui::Button("Compute##compute", buttonSize))
             {
                 requestCompute();
+            }
+            if (split)
+            {
+                ImGui::SameLine();
+                drawRayTracingMenu();
             }
             drawModeChoice();
             if (mDemoConfiguration.isSceneRendering())
@@ -1988,7 +2243,7 @@ namespace visilibDemo
         void showGUI()
         {
             updateRenderImage();
-            drawSoftShadowWindow();
+            drawViewOverlay();
            if (show_demo_window)
             {
                 ImGui::ShowDemoWindow(&show_demo_window);
@@ -2100,6 +2355,10 @@ namespace visilibDemo
                 }
             }
 #ifdef USE_GLUT
+            // the interactive view: the left part of the window with the split view, else all of it
+            int windowWidth, windowHeight;
+            getWindowSize(windowWidth, windowHeight);
+            zprSetViewport(0, 0, isSplitView() ? std::max(1, getSplitX() - cBorderHalfWidth) : windowWidth, windowHeight);
             // the view the soft shadow image is traced from: that of the last frame
             glGetDoublev(GL_MODELVIEW_MATRIX, mCamera.modelview);
             glGetDoublev(GL_PROJECTION_MATRIX, mCamera.projection);
@@ -2111,6 +2370,7 @@ namespace visilibDemo
             DemoDebugVisualisationGl::display(getDebugger(), *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces);
             if (mDemoConfiguration.isSceneRendering())
                 drawBakeOverlay();
+            drawImagePane();
         }
 
         /* The scene rendering mode: the receivers over the scene, by what the bake found (green: a tree, blue: unlit,
@@ -2393,7 +2653,10 @@ namespace visilibDemo
         GLuint mImageTexture = 0;             // the image, composed in the current shading
         int mImageWidth = 0, mImageHeight = 0; // the size of the texture
         bool mImageDirty = false;             // the texture is to be composed again
-        bool mShowImage = false;              // the image window is open
+        bool mRenderRequested = false;        // the image is to be traced again (see serveRenderRequest)
+        float mSplit = 0.5f;                  // the split view: the share of the window width of the interactive view
+        bool mSplitDragging = false;          // the border of the split view is being dragged
+        static constexpr int cBorderHalfWidth = 3;   // the border of the split view: this many pixels on each side
 
         DemoSceneBaker mBaker;                // the bake of the scene rendering mode, in a thread of its own
         std::shared_ptr<DemoBakedScene> mBake; // the receivers and the bake of mBakeName (null when none is loaded)
@@ -2428,6 +2691,21 @@ void display()
 #ifdef USE_GLUT
     glutSwapBuffers();
 #endif
+}
+
+void mouse(int button, int state, int x, int y)
+{
+    demo->mouse(button, state, x, y);
+}
+
+void motion(int x, int y)
+{
+    demo->motion(x, y);
+}
+
+void reshape(int width, int height)
+{
+    demo->reshape(width, height);
 }
 
 void keyboard(unsigned char key, int x, int y)
@@ -2475,7 +2753,8 @@ int main(int argc, char** argv)
 
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH);
 
-    glutInitWindowSize(800, 800);
+    // the shadow and the scene modes split it in two views
+    glutInitWindowSize(1400, 800);
 
     glutInitWindowPosition(100, 100);
 
@@ -2502,11 +2781,11 @@ int main(int argc, char** argv)
 
     glutIdleFunc(animate);
 
-    glutReshapeFunc(zprReshape);
+    glutReshapeFunc(reshape);
 
-    glutMouseFunc(zprMouse);
+    glutMouseFunc(mouse);
 
-    glutMotionFunc(zprMotion);
+    glutMotionFunc(motion);
 #endif
     if (!demo->init())
     {

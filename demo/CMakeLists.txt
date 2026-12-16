@@ -22,6 +22,8 @@ set(Src
    demo_helper.h
    demo_helper.cpp
    demo_main.cpp
+   demo_ray_caster.h
+   demo_ray_caster.cpp
    demo_raytracer.h
    demo_raytracer.cpp
    demo_scene_receivers.h

@@ -36,6 +36,12 @@ static bool _mouseRight = false;
 static double _dragPosX = 0.0;
 static double _dragPosY = 0.0;
 static double _dragPosZ = 0.0;
+/* The rectangle of the interactive view in the window (OpenGL viewport: x, y from the bottom, width, height): the
+whole window, or its left part when the demo splits it (see zprSetViewport). The mouse callbacks read it, not the
+GL viewport, which is ImGui's (the whole window) between two frames. */
+static int _viewport[4] = { 0, 0, 1, 1 };
+static bool _viewMoved = false;      /* the view moved since a button was pressed */
+static bool _viewReleased = false;   /* a button was released after the view moved (see zprTakeViewReleased) */
 
 static double vlen(double x, double y, double z);
 #ifdef USE_GLUT
@@ -45,7 +51,7 @@ static double _matrix[16];
 static double _matrixInverse[16];
 
 static void setViewPortScaling(double s);
-static void   pos(double *px, double *py, double *pz, int x, int y, int *viewport);
+static void   pos(double *px, double *py, double *pz, int x, int y, const int *viewport);
 
 #ifdef USE_GLUT
 static void
@@ -167,7 +173,7 @@ vlen(double x, double y, double z)
 }
 
 static void
-pos(double *px, double *py, double *pz, int x, int y, int *viewport)
+pos(double *px, double *py, double *pz, int x, int y, const int *viewport)
 {
     /*
       Use the ortho projection and viewport information
@@ -183,26 +189,28 @@ pos(double *px, double *py, double *pz, int x, int y, int *viewport)
     *pz = _zNear;
 }
 
+/* The camera's part of a mouse button event (the demo hands it on, see zprMouse). */
 static void
-zprMouse(int button, int state, int x, int y)
+zprMouseView(int button, int state, int x, int y)
 {
-#if 1
-    ImGui_ImplGLUT_MouseFunc(button, state, x, y);
-    ImGuiIO& io = ImGui::GetIO();
-    if (!io.WantCaptureMouse)
-#endif
     {
-    GLint viewport[4];
-
     _mouseX = x;
     _mouseY = y;
 
     if (state == GLUT_UP)
-        switch (button)
     {
+        switch (button)
+        {
         case GLUT_LEFT_BUTTON:   _mouseLeft = false; break;
         case GLUT_MIDDLE_BUTTON: _mouseMiddle = false; break;
         case GLUT_RIGHT_BUTTON:  _mouseRight = false; break;
+        }
+        // the view is settled once every button is up
+        if (_viewMoved && !_mouseLeft && !_mouseMiddle && !_mouseRight)
+        {
+            _viewReleased = true;
+            _viewMoved = false;
+        }
     }
     else
         switch (button)
@@ -212,28 +220,32 @@ zprMouse(int button, int state, int x, int y)
         case GLUT_RIGHT_BUTTON:  _mouseRight = true; break;
     }
 
-    glGetIntegerv(GL_VIEWPORT, viewport);
-    pos(&_dragPosX, &_dragPosY, &_dragPosZ, x, y, viewport);
+    pos(&_dragPosX, &_dragPosY, &_dragPosZ, x, y, _viewport);
     glutPostRedisplay();
 }
 }
 
 static void
-zprMotion(int x, int y)
+zprMouse(int button, int state, int x, int y)
 {
-#if 1
-    ImGui_ImplGLUT_MotionFunc(x, y);
+    ImGui_ImplGLUT_MouseFunc(button, state, x, y);
     ImGuiIO& io = ImGui::GetIO();
-    if (!io.WantCaptureMouse)
-#endif
+    // a release always reaches the view: a drag ended over a window would otherwise leave its button held
+    if (!io.WantCaptureMouse || state == GLUT_UP)
+        zprMouseView(button, state, x, y);
+}
+
+/* The camera's part of a mouse motion (the demo hands it on, see zprMotion). */
+static void
+zprMotionView(int x, int y)
+{
     {
     bool changed = false;
 
     int dx = x - _mouseX;
     int dy = y - _mouseY;
 
-    GLint viewport[4];
-    glGetIntegerv(GL_VIEWPORT, viewport);
+    const int* viewport = _viewport;
 
     if (dx == 0 && dy == 0)
         return;
@@ -295,6 +307,7 @@ zprMotion(int x, int y)
 
     if (changed)
     {
+        _viewMoved = true;
         getMatrix();
         glutPostRedisplay();
     }
@@ -302,26 +315,64 @@ zprMotion(int x, int y)
 }
 
 static void
+zprMotion(int x, int y)
+{
+    ImGui_ImplGLUT_MotionFunc(x, y);
+    ImGuiIO& io = ImGui::GetIO();
+    if (!io.WantCaptureMouse)
+        zprMotionView(x, y);
+}
+
+/* Whether a mouse button is held over the view (it is being moved). */
+static bool
+zprIsDragging()
+{
+    return _mouseLeft || _mouseMiddle || _mouseRight;
+}
+
+/* True once after the buttons are released on a view that moved. */
+static bool
+zprTakeViewReleased()
+{
+    const bool released = _viewReleased;
+    _viewReleased = false;
+    return released;
+}
+
+/* The half width of the view in world units (its scale: see setViewPortScaling). */
+static double
+zprGetScaling()
+{
+    return _scaling;
+}
+
+/* The interactive view in the rectangle (x, y, w, h) of the window: its viewport, and its orthographic projection,
+_scaling wide on each side of the center, the height following the aspect of the rectangle. */
+static void
+zprSetViewport(int x, int y, int w, int h)
+{
+    if (w <= 0) w = 1;
+    if (h <= 0) h = 1;
+    _viewport[0] = x; _viewport[1] = y; _viewport[2] = w; _viewport[3] = h;
+    glViewport(x, y, w, h);
+    const double aspect = (double)h / (double)w;
+    _top = _scaling * aspect;
+    _bottom = -_scaling * aspect;
+    _left = -_scaling;
+    _right = _scaling;
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(_left, _right, _bottom, _top, -100 * _scaling, 100 * _scaling);
+    glMatrixMode(GL_MODELVIEW);
+}
+
+static void
 zprReshape(int w, int h)
 {
     if (h == 0) h = 1; // Prevent divide by zero
 
-    glViewport(0, 0, w, h);
-    float aspect = (float)h / (float)w;
-
-    _top = _scaling * aspect;
-    _bottom = -_scaling * aspect;
-
-    _left = -_scaling;
-    _right = _scaling;
-
-    // Set camera perspective
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-
-    glOrtho(_left, _right, _bottom, _top, -100*_scaling, 100*_scaling);
-    
-    glMatrixMode(GL_MODELVIEW);
+    // the whole window until the demo lays its views out at the next frame
+    zprSetViewport(0, 0, w, h);
 
 #if 1
     ImGui_ImplGLUT_ReshapeFunc(w,h);
@@ -333,10 +384,7 @@ static void setViewPortScaling(double s)
 {
     _scaling = s;
  #ifdef USE_GLUT
-    GLint viewport[4];
-    glGetIntegerv(GL_VIEWPORT, viewport);
-
-    zprReshape(viewport[2], viewport[3]);
+    zprSetViewport(_viewport[0], _viewport[1], _viewport[2], _viewport[3]);
 #endif
 }
 

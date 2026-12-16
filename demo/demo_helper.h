@@ -64,11 +64,19 @@ namespace visilibDemo
         bool apertures = false;               /* the minimum aperture size, around each source, while it is on */
         bool cullSourceBackFaces = false;     /* draw the query polygons from their front side only */
         /* The ray-traced image of the shadow mode, lit through the split tree of the query (see DemoRayTracer). */
-        int softShadowWidth = 1024;           /* its width in pixels, the height from the aspect of the view */
         int softShadowShading = 0;            /* 0: irradiance, 1: visibility ratio (DemoRayTracer::Shading) */
         int softShadowMethod = 0;             /* 0: the split tree of the query (exact), 1: Monte Carlo (DemoRayTracer::Method) */
         int softShadowSamples = 64;           /* Monte Carlo: the points of the light per receiver point */
         int softShadowSupersampling = 1;      /* the view rays per pixel: this many squared, on a grid (1 to 8) */
+        /* The ray-traced image of the shadow and the scene modes, in the right view (see DemoRayTracer): its rays cast
+        with Embree (when the demo is built with it) or with the BVH of the demo, or no image. The order of the
+        "Ray tracing" menu. */
+        enum RayTracing { RAY_TRACING_EMBREE, RAY_TRACING_DEFAULT, RAY_TRACING_OFF, RAY_TRACING_COUNT };
+#ifdef EMBREE
+        int rayTracing = RAY_TRACING_EMBREE;
+#else
+        int rayTracing = RAY_TRACING_DEFAULT;
+#endif
     };
 
     struct DemoConfiguration

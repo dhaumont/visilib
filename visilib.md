@@ -412,6 +412,19 @@ ranges (section 1.1).
 - Exact vs Monte Carlo, visibility ratio per receiver pixel (`DemoRayTracer::getVisibilityRatios`, scratch
   render_check): triangle mean |diff| 0.0033 / 0.0012 / 0.00045 at 16 / 64 / 256 samples (1/√N), hand 0.014 /
   0.0053 / 0.0020, occlusion fusion SEQ tree 0.012 / 0.0045 / 0.0017 (max 0.032, means 0.23256 vs 0.23255).
+- Split view (shadow and scene modes): the interactive view on the left, the image on the right at one pixel per
+  pixel (its camera: the left view's modelview, the orthographic projection rebuilt for the right view at the same
+  scale), a draggable border (`mSplit`). The "Ray tracing" menu beside Compute / Bake (embree, default, off) replaces
+  the Render button and the floating image window: the image is traced again on its own after a settings change, a
+  published query, the end of a bake, a resize, or the mouse released after the view moved
+  (`zprTakeViewReleased`), never while a button is held or a query runs (`serveRenderRequest`).
+- Ray casts (`demo/demo_ray_caster.*`): the image is traced by tiles of 8×8 pixels in phases (view rays of the tile,
+  then the shadow rays of all its points), each phase one batch. Embree when built in (packets of the native width,
+  8 with AVX2; margin 1e-5 of the scene, a view ray reaching past the receiver and the triangle checked against it
+  in double, as the BVH decides), else the demo's BVH. Same image as before: the BVH in tiles is bit for bit, Embree
+  0 differing pixels on the spike and the cubes-and-grid scenes (`agent_verification` RENDERCMP). Monte Carlo 256
+  samples, 2×2 rays per pixel on centerplant: old renderer 6.5 s, BVH tiles 6.1 s, Embree ×1 2.2 s, Embree ×8
+  1.8 s; on the flat grid of cubes-and-grid the BVH wins (1.9 s vs 4.3–5.1 s at 1024 samples).
 
 ### 7.3 Scene rendering (demo mode, `complete_scene.md`)
 

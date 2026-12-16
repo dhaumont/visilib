@@ -37,50 +37,11 @@ namespace visilibDemo
 {
     namespace
     {
+        /* The receiver test: the origin of the view ray kept out by this share of it (the triangles: see DemoRayCaster). */
         const double cEpsilon = 1e-9;
 
-        MathVector3d minimum(const MathVector3d& a, const MathVector3d& b) { return MathVector3d(std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)); }
-        MathVector3d maximum(const MathVector3d& a, const MathVector3d& b) { return MathVector3d(std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)); }
-
-        // Moller and Trumbore: the distance along the ray, or a negative value
-        double hitTriangle(const MathVector3d& o, const MathVector3d& d, const MathVector3d& a, const MathVector3d& b, const MathVector3d& c)
-        {
-            const MathVector3d e1 = b - a, e2 = c - a;
-            const MathVector3d p = MathVector3d::cross(d, e2);
-            const double det = e1.dot(p);
-            if (std::fabs(det) < 1e-18)
-                return -1.0;
-            const double inv = 1.0 / det;
-            const MathVector3d s = o - a;
-            const double u = s.dot(p) * inv;
-            if (u < 0.0 || u > 1.0)
-                return -1.0;
-            const MathVector3d q = MathVector3d::cross(s, e1);
-            const double v = d.dot(q) * inv;
-            if (v < 0.0 || u + v > 1.0)
-                return -1.0;
-            return e2.dot(q) * inv;
-        }
-
-        // the slab test: whether the ray meets the box before aMaximum
-        bool hitBox(const MathVector3d& o, const MathVector3d& inverse, const MathVector3d& lower, const MathVector3d& upper, double aMaximum)
-        {
-            double t0 = 0.0, t1 = aMaximum;
-            const double origins[3] = { o.x, o.y, o.z }, inverses[3] = { inverse.x, inverse.y, inverse.z };
-            const double lowers[3] = { lower.x, lower.y, lower.z }, uppers[3] = { upper.x, upper.y, upper.z };
-            for (int axis = 0; axis < 3; axis++)
-            {
-                double a = (lowers[axis] - origins[axis]) * inverses[axis];
-                double b = (uppers[axis] - origins[axis]) * inverses[axis];
-                if (a > b)
-                    std::swap(a, b);
-                t0 = std::max(t0, a);
-                t1 = std::min(t1, b);
-                if (t0 > t1)
-                    return false;
-            }
-            return true;
-        }
+        /* The tiles of the image: square, of this many pixels a side. */
+        const int cTileSide = 8;
     }
 
     void DemoRayTracer::setTree(std::shared_ptr<const VisibilitySplitTree> aTree)
@@ -126,145 +87,33 @@ namespace visilibDemo
     void DemoRayTracer::setTriangles(std::vector<MathVector3d> someTriangles)
     {
         mTriangles = std::move(someTriangles);
-        build();
+        mCaster.build(mTriangles, mEmbree, mPacketWidth);
+        mOffset = mTriangles.size() < 3 ? 1e-9 : 1e-7 * std::max(1e-30, mCaster.getDiagonal());
     }
 
-    void DemoRayTracer::build()
+    void DemoRayTracer::setEmbree(bool anEmbree, int aPacketWidth)
     {
-        mNodes.clear();
-        mOrder.resize(mTriangles.size() / 3);
-        for (size_t i = 0; i < mOrder.size(); i++)
-            mOrder[i] = int(i);
-        if (!mOrder.empty())
-            buildNode(0, int(mOrder.size()), 0);
-        mOffset = mNodes.empty() ? 1e-9 : 1e-7 * std::max(1e-30, (mNodes[0].box.upper - mNodes[0].box.lower).getNorm());
+        mEmbree = anEmbree;
+        mPacketWidth = aPacketWidth;
+        if (!mTriangles.empty())
+            mCaster.build(mTriangles, mEmbree, mPacketWidth);
     }
 
-    int DemoRayTracer::buildNode(int aFirst, int aCount, int aDepth)
+    double DemoRayTracer::hitReceiver(const MathVector3d& o, const MathVector3d& d) const
     {
-        const int index = int(mNodes.size());
-        mNodes.push_back(BvhNode());
-        Box box{ mTriangles[3 * mOrder[aFirst]], mTriangles[3 * mOrder[aFirst]] };
-        Box centers{ box.lower, box.lower };
-        for (int i = aFirst; i < aFirst + aCount; i++)
-        {
-            MathVector3d center(0, 0, 0);
-            for (int k = 0; k < 3; k++)
-            {
-                const MathVector3d& v = mTriangles[3 * mOrder[i] + k];
-                box.lower = minimum(box.lower, v);
-                box.upper = maximum(box.upper, v);
-                center += v;
-            }
-            center *= 1.0 / 3.0;
-            centers.lower = minimum(centers.lower, center);
-            centers.upper = maximum(centers.upper, center);
-        }
-        mNodes[index].box = box;
-        if (aCount <= 4 || aDepth > 40)
-        {
-            mNodes[index].first = aFirst;
-            mNodes[index].count = aCount;
-            return index;
-        }
-        // the median of the triangle centers along the longest side of their box
-        const MathVector3d extent = centers.upper - centers.lower;
-        const int axis = extent.x >= extent.y && extent.x >= extent.z ? 0 : (extent.y >= extent.z ? 1 : 2);
-        auto key = [&](int t)
-        {
-            const MathVector3d c = mTriangles[3 * t] + mTriangles[3 * t + 1] + mTriangles[3 * t + 2];
-            return axis == 0 ? c.x : (axis == 1 ? c.y : c.z);
-        };
-        const int middle = aFirst + aCount / 2;
-        std::nth_element(mOrder.begin() + aFirst, mOrder.begin() + middle, mOrder.begin() + aFirst + aCount,
-            [&](int a, int b) { return key(a) < key(b); });
-        const int left = buildNode(aFirst, middle - aFirst, aDepth + 1);
-        const int right = buildNode(middle, aFirst + aCount - middle, aDepth + 1);
-        mNodes[index].left = left;
-        mNodes[index].right = right;
-        return index;
-    }
-
-    int DemoRayTracer::intersect(const MathVector3d& o, const MathVector3d& d, double& t) const
-    {
-        int closest = -1;
         // the receiver, a convex polygon
+        const std::vector<MathVector3d>& receiver = mSceneMode ? mGround : mLight.getReceiver();
+        double t = 1.0, found = -1.0;
+        for (size_t i = 1; i + 1 < receiver.size(); i++)
         {
-            const std::vector<MathVector3d>& receiver = mSceneMode ? mGround : mLight.getReceiver();
-            for (size_t i = 1; i + 1 < receiver.size(); i++)
+            const double h = DemoRayCaster::hitTriangle(o, d, receiver[0], receiver[i], receiver[i + 1]);
+            if (h > cEpsilon && h < t)
             {
-                const double h = hitTriangle(o, d, receiver[0], receiver[i], receiver[i + 1]);
-                if (h > cEpsilon && h < t)
-                {
-                    t = h;
-                    closest = -2;
-                }
+                t = h;
+                found = h;
             }
         }
-        if (mNodes.empty())
-            return closest;
-        const MathVector3d inverse(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
-        int stack[128];
-        int top = 0;
-        stack[top++] = 0;
-        while (top > 0)
-        {
-            const BvhNode& node = mNodes[stack[--top]];
-            if (!hitBox(o, inverse, node.box.lower, node.box.upper, t))
-                continue;
-            if (node.left < 0)
-            {
-                for (int i = node.first; i < node.first + node.count; i++)
-                {
-                    const int triangle = mOrder[i];
-                    const double h = hitTriangle(o, d, mTriangles[3 * triangle], mTriangles[3 * triangle + 1], mTriangles[3 * triangle + 2]);
-                    // the receiver first: a triangle lying in its plane leaves it in front
-                    if (h > cEpsilon && h < t - cEpsilon)
-                    {
-                        t = h;
-                        closest = triangle;
-                    }
-                }
-            }
-            else if (top + 2 <= 128)
-            {
-                stack[top++] = node.left;
-                stack[top++] = node.right;
-            }
-        }
-        return closest;
-    }
-
-    bool DemoRayTracer::isOccluded(const MathVector3d& o, const MathVector3d& d) const
-    {
-        if (mNodes.empty())
-            return false;
-        const MathVector3d inverse(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
-        int stack[128];
-        int top = 0;
-        stack[top++] = 0;
-        while (top > 0)
-        {
-            const BvhNode& node = mNodes[stack[--top]];
-            if (!hitBox(o, inverse, node.box.lower, node.box.upper, 1.0))
-                continue;
-            if (node.left < 0)
-            {
-                for (int i = node.first; i < node.first + node.count; i++)
-                {
-                    const int triangle = mOrder[i];
-                    const double h = hitTriangle(o, d, mTriangles[3 * triangle], mTriangles[3 * triangle + 1], mTriangles[3 * triangle + 2]);
-                    if (h > cEpsilon && h < 1.0 - cEpsilon)
-                        return true;
-                }
-            }
-            else if (top + 2 <= 128)
-            {
-                stack[top++] = node.left;
-                stack[top++] = node.right;
-            }
-        }
-        return false;
+        return found;
     }
 
     namespace
@@ -294,15 +143,25 @@ namespace visilibDemo
         }
     }
 
-    double DemoRayTracer::sampleLight(const MathVector3d& x, const MathVector3d& n, double anUnoccluded, unsigned aSeed, size_t& aRays) const
+    void DemoRayTracer::addLightSamples(const MathVector3d& x, const MathVector3d& n, double anUnoccluded, size_t aView, Tile& aTile) const
     {
+        LightEstimate& estimate = aTile.estimates[aView];
+        estimate.sampled = true;
+        estimate.unoccluded = anUnoccluded;
+        auto add = [&](const MathVector3d& aDirection, double aWeight)
+        {
+            estimate.weights += aWeight;
+            aTile.shadowRays.add(x, aDirection, 1.0);
+            aTile.shadowViews.push_back(aView);
+            aTile.shadowWeights.push_back(aWeight);
+        };
         if (anUnoccluded <= 0.0)
-            return 0.0;
+            return;
         switch (mLight.getKind())
         {
         case VisibilityLightGeometry::POINT:
-            aRays++;
-            return isOccluded(x, mLight.getPoint() - x) ? 0.0 : anUnoccluded;
+            add(mLight.getPoint() - x, 1.0);
+            return;
         case VisibilityLightGeometry::DIRECTIONAL:
         {
             // the ray through x back to the plane of the light (anUnoccluded > 0: x is in the beam)
@@ -310,15 +169,14 @@ namespace visilibDemo
             const MathVector3d& normal = mLight.getSourceNormal();
             const double along = axis.dot(normal);
             if (along == 0.0)
-                return 0.0;
-            aRays++;
-            const MathVector3d toLight = axis * ((mLight.getSource()[0] - x).dot(normal) / along);
-            return isOccluded(x, toLight) ? 0.0 : anUnoccluded;
+                return;
+            add(axis * ((mLight.getSource()[0] - x).dot(normal) / along), 1.0);
+            return;
         }
         case VisibilityLightGeometry::AREA:
             break;
         default:
-            return 0.0;
+            return;
         }
 
         /* N points on the source, stratified: sqrt(N) x sqrt(N) jittered strata of the unit square, u picking the
@@ -329,7 +187,7 @@ namespace visilibDemo
         on its lit sliver, and read as shadowed. */
         const std::vector<MathVector3d> source = clipInFront(mLight.getSource(), x, n);
         if (source.size() < 3)
-            return 0.0;
+            return;
         const MathVector3d& sourceNormal = mLight.getSourceNormal();
         std::vector<double> cumulative;
         double total = 0.0;
@@ -339,11 +197,10 @@ namespace visilibDemo
             cumulative.push_back(total);
         }
         if (total <= 0.0)
-            return 0.0;
-        std::mt19937 generator(aSeed);
+            return;
+        std::mt19937 generator(aTile.seeds[aView]);
         std::uniform_real_distribution<double> uniform(0.0, 1.0);
         const int side = std::max(1, int(std::lround(std::sqrt(double(mSamples)))));
-        double weights = 0.0, free = 0.0;
         for (int i = 0; i < side; i++)
         {
             for (int j = 0; j < side; j++)
@@ -367,48 +224,29 @@ namespace visilibDemo
                 const double cosine = n.dot(d);
                 if (r2 <= 0.0 || cosine <= 0.0)
                     continue;
-                const double k = cosine * std::fabs(sourceNormal.dot(d)) / (r2 * r2);
-                weights += k;
-                aRays++;
-                if (!isOccluded(x, d))
-                    free += k;
+                add(d, cosine * std::fabs(sourceNormal.dot(d)) / (r2 * r2));
             }
         }
-        return weights > 0.0 ? anUnoccluded * free / weights : 0.0;
     }
 
-    void DemoRayTracer::traceSample(const Camera& aCamera, double wx, double wy, unsigned aSeed, Sample& aSample, size_t& aVisited, size_t& aRays) const
+    void DemoRayTracer::shadeSample(const MathVector3d& point, int hit, const MathVector3d& unit, size_t aView, Tile& aTile, size_t& aVisited) const
     {
-        // the ray from the near plane to the far plane of the view
-        double nx, ny, nz, fx, fy, fz;
-        if (gluUnProject(wx, wy, 0.0, aCamera.modelview, aCamera.projection, aCamera.viewport, &nx, &ny, &nz) != GL_TRUE
-            || gluUnProject(wx, wy, 1.0, aCamera.modelview, aCamera.projection, aCamera.viewport, &fx, &fy, &fz) != GL_TRUE)
-        {
-            return;
-        }
-        const MathVector3d origin(nx, ny, nz);
-        const MathVector3d direction(fx - nx, fy - ny, fz - nz);
-        double t = 1.0;
-        const int hit = intersect(origin, direction, t);
-        if (hit == -1)
-            return;
-        const MathVector3d point = origin + direction * t;
-        const MathVector3d unit = direction * (1.0 / direction.getNorm());
-        aSample.hit = hit;
+        Sample& sample = aTile.samples[aView];
+        sample.hit = hit;
         if (mSceneMode)
         {
-            traceSceneSample(point, hit, unit, aSeed, aSample, aVisited, aRays);
+            shadeSceneSample(point, hit, unit, aView, aTile, aVisited);
             return;
         }
         if (hit == -2)
         {
-            aSample.kind = RECEIVER;
+            sample.kind = RECEIVER;
             if (mMethod == SPLIT_TREE)
             {
                 const VisibilitySplitTree::Lighting lighting = mTree->light(point, mLight.getReceiverNormal());
-                aSample.visible = float(lighting.visible);
-                aSample.undecided = float(lighting.undecided);
-                aSample.unoccluded = float(lighting.unoccluded);
+                sample.visible = float(lighting.visible);
+                sample.undecided = float(lighting.undecided);
+                sample.unoccluded = float(lighting.unoccluded);
                 aVisited += lighting.visited;
             }
             else
@@ -418,8 +256,8 @@ namespace visilibDemo
                 if (normal.dot(mLight.getPoint() - point) < 0.0)
                     normal = normal * -1.0;
                 const double unoccluded = mLight.getUnoccluded(point, normal);
-                aSample.unoccluded = float(unoccluded);
-                aSample.visible = float(sampleLight(point, normal, unoccluded, aSeed, aRays));
+                sample.unoccluded = float(unoccluded);
+                addLightSamples(point, normal, unoccluded, aView, aTile);
             }
             return;
         }
@@ -427,8 +265,8 @@ namespace visilibDemo
         const MathVector3d& a = mTriangles[3 * hit];
         MathVector3d normal = MathVector3d::cross(mTriangles[3 * hit + 1] - a, mTriangles[3 * hit + 2] - a);
         const double length = normal.getNorm();
-        aSample.kind = SURFACE;
-        aSample.shade = float(0.2 + 0.6 * (length > 0.0 ? std::fabs(normal.dot(unit)) / length : 0.0));
+        sample.kind = SURFACE;
+        sample.shade = float(0.2 + 0.6 * (length > 0.0 ? std::fabs(normal.dot(unit)) / length : 0.0));
     }
 
     double DemoRayTracer::getUnoccluded(const MathVector3d& x, const MathVector3d& n) const
@@ -472,8 +310,9 @@ namespace visilibDemo
         aSample.unoccluded = float(unoccluded);
     }
 
-    void DemoRayTracer::traceSceneSample(const MathVector3d& aPoint, int aHit, const MathVector3d& aUnit, unsigned aSeed, Sample& aSample, size_t& aVisited, size_t& aRays) const
+    void DemoRayTracer::shadeSceneSample(const MathVector3d& aPoint, int aHit, const MathVector3d& aUnit, size_t aView, Tile& aTile, size_t& aVisited) const
     {
+        Sample& aSample = aTile.samples[aView];
         // the normal of the surface, on the side the view ray meets
         MathVector3d normal = aHit == -2 ? mLight.getReceiverNormal()
             : MathVector3d::cross(mTriangles[3 * aHit + 1] - mTriangles[3 * aHit], mTriangles[3 * aHit + 2] - mTriangles[3 * aHit]);
@@ -493,7 +332,7 @@ namespace visilibDemo
             const double unoccluded = getUnoccluded(aPoint, normal);
             aSample.kind = RECEIVER;
             aSample.unoccluded = float(unoccluded);
-            aSample.visible = float(sampleLight(aPoint + normal * mOffset, normal, unoccluded, aSeed, aRays));
+            addLightSamples(aPoint + normal * mOffset, normal, unoccluded, aView, aTile);
             return;
         }
 
@@ -524,42 +363,128 @@ namespace visilibDemo
         }
     }
 
-    void DemoRayTracer::tracePixel(const Camera& aCamera, int x, int y, Pixel& aPixel, size_t& aVisited, size_t& aRays) const
+    void DemoRayTracer::traceTile(const Camera& aCamera, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays)
     {
-        // a regular grid of side x side rays in the pixel (its center for one)
+        aTile.viewRays.clear();
+        aTile.groundEnds.clear();
+        aTile.seeds.clear();
+        aTile.pixels.clear();
+        aTile.samples.clear();
+        aTile.estimates.clear();
+        aTile.shadowRays.clear();
+        aTile.shadowViews.clear();
+        aTile.shadowWeights.clear();
+        std::vector<int> rays;   // the view ray of each sample (-1: the window point has no ray)
+
+        // 1. the view rays: a regular grid of side x side rays in each pixel (its center for one), from the near plane
+        // to the far plane of the view, and the receiver along each
         const int side = mSupersampling;
         const double pixelWidth = aCamera.viewport[2] / double(mWidth);
         const double pixelHeight = aCamera.viewport[3] / double(mHeight);
-        for (int j = 0; j < side; j++)
+        for (int y = y0; y < y1; y++)
         {
-            for (int i = 0; i < side; i++)
+            for (int x = x0; x < x1; x++)
             {
-                const double wx = aCamera.viewport[0] + (x + (i + 0.5) / side) * pixelWidth;
-                const double wy = aCamera.viewport[1] + (mHeight - 1 - y + (j + 0.5) / side) * pixelHeight;
-                // a seed per ray: the light samples differ from one ray of the pixel to the next
-                const unsigned seed = ((unsigned(y) * unsigned(mWidth) + unsigned(x)) * unsigned(side * side) + unsigned(j * side + i)) * 2654435761u + 1u;
-                Sample sample;
-                traceSample(aCamera, wx, wy, seed, sample, aVisited, aRays);
-                if (aPixel.samples == 0)
-                    aPixel.hit = sample.hit;
-                aPixel.samples++;
-                if (sample.kind == SURFACE)
+                for (int j = 0; j < side; j++)
                 {
-                    aPixel.surface++;
-                    aPixel.shade += sample.shade;
+                    for (int i = 0; i < side; i++)
+                    {
+                        const double wx = aCamera.viewport[0] + (x + (i + 0.5) / side) * pixelWidth;
+                        const double wy = aCamera.viewport[1] + (mHeight - 1 - y + (j + 0.5) / side) * pixelHeight;
+                        // a seed per ray: the light samples differ from one ray of the pixel to the next
+                        aTile.seeds.push_back(((unsigned(y) * unsigned(mWidth) + unsigned(x)) * unsigned(side * side) + unsigned(j * side + i)) * 2654435761u + 1u);
+                        aTile.pixels.push_back(y * mWidth + x);
+                        aTile.samples.push_back(Sample());
+                        aTile.estimates.push_back(LightEstimate());
+                        double nx, ny, nz, fx, fy, fz;
+                        if (gluUnProject(wx, wy, 0.0, aCamera.modelview, aCamera.projection, aCamera.viewport, &nx, &ny, &nz) != GL_TRUE
+                            || gluUnProject(wx, wy, 1.0, aCamera.modelview, aCamera.projection, aCamera.viewport, &fx, &fy, &fz) != GL_TRUE)
+                        {
+                            rays.push_back(-1);
+                            continue;
+                        }
+                        const MathVector3d origin(nx, ny, nz);
+                        const MathVector3d direction(fx - nx, fy - ny, fz - nz);
+                        const double ground = hitReceiver(origin, direction);
+                        rays.push_back(int(aTile.viewRays.size()));
+                        // a triangle hides the receiver only when it is in front of it
+                        aTile.viewRays.add(origin, direction, ground >= 0.0 ? ground : 1.0);
+                        aTile.groundEnds.push_back(ground);
+                    }
                 }
-                else if (sample.kind == UNRESOLVED)
+            }
+        }
+
+        // 2. the view rays cast together, then what each meets
+        mCaster.castClosest(aTile.viewRays);
+        for (size_t s = 0; s < aTile.samples.size(); s++)
+        {
+            const int r = rays[s];
+            if (r < 0)
+                continue;
+            int hit = aTile.viewRays.hits[size_t(r)];
+            const double ground = aTile.groundEnds[size_t(r)];
+            const MathVector3d& origin = aTile.viewRays.origins[size_t(r)];
+            const MathVector3d& direction = aTile.viewRays.directions[size_t(r)];
+            double t = aTile.viewRays.ends[size_t(r)];
+            if (hit >= 0 && mCaster.isEmbree())
+            {
+                /* The float cast reaches beyond the receiver (see DemoRayCaster): the triangle hides it only when it is
+                in front of it by more than the margin of the BVH, in double, as the BVH decides. */
+                const double end = ground >= 0.0 ? ground : 1.0;
+                const double h = DemoRayCaster::hitTriangle(origin, direction, mTriangles[3 * hit], mTriangles[3 * hit + 1], mTriangles[3 * hit + 2]);
+                if (h > cEpsilon && h < end - cEpsilon)
+                    t = h;
+                else
                 {
-                    aPixel.unresolved++;
+                    hit = -1;
+                    t = end;
                 }
-                else if (sample.kind == RECEIVER)
-                {
-                    aPixel.receiver++;
-                    aPixel.visible += sample.visible;
-                    aPixel.undecided += sample.undecided;
-                    aPixel.ratio += sample.unoccluded > 0.0f ? sample.visible / sample.unoccluded : 0.0f;
-                    aPixel.unoccluded = std::max(aPixel.unoccluded, sample.unoccluded);
-                }
+            }
+            if (hit < 0 && ground < 0.0)
+                continue;
+            if (hit < 0)
+                hit = -2;
+            shadeSample(origin + direction * t, hit, direction * (1.0 / direction.getNorm()), s, aTile, aVisited);
+        }
+
+        // 3. Monte Carlo: the shadow rays of all the points cast together, the free ones summed back to their point
+        mCaster.castOccluded(aTile.shadowRays);
+        aRays += aTile.shadowRays.size();
+        for (size_t k = 0; k < aTile.shadowRays.size(); k++)
+            if (aTile.shadowRays.hits[k] == 0)
+                aTile.estimates[aTile.shadowViews[k]].free += aTile.shadowWeights[k];
+        for (size_t s = 0; s < aTile.samples.size(); s++)
+        {
+            const LightEstimate& estimate = aTile.estimates[s];
+            if (estimate.sampled)
+                aTile.samples[s].visible = float(estimate.weights > 0.0 ? estimate.unoccluded * estimate.free / estimate.weights : 0.0);
+        }
+
+        // 4. the pixels
+        for (size_t s = 0; s < aTile.samples.size(); s++)
+        {
+            const Sample& sample = aTile.samples[s];
+            Pixel& pixel = mPixels[size_t(aTile.pixels[s])];
+            if (pixel.samples == 0)
+                pixel.hit = sample.hit;
+            pixel.samples++;
+            if (sample.kind == SURFACE)
+            {
+                pixel.surface++;
+                pixel.shade += sample.shade;
+            }
+            else if (sample.kind == UNRESOLVED)
+            {
+                pixel.unresolved++;
+            }
+            else if (sample.kind == RECEIVER)
+            {
+                pixel.receiver++;
+                pixel.visible += sample.visible;
+                pixel.undecided += sample.undecided;
+                pixel.ratio += sample.unoccluded > 0.0f ? sample.visible / sample.unoccluded : 0.0f;
+                pixel.unoccluded = std::max(pixel.unoccluded, sample.unoccluded);
             }
         }
     }
@@ -573,20 +498,23 @@ namespace visilibDemo
         mStatistics = Statistics();
         aProgress = 0.0f;
 
-        // the rows are shared by the threads, interleaved
+        // the tiles are handed out to the threads one at a time
+        const int tilesX = (mWidth + cTileSide - 1) / cTileSide, tilesY = (mHeight + cTileSide - 1) / cTileSide;
+        const int tileCount = tilesX * tilesY;
         const int threads = std::max(1, int(std::thread::hardware_concurrency()));
-        std::atomic<int> rowsDone(0);
+        std::atomic<int> nextTile(0), tilesDone(0);
         std::vector<size_t> visited(threads, 0), rays(threads, 0);
         std::vector<std::thread> workers;
         for (int w = 0; w < threads; w++)
         {
             workers.emplace_back([&, w]()
             {
-                for (int y = w; y < mHeight && !aStop; y += threads)
+                Tile tile;
+                for (int t = nextTile++; t < tileCount && !aStop; t = nextTile++)
                 {
-                    for (int x = 0; x < mWidth; x++)
-                        tracePixel(aCamera, x, y, mPixels[size_t(y) * mWidth + x], visited[w], rays[w]);
-                    aProgress = float(++rowsDone) / float(mHeight);
+                    const int x0 = (t % tilesX) * cTileSide, y0 = (t / tilesX) * cTileSide;
+                    traceTile(aCamera, x0, y0, std::min(mWidth, x0 + cTileSide), std::min(mHeight, y0 + cTileSide), tile, visited[w], rays[w]);
+                    aProgress = float(++tilesDone) / float(tileCount);
                 }
             });
         }
@@ -611,6 +539,8 @@ namespace visilibDemo
                 mStatistics.undecidedPixels++;
         }
         mStatistics.meanVisited = receiverRays > 0 ? double(total) / receiverRays : 0.0;
+        mStatistics.embree = mCaster.isEmbree();
+        mStatistics.packetWidth = mCaster.getPacketWidth();
         mStatistics.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     }
 

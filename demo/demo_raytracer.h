@@ -28,6 +28,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "visibility_light_geometry.h"
 #include "visibility_split_tree.h"
 #include "demo_bake_file.h"
+#include "demo_ray_caster.h"
 
 namespace visilibDemo
 {
@@ -40,6 +41,10 @@ namespace visilibDemo
     The renderer owns everything it reads (the triangles, the tree, the camera), so that the scene can change while it
     runs; it keeps per pixel the lighting it found, and the image is composed from it in either shading without
     tracing again.
+
+    The image is traced by tiles of pixels, in phases, so that the rays of neighbour pixels are cast together (see
+    DemoRayCaster: Embree packets when the demo is built with it): the view rays of the tile, then the shadow rays of
+    their points (Monte Carlo), then the lighting.
 
     The scene rendering mode (setScene) lights every triangle of the scene, and the ground: through the split trees of
     a bake (DemoBakedScene), or by Monte Carlo. A surface is lit on the side the view ray meets it, by the part of the
@@ -76,6 +81,8 @@ namespace visilibDemo
             double meanVisited = 0.0;       /* tree nodes per view ray meeting the receiver (split tree) */
             size_t shadowRays = 0;          /* the rays cast to the light (Monte Carlo) */
             double seconds = 0.0;
+            bool embree = false;            /* the rays were cast with Embree (else the BVH of the demo) */
+            int packetWidth = 1;            /* the rays cast at once (see DemoRayCaster) */
         };
 
         /* The scene: triangles as consecutive triples of points. */
@@ -93,6 +100,10 @@ namespace visilibDemo
         the split tree of its patch (SPLIT_TREE: a patch not baked yet gets the flat shading, a patch whose query timed
         out or failed is drawn unresolved); without, by Monte Carlo with aSamples. */
         void setScene(const visilib::VisibilityLightGeometry& aLight, std::vector<visilib::MathVector3d> aGround, std::shared_ptr<const DemoBakedScene> aBake, int aSamples);
+
+        /* The rays cast with Embree when the demo is built with it (the default), else with the BVH of the demo; aPacketWidth
+        forces the width of the Embree packets (0: the native one). Before setTriangles, or it builds again. */
+        void setEmbree(bool anEmbree, int aPacketWidth = 0);
 
         /* Supersampling: aSide x aSide view rays per pixel, on a regular grid of the pixel, averaged. */
         void setSupersampling(int aSide) { mSupersampling = std::max(1, aSide); }
@@ -121,16 +132,6 @@ namespace visilibDemo
         const Statistics& getStatistics() const { return mStatistics; }
 
     private:
-        struct Box
-        {
-            visilib::MathVector3d lower, upper;
-        };
-        struct BvhNode
-        {
-            Box box;
-            int left = -1, right = -1;    /* children, -1 for a leaf */
-            int first = 0, count = 0;     /* triangles of a leaf */
-        };
         enum SampleKind : unsigned char { BACKGROUND, SURFACE, RECEIVER, UNRESOLVED };
         /* What one view ray meets. */
         struct Sample
@@ -156,28 +157,50 @@ namespace visilibDemo
             float undecided = 0.0f;
             float unoccluded = 0.0f;      /* the largest */
         };
+        /* Monte Carlo at the point of one view ray: the visible form factor is unoccluded x free / weights, the
+        weights of its shadow rays summed in the order they were drawn, those of the free ones once they are cast. */
+        struct LightEstimate
+        {
+            bool sampled = false;
+            double unoccluded = 0.0;
+            double weights = 0.0;
+            double free = 0.0;
+        };
+        /* The work of one thread on one tile: its view rays and their samples, and the shadow rays of their points
+        (each with its view ray and its weight). Kept from tile to tile, so that it is allocated once. */
+        struct Tile
+        {
+            DemoRayBatch viewRays;
+            std::vector<double> groundEnds;     /* the t of the receiver along each view ray, negative when it misses it */
+            std::vector<unsigned> seeds;
+            std::vector<int> pixels;            /* the pixel of each view ray */
+            std::vector<Sample> samples;
+            std::vector<LightEstimate> estimates;
+            DemoRayBatch shadowRays;
+            std::vector<size_t> shadowViews;
+            std::vector<double> shadowWeights;
+        };
 
-        void build();
-        int buildNode(int aFirst, int aCount, int aDepth);
-        /* The closest hit along origin + t direction, t in (0, aMaximum): the triangle (-1 for none, -2 for the receiver) */
-        int intersect(const visilib::MathVector3d& anOrigin, const visilib::MathVector3d& aDirection, double& t) const;
-        /* Whether an occluder triangle cuts the segment from anOrigin to anOrigin + aDirection (its ends excluded). */
-        bool isOccluded(const visilib::MathVector3d& anOrigin, const visilib::MathVector3d& aDirection) const;
-        /* Monte Carlo: the visible form factor at x of normal n (see Pixel), and the rays cast. */
-        double sampleLight(const visilib::MathVector3d& x, const visilib::MathVector3d& n, double anUnoccluded, unsigned aSeed, size_t& aRays) const;
-        /* The view ray through the window point (wx, wy). */
-        void traceSample(const Camera& aCamera, double wx, double wy, unsigned aSeed, Sample& aSample, size_t& aVisited, size_t& aRays) const;
-        /* The scene mode: the light at the point of the triangle hit (-2 the ground) the view ray of direction aUnit meets. */
-        void traceSceneSample(const visilib::MathVector3d& aPoint, int aHit, const visilib::MathVector3d& aUnit, unsigned aSeed, Sample& aSample, size_t& aVisited, size_t& aRays) const;
+        /* The tile of pixels [x0, x1) x [y0, y1): the view rays, cast, their shadow rays, cast, then the pixels. */
+        void traceTile(const Camera& aCamera, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays);
+        /* The receiver polygon along a view ray (its t, negative when it misses it), tested before the triangles. */
+        double hitReceiver(const visilib::MathVector3d& anOrigin, const visilib::MathVector3d& aDirection) const;
+        /* What the view ray of direction aUnit meets at aPoint (aHit: the triangle, -2 the receiver): the sample, or,
+        Monte Carlo, the shadow rays of the point, added to aTile (see LightEstimate). */
+        void shadeSample(const visilib::MathVector3d& aPoint, int aHit, const visilib::MathVector3d& aUnit, size_t aView, Tile& aTile, size_t& aVisited) const;
+        /* The scene mode part of shadeSample. */
+        void shadeSceneSample(const visilib::MathVector3d& aPoint, int aHit, const visilib::MathVector3d& aUnit, size_t aView, Tile& aTile, size_t& aVisited) const;
+        /* Monte Carlo: the shadow rays from x of normal n to the light, drawn from the seed of the view ray aView. */
+        void addLightSamples(const visilib::MathVector3d& x, const visilib::MathVector3d& n, double anUnoccluded, size_t aView, Tile& aTile) const;
         /* The form factor of the part of the light in front of the side n of x (unoccluded), and that of the
         fragments of the light the split tree finds visible and undecided from x. */
         double getUnoccluded(const visilib::MathVector3d& x, const visilib::MathVector3d& n) const;
         void lightFromTree(const visilib::VisibilitySplitTree& aTree, const visilib::MathVector3d& x, const visilib::MathVector3d& n, Sample& aSample, size_t& aVisited) const;
-        void tracePixel(const Camera& aCamera, int x, int y, Pixel& aPixel, size_t& aVisited, size_t& aRays) const;
 
         std::vector<visilib::MathVector3d> mTriangles;
-        std::vector<int> mOrder;          /* the triangles in the order of the leaves */
-        std::vector<BvhNode> mNodes;
+        DemoRayCaster mCaster;
+        bool mEmbree = true;
+        int mPacketWidth = 0;
         Method mMethod = SPLIT_TREE;
         std::shared_ptr<const visilib::VisibilitySplitTree> mTree;
         visilib::VisibilityLightGeometry mLight;  /* the light and the receiver, of the tree or as given */

@@ -1163,11 +1163,11 @@ void DemoConfiguration::resetSection(Section section)
         display.extremalStabbingLines = d.display.extremalStabbingLines;
         break;
     case SECTION_SOFT_SHADOW:
-        display.softShadowWidth = d.display.softShadowWidth;
         display.softShadowShading = d.display.softShadowShading;
         display.softShadowMethod = d.display.softShadowMethod;
         display.softShadowSamples = d.display.softShadowSamples;
         display.softShadowSupersampling = d.display.softShadowSupersampling;
+        display.rayTracing = d.display.rayTracing;
         break;
     case SECTION_SCENE_RENDERING:
         sceneGrouping = d.sceneGrouping;
@@ -1524,9 +1524,9 @@ std::string DemoConfiguration::jsonString() const
     nlohmann::json flags;
     forEachDisplayFlag(display, [&flags](const char* key, const bool& value) { flags[key] = value; });
     view["display"] = flags;
-    view["softShadow"] = { { "width", display.softShadowWidth }, { "shading", display.softShadowShading },
+    view["softShadow"] = { { "shading", display.softShadowShading },
         { "method", display.softShadowMethod }, { "samples", display.softShadowSamples },
-        { "supersampling", display.softShadowSupersampling } };
+        { "supersampling", display.softShadowSupersampling }, { "rayTracing", display.rayTracing } };
     if (hasViewMatrix)
     {
         view["matrix"] = viewMatrix;
@@ -1869,15 +1869,19 @@ void DemoConfiguration::readConfig(const std::string& filename)
         if (view.contains("softShadow") && view["softShadow"].is_object())
         {
             const nlohmann::json& image = view["softShadow"];
-            readNumber(image, "width", display.softShadowWidth);
             readNumber(image, "shading", display.softShadowShading);
             readNumber(image, "method", display.softShadowMethod);
             readNumber(image, "samples", display.softShadowSamples);
             readNumber(image, "supersampling", display.softShadowSupersampling);
+            readNumber(image, "rayTracing", display.rayTracing);
+            display.rayTracing = std::max(0, std::min(int(DemoDisplayOptions::RAY_TRACING_COUNT) - 1, display.rayTracing));
+#ifndef EMBREE
+            if (display.rayTracing == DemoDisplayOptions::RAY_TRACING_EMBREE)
+                display.rayTracing = DemoDisplayOptions::RAY_TRACING_DEFAULT;
+#endif
             display.softShadowSupersampling = std::max(1, std::min(8, display.softShadowSupersampling));
             display.softShadowMethod = std::max(0, std::min(1, display.softShadowMethod));
             display.softShadowSamples = std::max(1, std::min(4096, display.softShadowSamples));
-            display.softShadowWidth = std::max(16, std::min(4096, display.softShadowWidth));
             display.softShadowShading = std::max(0, std::min(1, display.softShadowShading));
         }
         if (view.contains("matrix") && view["matrix"].is_array() && view["matrix"].size() == 16)
