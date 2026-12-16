@@ -72,8 +72,8 @@ namespace visilib
     {
     public:
         /** @brief Prepare the extraction for aLight and aReceiver, the hyperplanes being described by aRegistry; anAxis runs
-        from the center of the light to the center of the receiver (see VisibilityExactQuery_::mSourceAxis), the direction
-        of the rays of a directional light. The center of the light is the point of a point light.*/
+        from the light to the receiver (see VisibilityExactQuery_::getRayAxis): the direction of the rays of a directional
+        light, else from the center of the light to the center of the receiver. The center of the light is the point of a point light.*/
         ShadowDiscontinuityExtractor(const VisibilityEventRegistry* aRegistry, const GeometryConvexPolygon& aLight, const GeometryConvexPolygon& aReceiver, const MathVector3d& anAxis)
             : mRegistry(aRegistry),
             mVisibleCellCount(0),

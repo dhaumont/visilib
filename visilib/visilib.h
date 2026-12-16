@@ -77,7 +77,7 @@ namespace visilib
         enum LightType
         {
             AREA_LIGHT,         /**< @brief Every line through the light polygon (or segment, or point): the general space*/
-            DIRECTIONAL_LIGHT,  /**< @brief The rays parallel to the line joining the two source centers (MathPluckerParallel6)*/
+            DIRECTIONAL_LIGHT,  /**< @brief The rays from the center of the light toward the origin, all parallel (MathPluckerParallel6); the light polygon is the receiver projected along them onto the plane through the center across them: only its center counts (see VisibilityLightGeometry)*/
             POINT_LIGHT,        /**< @brief The rays from one point: the single vertex of the light, or its center (MathPluckerPerspective6)*/
             LIGHT_TYPE_COUNT
         };

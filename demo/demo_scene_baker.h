@@ -84,8 +84,9 @@ namespace visilibDemo
             const visilib::VisibilityExactQueryConfiguration& aConfiguration);
 
         /* Whether the light is wholly behind a side of a patch (a light vertex on its plane counts as behind), or the
-        side is the back of a one-sided patch. */
-        static bool isUnlit(const DemoReceiverPatch& aPatch, size_t aSide, const std::vector<float>& aLight);
+        side is the back of a one-sided patch. A directional light (aDirectional, aLight its center) lights the sides
+        facing its rays, not those they graze (see visilib::VisibilityLightGeometry). */
+        static bool isUnlit(const DemoReceiverPatch& aPatch, size_t aSide, const std::vector<float>& aLight, bool aDirectional = false);
 
         /* The receiver polygon of the query of a side of a patch: facing that side. */
         static std::vector<float> getReceiver(const DemoReceiverPatch& aPatch, size_t aSide);
@@ -95,8 +96,9 @@ namespace visilibDemo
         static visilib::HelperTriangleMeshContainer* createOccluders(const DemoSceneTriangles& someTriangles);
 
         /* Whether the receiver aReceiver is wholly behind the plane of an area light (within aTolerance): an area light
-        lights its front side only. False for a point light. */
-        static bool isBehindLight(const std::vector<float>& aLight, const std::vector<float>& aReceiver, double aTolerance);
+        lights its front side only. False for a point light. A directional light (aDirectional) lights what lies past
+        its plane, across its rays through its center. */
+        static bool isBehindLight(const std::vector<float>& aLight, const std::vector<float>& aReceiver, double aTolerance, bool aDirectional = false);
 
         /* Bake the pending patches of aScene (and the timed out or failed ones with retryFailed) into the file, from
         another thread. aScene must have been read from the file (DemoBakeFile::open). False when a bake runs. */

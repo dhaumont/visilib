@@ -330,6 +330,7 @@ namespace
 
             ParallelPolyhedron polyhedron;
             PluckerPolytopeBuilder<ParallelLine, double> builder(MathPluckerNormalization<ParallelLine, double>(), tolerance);
+            builder.setSourceAxis(MathGeometry::getGravityCenter(b) - MathGeometry::getGravityCenter(a));   // the rays, from a to b
             ParallelPolytope* polytope = builder.build(a, b, &polyhedron);
 
             if (polytope->getVertices().size() != 4) return fail(__LINE__);
@@ -351,6 +352,7 @@ namespace
 
             ParallelPolyhedron polyhedron;
             PluckerPolytopeBuilder<ParallelLine, double> builder(MathPluckerNormalization<ParallelLine, double>(), tolerance);
+            builder.setSourceAxis(MathGeometry::getGravityCenter(b) - MathGeometry::getGravityCenter(a));   // the rays, from a to b
             ParallelPolytope* polytope = builder.build(a, b, &polyhedron);
 
             if (polytope->getVertices().size() != 4) return fail(__LINE__);
@@ -368,6 +370,7 @@ namespace
 
             ParallelPolyhedron polyhedron;
             PluckerPolytopeBuilder<ParallelLine, double> builder(MathPluckerNormalization<ParallelLine, double>(), tolerance);
+            builder.setSourceAxis(MathGeometry::getGravityCenter(b) - MathGeometry::getGravityCenter(a));   // the rays, from a to b
             ParallelPolytope* polytope = builder.build(a, b, &polyhedron);
 
             if (polytope->getVertices().size() != 4) return fail(__LINE__);

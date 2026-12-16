@@ -90,8 +90,9 @@ inline VisibilityExactQuery* createExactQueryOfFamily(GeometryOccluderSet* scene
 }
 
 /* The query of the arithmetic and of the light the configuration asks for:
-- a directional light: rays all parallel to the direction the two source centers tell, the initial cell read on the
-  screen of that family rather than on the pairs of vertices of the general space;
+- a directional light: rays all parallel, from the center of the light toward the origin, the light the receiver
+  projected along them (see VisibilityExactQuery_::prepareDirectionalLight), the initial cell read on the screen of
+  that family rather than on the pairs of vertices of the general space;
 - a point light: the rays from the point (the light given as its point, see runExactQuery), the initial cell the
   shadow of the receiver on the screen of directions from it;
 - an area light: every line through the two sources, the general space. */

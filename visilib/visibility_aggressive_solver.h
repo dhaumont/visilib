@@ -75,8 +75,7 @@ namespace visilib
         HelperVisualDebugger* myDebugger = VisibilitySolver<P, S>::mDebugger;
 
         /* How the lines are drawn: see VisibilityLineSampler. */
-        const bool isDirectional = VisibilitySolver<P, S>::mQuery->getConfiguration().lightType == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
-        VisibilityLineSampler lineSampler(q0, q1, isDirectional);
+        VisibilityLineSampler lineSampler(q0, q1, VisibilitySolver<P, S>::mQuery->getLightDirection());
 
         size_t sampleCount = GeometryConvexPolygonRandomSampler::getSampleCount(mMinimumNormalizedApertureSize, mConfidenceValue);
         V_TRACE("SAMPLES COUNT:" << sampleCount);

@@ -181,6 +181,10 @@ namespace visilib
             aPolytope->setShadowTraces(std::move(traces));
         }
 
+        /** @brief Directional light: the direction of its rays (see VisibilityLightGeometry::getDirectionalAxis); zero for
+        the other lights.*/
+        const MathVector3d& getLightDirection() const { return mLightDirection; }
+
         /**@brief Return the source polygons at the given index */
         GeometryConvexPolygon* getQueryPolygon(size_t i)
         {
@@ -474,6 +478,84 @@ namespace visilib
         */
         bool createInitialPolygons(const float* vertices0, size_t numVertices0, const float* vertices1, size_t numVertices1, bool normalization);
 
+        /**@brief The way the lines of the query run, from the light to the receiver: the rays of a directional light,
+        else the axis between the centers of the two polygons.*/
+        const MathVector3d& getRayAxis() const
+        {
+            return mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT ? mLightDirection : mSourceAxis;
+        }
+
+        /**@brief Directional light: its direction (mLightDirection) from the center of vertices0, and its polygon,
+        vertices1 projected onto the light plane, into someProjected (oriented toward the receiver). UNKNOWN when the
+        query goes on with it; else the result of the query, already written: FAILURE for a light at the origin or a
+        receiver of fewer than three vertices, HIDDEN for a receiver the rays graze or wholly behind the light plane.*/
+        VisibilityResult prepareDirectionalLight(const float* vertices0, size_t numVertices0, const float* vertices1, size_t numVertices1, std::vector<float>& someProjected)
+        {
+            std::vector<MathVector3d> myReceiver;
+            MathVector3d myCenter(0, 0, 0);
+            for (size_t i = 0; i < numVertices0; i++)
+            {
+                myCenter += MathVector3d(vertices0[3 * i], vertices0[3 * i + 1], vertices0[3 * i + 2]);
+            }
+            if (numVertices0 > 0)
+            {
+                myCenter = myCenter * (1.0 / double(numVertices0));
+            }
+            for (size_t i = 0; i < numVertices1; i++)
+            {
+                myReceiver.push_back(MathVector3d(vertices1[3 * i], vertices1[3 * i + 1], vertices1[3 * i + 2]));
+            }
+            mLightDirection = VisibilityLightGeometry::getDirectionalAxis(myCenter);
+            mLightCenter = myCenter;
+            if (mLightDirection.isZero(0.0) || myReceiver.size() < 3)
+            {
+                std::cerr << "Directional light: " << (myReceiver.size() < 3 ? "the receiver must be a polygon" : "the center of the light must not be the origin") << std::endl;
+                mResult.setVisibility(FAILURE, false);
+                return FAILURE;
+            }
+            const MathVector3d myReceiverNormal = VisibilityLightGeometry::getNormal(myReceiver);
+            bool myAhead = false;
+            for (const MathVector3d& r : myReceiver)
+            {
+                myAhead = myAhead || (r - myCenter).dot(mLightDirection) > 0.0;
+            }
+            std::vector<MathVector3d> mySource = VisibilityLightGeometry::projectOnLightPlane(myReceiver, myCenter, mLightDirection);
+            if (!myAhead || std::fabs(myReceiverNormal.dot(mLightDirection)) <= 1e-9)
+            {
+                // no ray reaches the receiver: hidden, the split tree a single hidden leaf
+                VisibilityLightGeometry myLight;
+                myLight.reset(VisibilityLightGeometry::DIRECTIONAL, mySource, myReceiver, mLightDirection);
+                mResult.setLight(myLight);
+                if (mConfiguration.isRequested(VisibilityExactQueryConfiguration::LIGHTING)
+                    && mConfiguration.solverType != VisibilityExactQueryConfiguration::MONTE_CARLO && !mConfiguration.detectApertureOnly)
+                {
+                    VisibilitySplitTree* myTree = mResult.createSplitTree();
+                    myTree->reset(VisibilityLightGeometry::DIRECTIONAL, mySource, myReceiver, mLightDirection);
+                    myTree->setStatus(0, VisibilitySplitTree::HIDDEN);
+                    myTree->finish(true);
+                    if (mConfiguration.splitTree != nullptr)
+                    {
+                        *mConfiguration.splitTree = *myTree;
+                    }
+                }
+                mResult.setVisibility(HIDDEN, true);
+                return HIDDEN;
+            }
+            // the light faces the receiver: its normal along the rays
+            if (VisibilityLightGeometry::getNormal(mySource).dot(mLightDirection) < 0.0)
+            {
+                std::reverse(mySource.begin(), mySource.end());
+            }
+            someProjected.clear();
+            for (const MathVector3d& v : mySource)
+            {
+                someProjected.push_back(float(v.x));
+                someProjected.push_back(float(v.y));
+                someProjected.push_back(float(v.z));
+            }
+            return UNKNOWN;
+        }
+
         /**@brief The light and the receiver of the query, as it uses them (the polygons clipped against each other; NONE
         for a light of fewer than three vertices that is not a point light)*/
         VisibilityLightGeometry makeLightGeometry() const
@@ -505,7 +587,7 @@ namespace visilib
             {
                 receiver.push_back(mQueryPolygon[1]->getVertex(i));
             }
-            light.reset(kind, source, receiver, mSourceAxis);
+            light.reset(kind, source, receiver, mLightDirection);
             return light;
         }
 
@@ -515,7 +597,9 @@ namespace visilib
         VisibilitySplitTree* mSplitTree = nullptr;             /**< @brief The split tree being recorded, owned by the result (null when not recorded)*/
         GeometryOccluderSet* mScene;                                         /**< @brief The scene containing the triangle mesh occluders*/
         GeometryConvexPolygon* mQueryPolygon[2];               /**< @brief The two convex polygonal sources*/
-        MathVector3d mSourceAxis;                              /**< @brief From the center of query polygon 0 to the center of query polygon 1, computed once with the polygons: the direction of the rays of a directional light*/
+        MathVector3d mSourceAxis;                              /**< @brief From the center of query polygon 0 to the center of query polygon 1, computed once with the polygons: their separation*/
+        MathVector3d mLightDirection;                          /**< @brief Directional light: the direction of its rays, from the center of the light toward the origin (see VisibilityLightGeometry::getDirectionalAxis); zero for the other lights*/
+        MathVector3d mLightCenter;                             /**< @brief Directional light: the center of the light, on its plane*/
         HelperVisualDebugger* mDebugger;                             /**< @brief The visual debugging information of the query*/
         HelperStatisticCollector mStatistic;                   /**< @brief The statistics of the query*/
         SilhouetteProcessor* mSilhouetteProcessor;   /**< @brief The silhouette processor for silhouette optimization heuristic*/
@@ -680,12 +764,25 @@ namespace visilib
         }
         setApproximateNormal(myN);
 
+        /* A directional light lies on its plane, across its rays (see prepareDirectionalLight): its plane is that one, not
+        the one its vertices give, which is lost for a receiver the rays nearly graze, the light then a sliver. */
+        const bool myDirectional = mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT && !mLightDirection.isZero(0.0);
+        const MathPlane3d myLightPlane(mLightDirection.x, mLightDirection.y, mLightDirection.z, -mLightDirection.dot(mLightCenter));
+        if (myDirectional)
+        {
+            myQuery0.setPlane(myLightPlane);
+        }
+
         if (!MathGeometry::clipWithGardBand(myQuery0, myQuery1.getPlane(), MathArithmetic<double>::GuardBandClipping()))
         {
             std::cout << "Clipping failure" << std::endl;
             return false;
         }
         V_ASSERT(myQuery0.isValid());
+        if (myDirectional)
+        {
+            myQuery0.setPlane(myLightPlane);   // a clip computes the plane again
+        }
 
         if (!MathGeometry::clipWithGardBand(myQuery1, myQuery0.getPlane(), MathArithmetic<double>::GuardBandClipping()))
         {
@@ -744,6 +841,22 @@ namespace visilib
             mResult.getTimeout().restart();
         }
 
+        /* A directional light is its center: its rays run from it toward the origin, and its polygon is the receiver
+        projected along them onto the light plane (see VisibilityLightGeometry), so that every point of the receiver has
+        its ray. A receiver the rays graze, or wholly behind the light plane, gets none of them: hidden, at once. */
+        std::vector<float> myProjected0;
+        mLightDirection = MathVector3d(0, 0, 0);
+        if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
+        {
+            const VisibilityResult myDirectional = prepareDirectionalLight(vertices0, numVertices0, vertices1, numVertices1, myProjected0);
+            if (myDirectional != UNKNOWN)
+            {
+                return myDirectional;
+            }
+            vertices0 = &myProjected0[0];
+            numVertices0 = myProjected0.size() / 3;
+        }
+
         /* With the integer predicates, the occluders and the two polygons are snapped to one grid holding them all, with
         room to spare: the predicates between the lines through their vertices are then exact (MathIntegerPredicates).
         Without, the occluders read the geometry of the caller again. */
@@ -778,7 +891,7 @@ namespace visilib
                 return FAILURE;
             }
         }
-        // the axis of the query, once: the separation of the polygons, and the direction of the rays of a directional light
+        // the axis of the query, once: the separation of the polygons
         mSourceAxis = MathGeometry::getGravityCenter(*mQueryPolygon[1]) - MathGeometry::getGravityCenter(*mQueryPolygon[0]);
 
         /* The normalization of the points of the query. The chart needs the source and the receiver well apart: each one
@@ -827,7 +940,7 @@ namespace visilib
         {
             // the rays run along the axis of the query: the edges are grouped by their trace on the screen across them (see
             // VisibilityEventRegistry::setProjection)
-            getEventRegistry().setProjection(mSourceAxis);
+            getEventRegistry().setProjection(mLightDirection);
         }
         else if (MathPluckerCellTraits<P>::cPerspectiveScreen)
         {
@@ -852,7 +965,7 @@ namespace visilib
             }
             else
             {
-                mCellComplex->initShadows(*mQueryPolygon[0], *mQueryPolygon[1], mSourceAxis);
+                mCellComplex->initShadows(*mQueryPolygon[0], *mQueryPolygon[1], getRayAxis());
                 mExtractingShadows = true;
                 if (mConfiguration.shadowMonitor != nullptr)
                 {
@@ -899,7 +1012,7 @@ namespace visilib
             {
                 kind = VisibilityLineMeasure::DIRECTIONAL;
             }
-            mCellComplex->initMeasure(kind, *mQueryPolygon[0], *mQueryPolygon[1], mSourceAxis, mConfiguration.visibilityMeasureSamples, mTolerance);
+            mCellComplex->initMeasure(kind, *mQueryPolygon[0], *mQueryPolygon[1], getRayAxis(), mConfiguration.visibilityMeasureSamples, mTolerance);
             mMeasuring = mCellComplex->getLineMeasure().isValid();
             publishVisibilityMeasure();
         }
@@ -950,7 +1063,7 @@ namespace visilib
                 HelperScopedTimer timerBuild(&mStatistic, POLYTOPE_BUILD);
 
                 PluckerPolytopeBuilder<P, S> builder(mNormalization, mTolerance, mExtractingShadows ? &getEventRegistry() : nullptr, mScene->getGrid());
-                builder.setSourceAxis(mSourceAxis);
+                builder.setSourceAxis(getRayAxis());
                 PluckerPolytope<P>* myPolytope = builder.build(*mQueryPolygon[0], *mQueryPolygon[1], getComplex()->getPolyhedron());
                 getComplex()->appendPolytope(myPolytope);
 
@@ -982,7 +1095,7 @@ namespace visilib
                     {
                         receiver.push_back(mQueryPolygon[1]->getVertex(i));
                     }
-                    myPolytope->setHistoryNode(mSplitTree->reset(kind, source, receiver, mSourceAxis));
+                    myPolytope->setHistoryNode(mSplitTree->reset(kind, source, receiver, mLightDirection));
                 }
                 if (mMeasuring)
                 {
@@ -1438,8 +1551,7 @@ namespace visilib
         std::shared_ptr<std::mt19937> generator = std::make_shared<std::mt19937>(mConfiguration.orderingSeed);
         VisibilityRandomSource random;
         random.random = [generator]() { return std::uniform_real_distribution<double>(0.0, 1.0)(*generator); };
-        std::shared_ptr<VisibilityLineSampler> sampler = std::make_shared<VisibilityLineSampler>(*aContext.light, *aContext.receiver,
-            mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT, random);
+        std::shared_ptr<VisibilityLineSampler> sampler = std::make_shared<VisibilityLineSampler>(*aContext.light, *aContext.receiver, mLightDirection, random);
         aContext.sampleLine = [sampler](MathVector3d& aBegin, MathVector3d& anEnd) { return sampler->sample(aBegin, anEnd); };
         aContext.castRay = [this](const MathVector3d& aBegin, const MathVector3d& anEnd, VisibilitySampleHits& someHits)
         {

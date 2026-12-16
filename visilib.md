@@ -118,6 +118,14 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
 ### 2.2 Line families (point and directional lights)
 
 - `math_plucker_parallel_6.h`: rays of a directional light (fixed direction).
+- **Directional light convention** (`VisibilityLightGeometry`, `VisibilityExactQuery_::prepareDirectionalLight`): the
+  light is its center c alone. The rays run along d = −c/|c| (from the light toward the origin; no configuration
+  field, no center-to-center axis), and the light polygon is the receiver (enlarged when asked) projected along d
+  onto the light plane (through c, normal d): source and receiver have the same size, so the shadow is never cut by
+  the light. The query sets that plane on the source itself (a nearly grazing receiver makes the projection a
+  sliver whose vertex plane is lost). A receiver the rays graze (|n·d| ≤ 1e-9) or wholly behind the light plane:
+  HIDDEN at once, with a one-leaf hidden tree. `mLightDirection` carries d (`getRayAxis`: d for the directional
+  light, the center-to-center `mSourceAxis` for the others).
 - `math_plucker_perspective_6.h`: rays of a point light (through a fixed point).
 - Every value of these families is a real line. Their cells are 2D (on a "screen"), not 4D.
 - `math_plucker_traits.h`, `MathPluckerCellTraits<P>`: `cAllLinesReal`, `cCommonFacetsForEdge` (3 in the general
@@ -384,8 +392,8 @@ ranges (section 1.1).
 - From-point query (`queryFromPoint`): for a receiver point x the line s→x is affine in s
   (`MathLineForms::throughReceiverPoint`), so each node cuts the source polygon by a half-plane; the fragments that
   reach VISIBLE leaves are the part of the light seen from x. Iterative stack; ε = 1e-12·scale goes to the side the
-  rest of the polygon is on. Point light: one line, one path. Directional: the line (axis, x×axis), only inside the
-  beam (`isInBeam`).
+  rest of the polygon is on. Point light: one line, one path. Directional: the line (axis, x×axis), for every point
+  past the light plane (`isInBeam`: the light covers the receiver by construction).
 - `light(x, n)`: visible / undecided / unoccluded form factor (area), cosθ/r² (point), cosθ (directional).
 - Checks (scratch replay against brute-force ray casting at receiver points): triangle exact, hand max 0.59% (mean
   0.03%), occlusion fusion max 0.16% (200k samples); the integral over the receiver matches the analytical measure
@@ -466,8 +474,10 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   (`DemoSceneBaker::createOccluders`, made at the start of the run, shared and only read by the workers; the clip is
   in each query's face table), each query its own result; the library keeps no shared state but the lazy-rational
   statistics (thread_local);
-  LEDA is built without `LEDA_MULTI_THREAD`, so its precision bakes on one thread. Directional light not supported:
-  the library takes its axis from the light center to each receiver's center.
+  LEDA is built without `LEDA_MULTI_THREAD`, so its precision bakes on one thread. Directional light: one direction
+  for all the receivers (light center → origin), each query projecting its own patch onto the light plane; a side
+  facing away from the rays or grazed by them, or a patch behind the light plane, is UNLIT (`isUnlit`,
+  `isBehindLight` with `aDirectional`).
 - **Cost against the shadow mode** (centerplant case, ground, SEQ): the bake's query 81 s; the shadow mode 101 s
   (enlarged receiver, measure, arcs requested, debugger) plus 92 s of Phase 2 (20802 arcs), and with the live arcs
   (`liveShadowArcs`) 399 s plus 137 s: the live monitor is most of it.
@@ -568,8 +578,9 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
 - The source and the receiver must face each other (the receiver CCW about the normal towards the light, and the
   light the other way), or the mutual clipping fails ("Clipping failure", "Polygon initialization error") and the
   query answers FAILURE.
-- Directional light in scene rendering: the axis is taken from the light center to the receiver center, a different
-  direction per receiver; refused by the demo until the light carries its own direction.
+- Directional light, aperture finder: on NOISY_CUBE (planar patches) the AF trees of some back sides are hidden where
+  the rays and the SEQ trees are lit (426 of 17832 probe points, `scene_check 14 2 1 … 0`); HEAD reproduces it with
+  the same light given explicitly. SEQ: 0 disagreements.
 - NOISY_CUBE in the lighting layout (area light: scaling0 0.2, phi 0.6, theta 0.4, radius 1.5; the cube on the
   ground), the ground query: a streak along the foot of the +x wall (x ≈ 0.497, y from −0.40 to −0.29) gets 0.75–0.94
   from the tree, against 1.0 from shadow rays (two ray tracers, no blocker at all). The AF and SEQ trees give the same

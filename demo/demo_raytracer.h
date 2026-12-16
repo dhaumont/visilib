@@ -48,7 +48,8 @@ namespace visilibDemo
 
     The scene rendering mode (setScene) lights every triangle of the scene, and the ground: through the split trees of
     a bake (DemoBakedScene), or by Monte Carlo. A surface is lit on the side the view ray meets it, by the part of the
-    light in front of that side. */
+    light in front of that side. A directional light (see visilib::VisibilityLightGeometry) lights every surface past
+    its plane that faces its rays: each patch of the bake has its own light, the patch projected onto that plane. */
     class DemoRayTracer
     {
     public:

@@ -48,8 +48,8 @@ namespace visilib
         */
         PluckerPolytope<P>* build(GeometryConvexPolygon& a, GeometryConvexPolygon& b, PluckerPolyhedron<P>* polyhedron);
 
-        /** @brief The axis of the query, from the center of the first source to the center of the second, as the query
-        computed it once: the direction of the rays of a directional light. Without it, it is read from the polygons.*/
+        /** @brief The way the lines of the query run (see VisibilityExactQuery_::getRayAxis): the direction of the rays
+        of a directional light, which needs it.*/
         void setSourceAxis(const MathVector3d& anAxis)
         {
             mSourceAxis = anAxis;
@@ -382,10 +382,10 @@ namespace visilib
     template<class P, class S>
     inline void PluckerPolytopeBuilder<P, S>::addDirectionalScreenCell(PluckerPolytope<P>* polytope, GeometryConvexPolygon & a, GeometryConvexPolygon & b, PluckerPolyhedron<P> * aPolyhedron)
     {
-        // The light runs from the center of the first source to the center of the second: the axis of the query, when given.
-        MathVector3d ga = MathGeometry::getGravityCenter(a);
+        // The rays of the light: the axis of the query (see VisibilityExactQuery_::getRayAxis), which must be given.
+        V_ASSERT(mHasSourceAxis);
         MathVector3d gb = MathGeometry::getGravityCenter(b);
-        MathVector3d d = mHasSourceAxis ? mSourceAxis : gb - ga;
+        MathVector3d d = mSourceAxis;
         V_ASSERT(!d.isZero(MathArithmetic<double>::Tolerance()));
 
         size_t countA = a.getVertexCount();

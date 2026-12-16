@@ -93,11 +93,20 @@ namespace visilibDemo
         return DemoBakeFile::hash(bytes.str());
     }
 
-    bool DemoSceneBaker::isUnlit(const DemoReceiverPatch& aPatch, size_t aSide, const std::vector<float>& aLight)
+    bool DemoSceneBaker::isUnlit(const DemoReceiverPatch& aPatch, size_t aSide, const std::vector<float>& aLight, bool aDirectional)
     {
         if ((aPatch.oneSided && aSide == DemoBakedScene::BACK) || aPatch.polygon.empty())
             return true;
         const MathVector3d normal = aSide == DemoBakedScene::BACK ? aPatch.normal * -1.0 : aPatch.normal;
+        if (aDirectional)
+        {
+            // the side must face the rays: grazing ones light nothing (the query finds it hidden)
+            MathVector3d center(0, 0, 0);
+            for (size_t i = 0; i + 2 < aLight.size(); i += 3)
+                center += MathVector3d(aLight[i], aLight[i + 1], aLight[i + 2]) * (3.0 / double(aLight.size()));
+            const MathVector3d rays = VisibilityLightGeometry::getDirectionalAxis(center);
+            return !(normal.dot(rays) < -1e-9 * std::max(1e-30, normal.getNorm()));
+        }
         const double offset = normal.dot(aPatch.polygon[0]);
         for (size_t i = 0; i + 2 < aLight.size(); i += 3)
         {
@@ -184,9 +193,19 @@ namespace visilibDemo
         return container;
     }
 
-    bool DemoSceneBaker::isBehindLight(const std::vector<float>& aLight, const std::vector<float>& aReceiver, double aTolerance)
+    bool DemoSceneBaker::isBehindLight(const std::vector<float>& aLight, const std::vector<float>& aReceiver, double aTolerance, bool aDirectional)
     {
         const std::vector<MathVector3d> light = toPoints(aLight), receiver = toPoints(aReceiver);
+        if (aDirectional)
+        {
+            // nothing past the light plane, along the rays
+            const MathVector3d center = VisibilityLightGeometry::getCenter(light);
+            const MathVector3d rays = VisibilityLightGeometry::getDirectionalAxis(center);
+            for (const MathVector3d& r : receiver)
+                if ((r - center).dot(rays) > aTolerance)
+                    return false;
+            return true;
+        }
         if (light.size() < 3 || receiver.empty())
             return false;
         MathVector3d normal = getNormal(light);
@@ -281,7 +300,8 @@ namespace visilibDemo
         const DemoReceiverPatch& patch = mScene->getPatches()[aPatch];
         anEntry = DemoBakeEntry();
         std::vector<float> receiver = getReceiver(patch, aSide);
-        if (isUnlit(patch, aSide, mJob.light) || isBehindLight(mJob.light, receiver, aTolerance))
+        const bool directional = mJob.config.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
+        if (isUnlit(patch, aSide, mJob.light, directional) || isBehindLight(mJob.light, receiver, aTolerance, directional))
         {
             anEntry.status = DemoBakeStatus::UNLIT;
             return !mStop;

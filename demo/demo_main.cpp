@@ -402,7 +402,8 @@ namespace visilibDemo
         }
 
         /* The light of the scene rendering mode, as the bake queries take it: v0, over the ground v1 (no occluder set
-        read: the bake may be running). */
+        read: the bake may be running). A directional light is the same for every receiver: its rays and its plane
+        (each query projects its own receiver onto that plane). */
         bool getSceneLightGeometry(visilib::VisibilityLightGeometry& aLight) const
         {
             auto toPoints = [](const std::vector<float>& someCoordinates)
@@ -415,12 +416,27 @@ namespace visilibDemo
             const std::vector<MathVector3d> source = toPoints(v0), receiver = toPoints(v1);
             if (source.empty() || receiver.size() < 3)
                 return false;
-            const VisibilityExactQueryConfiguration::LightType type = mDemoConfiguration.getLightType();
-            const visilib::VisibilityLightGeometry::Kind kind = type == VisibilityExactQueryConfiguration::POINT_LIGHT ? visilib::VisibilityLightGeometry::POINT
-                : type == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT ? visilib::VisibilityLightGeometry::DIRECTIONAL
-                : visilib::VisibilityLightGeometry::AREA;
-            aLight.reset(kind, source, receiver, visilib::VisibilityLightGeometry::getAxis(source, receiver));
+            aLight = makeLight(source, receiver);
             return true;
+        }
+
+        /* The light of the current settings over aReceiver, as the query takes it: an area light, the point light at the
+        center of aSource, or the directional light from that center toward the origin, its polygon aReceiver projected
+        along its rays (see visilib::VisibilityLightGeometry). */
+        visilib::VisibilityLightGeometry makeLight(const std::vector<MathVector3d>& aSource, const std::vector<MathVector3d>& aReceiver) const
+        {
+            visilib::VisibilityLightGeometry light;
+            switch (mDemoConfiguration.getLightType())
+            {
+            case VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT:
+                return visilib::VisibilityLightGeometry::makeDirectional(visilib::VisibilityLightGeometry::getCenter(aSource), aReceiver);
+            case VisibilityExactQueryConfiguration::POINT_LIGHT:
+                light.reset(visilib::VisibilityLightGeometry::POINT, aSource, aReceiver, MathVector3d(0, 0, 0));
+                return light;
+            default:
+                light.reset(visilib::VisibilityLightGeometry::AREA, aSource, aReceiver, MathVector3d(0, 0, 0));
+                return light;
+            }
         }
 
         /* The receivers of the current settings (the scene triangles grouped, and the ground) and their bake file, read
@@ -434,13 +450,6 @@ namespace visilibDemo
             mBakeStale = false;
             if (meshContainer == nullptr || v0.empty() || v1.empty())
                 return false;
-            if (c.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
-            {
-                /* The library takes the rays of a directional light along the line from its center to the receiver's:
-                another direction for each receiver. */
-                mBakeMessage = "the directional light is not available in the scene rendering mode yet (area and point lights only)";
-                return false;
-            }
             DemoSceneTriangles triangles;
             triangles.build(*meshContainer);
             std::vector<DemoReceiverPatch> patches;
@@ -940,8 +949,8 @@ namespace visilibDemo
             return config;
         }
 
-        /* The light of the current settings for the Monte Carlo image, as the query takes it (see VisibilityExactQuery:
-        the point light at the center of the source, the directional one along the axis between the centers). */
+        /* The light of the current settings for the Monte Carlo image, as the query takes it (see makeLight), over the
+        receiver the query traces (enlarged when asked). */
         bool getLightGeometry(visilib::VisibilityLightGeometry& aLight)
         {
             if (occluderSet == nullptr || v0.empty() || v1.empty())
@@ -956,13 +965,11 @@ namespace visilibDemo
                 return points;
             };
             const std::vector<MathVector3d> sourcePoints = toPoints(source), receiverPoints = toPoints(receiver);
-            if (sourcePoints.size() < 3 || receiverPoints.size() < 3)
+            // an area light is a polygon; a point or a directional light, its center (one vertex)
+            const bool area = mDemoConfiguration.getLightType() == VisibilityExactQueryConfiguration::AREA_LIGHT;
+            if (sourcePoints.size() < (area ? 3u : 1u) || receiverPoints.size() < 3)
                 return false;
-            const VisibilityExactQueryConfiguration::LightType type = mDemoConfiguration.getLightType();
-            const visilib::VisibilityLightGeometry::Kind kind = type == VisibilityExactQueryConfiguration::POINT_LIGHT ? visilib::VisibilityLightGeometry::POINT
-                : type == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT ? visilib::VisibilityLightGeometry::DIRECTIONAL
-                : visilib::VisibilityLightGeometry::AREA;
-            aLight.reset(kind, sourcePoints, receiverPoints, visilib::VisibilityLightGeometry::getAxis(sourcePoints, receiverPoints));
+            aLight = makeLight(sourcePoints, receiverPoints);
             return true;
         }
 
@@ -1911,10 +1918,11 @@ namespace visilibDemo
                     forceDisplay = true;
                 }
 
-                /* A point light is a single vertex, which the slider shows without letting it change. The directional
-                light keeps a polygon of 3 vertices at least (see DemoConfiguration::getSourceVertexCount). */
-                const bool area = c.lightKind != DemoConfiguration::POINT;
-                const int minimumCount = c.lightKind == DemoConfiguration::DIRECTIONAL ? 3 : (area ? 2 : 1);
+                /* A point or a directional light is a single vertex, which the slider shows without letting it change:
+                the directional light shines from it toward the origin, the library taking as its polygon the receiver
+                projected along its rays (see DemoConfiguration::getSourceVertexCount). */
+                const bool area = c.lightKind == DemoConfiguration::AREA;
+                const int minimumCount = area ? 2 : 1;
                 int vertexCount = int(c.getSourceVertexCount());
                 ImGui::BeginDisabled(!area);
                 if (ImGui::SliderInt("Vertices##light", &vertexCount, minimumCount, 12) && area)
@@ -2352,6 +2360,30 @@ namespace visilibDemo
                 for (size_t i = 0; i < v0.size(); i++)
                 {
                     source[i % 3] += v0[i] / float(count);
+                }
+            }
+            /* The directional light is the polygon the query takes: the receiver drawn (the enlarged one when it is
+            on, the ground in the scene mode) projected along the rays onto the light plane (see
+            visilib::VisibilityLightGeometry). Its center alone, when there is no receiver. */
+            if (mDemoConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT && !v0.empty())
+            {
+                const std::vector<float>& receiver = mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver;
+                std::vector<MathVector3d> lightPoints, receiverPoints;
+                for (size_t i = 0; i + 2 < v0.size(); i += 3)
+                    lightPoints.push_back(MathVector3d(v0[i], v0[i + 1], v0[i + 2]));
+                for (size_t i = 0; i + 2 < receiver.size(); i += 3)
+                    receiverPoints.push_back(MathVector3d(receiver[i], receiver[i + 1], receiver[i + 2]));
+                const visilib::VisibilityLightGeometry light =
+                    visilib::VisibilityLightGeometry::makeDirectional(visilib::VisibilityLightGeometry::getCenter(lightPoints), receiverPoints);
+                if (light.getSource().size() >= 3)
+                {
+                    source.clear();
+                    for (const MathVector3d& p : light.getSource())
+                    {
+                        source.push_back(float(p.x));
+                        source.push_back(float(p.y));
+                        source.push_back(float(p.z));
+                    }
                 }
             }
 #ifdef USE_GLUT

@@ -164,13 +164,10 @@ namespace visilibDemo
             return;
         case VisibilityLightGeometry::DIRECTIONAL:
         {
-            // the ray through x back to the plane of the light (anUnoccluded > 0: x is in the beam)
-            const MathVector3d& axis = mLight.getAxis();
-            const MathVector3d& normal = mLight.getSourceNormal();
-            const double along = axis.dot(normal);
-            if (along == 0.0)
-                return;
-            add(axis * ((mLight.getSource()[0] - x).dot(normal) / along), 1.0);
+            // the ray through x back to the plane of the light (anUnoccluded > 0: x is past it)
+            const MathVector3d ray = mLight.getRayToLightPlane(x);
+            if (!ray.isZero(0.0))
+                add(ray, 1.0);
             return;
         }
         case VisibilityLightGeometry::AREA:

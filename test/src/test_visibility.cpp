@@ -177,16 +177,16 @@ namespace
         return DemoHelper::createOccluderSet(container);
     }
 
-    /* One query of the directional pipeline: two unit squares facing each other along
-    x, their centers giving the direction of the light, solved by one of the two
-    exact solvers. */
+    /* One query of the directional pipeline: a light centered at (-2, 0, 0), its rays along +x toward the origin, on a
+    square at x = 2 (the light is that square projected onto the plane x = -2, see VisibilityLightGeometry), solved by
+    one of the two exact solvers. */
     VisibilityResult runDirectionalQuery(GeometryOccluderSet* scene, VisibilityExactQueryConfiguration::SolverType solverType, const std::string& name)
     {
-        std::vector<float> v0 = { 0, -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1 };
+        std::vector<float> v0 = { -2, -1, -1, -2, 1, -1, -2, 1, 1, -2, -1, 1 };
         std::vector<float> v1 = { 2, -1, -1, 2, -1, 1, 2, 1, 1, 2, 1, -1 };
 
         VisibilityExactQueryConfiguration config;
-        config.directionalLight = true;
+        config.lightType = VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
         config.precision = VisibilityExactQueryConfiguration::DOUBLE;
         config.solverType = solverType;
         config.detectApertureOnly = false;
@@ -312,6 +312,86 @@ bool PointVisibilityTest(std::string&)
     return result;
 }
 
+namespace
+{
+    /* The split tree of a directional light against the rays themselves. The light is its center c alone, off the axis:
+    its rays run along -c / |c|, and its polygon is the receiver projected onto its plane (see VisibilityLightGeometry).
+    Two receivers, one behind a half wall, the other beside it: both trees must take the same rays, their light on the
+    light plane, every point of the receiver in the beam, and lit exactly where the ray back to the light plane misses
+    the wall. */
+    bool checkDirectionalLighting()
+    {
+        const MathVector3d center(-3.0f, 0.6f, 0.4f);   // as the query reads it, in floats
+        const MathVector3d rays = center * (-1.0 / center.getNorm());
+        const float light[] = { float(center.x), float(center.y), float(center.z) };
+        // the half wall of the plane x = 1, y in [-3, 0], z in [-3, 3]
+        GeometryOccluderSet* scene = createWallScene({ createWall(1.0f, -3.0f, 0.0f, -3.0f, 3.0f) });
+        auto blocked = [&](const MathVector3d& x, double& aMargin)
+        {
+            const double s = (x.x - 1.0) / rays.x;   // back along the rays to the wall plane
+            const MathVector3d p = x - rays * s;
+            aMargin = std::min(std::min(std::fabs(p.y + 3.0), std::fabs(p.y)), std::min(std::fabs(p.z + 3.0), std::fabs(p.z - 3.0)));
+            return p.y >= -3.0 && p.y <= 0.0 && p.z >= -3.0 && p.z <= 3.0;
+        };
+        bool ok = true;
+        const float offsets[] = { 0.0f, 3.0f };
+        for (float offset : offsets)
+        {
+            // a square of the plane x = 2, facing the light (normal -x)
+            const std::vector<float> receiver = { 2, -1 + offset, -1, 2, -1 + offset, 1, 2, 1 + offset, 1, 2, 1 + offset, -1 };
+            VisibilityExactQueryConfiguration config;
+            config.lightType = VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
+            config.precision = VisibilityExactQueryConfiguration::DOUBLE;
+            config.solverType = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
+            config.detectApertureOnly = false;
+            config.postProcessing = VisibilityExactQueryConfiguration::LIGHTING;
+            config.clipOccludersToSources = true;
+            VisibilityQueryResult result;
+            visilib::computeVisibility(scene, light, 1, &receiver[0], receiver.size() / 3, config, result);
+            std::shared_ptr<const VisibilitySplitTree> tree = result.getSplitTree();
+            if (tree == nullptr || !tree->isValid())
+            {
+                std::cout << "DirectionalVisibilityTest: lighting, receiver at y + " << offset << ": no split tree" << std::endl;
+                ok = false;
+                continue;
+            }
+            const VisibilityLightGeometry& geometry = tree->getLight();
+            double plane = 0.0;
+            for (const MathVector3d& v : geometry.getSource())
+                plane = std::max(plane, std::fabs((v - center).dot(rays)));
+            const bool sameRays = (geometry.getAxis() - rays).getNorm() < 1e-12;
+            size_t wrong = 0, outside = 0, checked = 0;
+            const int n = 21;
+            for (int i = 0; i < n; i++)
+            {
+                for (int j = 0; j < n; j++)
+                {
+                    const MathVector3d x(2.0, -0.95 + offset + 1.9 * i / (n - 1), -0.95 + 1.9 * j / (n - 1));
+                    const VisibilitySplitTree::Lighting lighting = tree->light(x, MathVector3d(-1, 0, 0));
+                    if (!(lighting.unoccluded > 0.0))
+                    {
+                        outside++;
+                        continue;
+                    }
+                    double margin = 0.0;
+                    const bool dark = blocked(x, margin);
+                    if (margin < 1e-6)
+                        continue;   // on the edge of the shadow
+                    checked++;
+                    const bool lit = lighting.visible > 0.5 * lighting.unoccluded;
+                    wrong += lit == dark ? 1 : 0;
+                }
+            }
+            const bool caseOk = sameRays && plane < 1e-5 && outside == 0 && wrong == 0 && checked > 0;
+            std::cout << "  lighting, receiver at y + " << offset << ": rays " << (sameRays ? "fixed" : "WRONG") << ", light off its plane by " << plane
+                      << ", " << outside << " points out of the beam, " << wrong << " of " << checked << " points against the ray" << (caseOk ? " OK" : " FAILED") << std::endl;
+            ok = ok && caseOk;
+        }
+        delete scene;
+        return ok;
+    }
+}
+
 /* The directional pipeline, end to end: the query of VisibilityExactQuery_ run with
 the family as its point type, from the factory of visilib.hpp to the answer. The
 scenes are the four shapes a wall can take across the light between two squares. */
@@ -333,6 +413,10 @@ bool DirectionalVisibilityTest(std::string& )
 
     // A patch outside the shadow of either square: it hides nothing.
     if (!checkDirectionalCase("off beam patch", { createWall(1.0f, 2.0f, 3.0f, 2.0f, 3.0f) }, VISIBLE))
+        result = false;
+
+    // The split tree of the light against its rays, on two receivers.
+    if (!checkDirectionalLighting())
         result = false;
 
     if (!result)

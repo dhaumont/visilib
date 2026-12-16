@@ -33,6 +33,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "math_vector_2.h"
 #include "math_vector_3.h"
 #include "silhouette_mesh_face.h"
+#include "visibility_light_geometry.h"
 
 namespace visilib
 {
@@ -94,7 +95,8 @@ namespace visilib
         }
 
         /** @brief Compute the enlarged receiver of the plane of someReceiverVertices, with the same orientation (the same plane
-        normal). someLightVertices is the light; for a directional light, the projection is along aLightDirection instead.
+        normal). someLightVertices is the light; for a directional light (aDirectional), the projection is along its rays,
+        from the center of the light toward the origin (see VisibilityLightGeometry::getDirectionalAxis).
         Return false when the receiver is not a polygon or the scene holds no occluder; the result is left empty then.*/
         static bool computeEnlargedReceiver(GeometryOccluderSet* aScene,
                                             const float* someLightVertices, size_t aLightVertexCount,
@@ -114,6 +116,11 @@ namespace visilib
             const MathPlane3d plane = receiver.getPlane();
             const MathVector3d receiverCenter = MathGeometry::getGravityCenter(receiver);
             const MathVector3d lightCenter = MathGeometry::getGravityCenter(light);
+            const MathVector3d rays = VisibilityLightGeometry::getDirectionalAxis(lightCenter);   // a directional light
+            if (aDirectional && rays.isZero(0.0))
+            {
+                return false;
+            }
             const MathFrame3d frame(receiverCenter, plane.mNormal, receiver.getVertex(1) - receiver.getVertex(0));
 
             /* The occluders between the planes of the light and of the receiver only, with aClipToSlab (the query keeps
@@ -125,12 +132,17 @@ namespace visilib
             {
                 MathVector3d normal = plane.mNormal;
                 normal.normalize();
-                if (normal.dot(lightCenter - receiverCenter) < 0.0)
+                if (aDirectional ? normal.dot(rays) > 0.0 : normal.dot(lightCenter - receiverCenter) < 0.0)
                 {
                     normal = normal * -1.0;
                 }
                 slab.push_back(std::make_pair(normal, normal.dot(receiverCenter)));
-                if (!aDirectional)
+                if (aDirectional)
+                {
+                    // the light plane, across the rays through the center of the light
+                    slab.push_back(std::make_pair(rays, rays.dot(lightCenter)));
+                }
+                else
                 {
                     MathVector3d lightNormal = normal * -1.0;
                     if (light.getVertexCount() >= 3)
@@ -200,7 +212,7 @@ namespace visilib
                 points.push_back(frame.toLocal(receiver.getVertex(i)));
             }
 
-            const MathVector3d direction = receiverCenter - lightCenter;
+            const MathVector3d direction = rays;
             for (int corner = 0; corner < 8; corner++)
             {
                 const MathVector3d c((corner & 1) ? boxMax.x : boxMin.x, (corner & 2) ? boxMax.y : boxMin.y, (corner & 4) ? boxMax.z : boxMin.z);

@@ -195,7 +195,8 @@ namespace visilibDemo
         Mode mode = REGION_VISIBILITY;
 
         /* The light of the shadow mode. The point and the directional lights are a source of one vertex: the rays
-        all leave the point, or all run parallel to the line from the light to the receiver. */
+        all leave the point, or all run parallel, from it toward the origin (the library then takes as the light the
+        receiver projected along them: see visilib::VisibilityLightGeometry). */
         enum LightKind
         {
             AREA,

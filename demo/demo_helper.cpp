@@ -1029,13 +1029,12 @@ size_t DemoConfiguration::getSourceVertexCount() const
 {
     if (isLightingLayout())
     {
-        /* A point light is its single vertex. The directional light keeps a polygon: its rays run parallel to the
-        line from its center to the receiver's, and the screen of the query is cut from both polygons, which needs
-        3 vertices each (PluckerPolytopeBuilder::addDirectionalScreenCell). */
+        /* A point light is its single vertex, and so is a directional light: its rays run from it toward the origin,
+        and the library takes as its polygon the receiver projected along them (see visilib::VisibilityLightGeometry). */
         switch (lightKind)
         {
-        case POINT: return 1;
-        case DIRECTIONAL: return std::max<size_t>(areaLightVertexCount, 3);
+        case POINT:
+        case DIRECTIONAL: return 1;
         default: return std::max<size_t>(areaLightVertexCount, 2);
         }
     }

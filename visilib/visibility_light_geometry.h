@@ -30,8 +30,13 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 namespace visilib
 {
     /** @brief The light of a shadow query and the receiver it lights, in doubles: the source polygon (an area light),
-    its center (a point light) or the axis of its rays (a directional light, from the center of the source to the center
-    of the receiver, as the query takes it), and what a point of the receiver gets from it without occluders.
+    its center (a point light) or the axis of its rays (a directional light), and what a point of the receiver gets from
+    it without occluders.
+
+    A directional light is given by its center c alone: its rays run along -c / |c|, from the light toward the origin
+    (getDirectionalAxis), and its polygon is the receiver projected along them onto the light plane, the plane through
+    c across the rays (projectOnLightPlane): source and receiver have the same size, and every point of the receiver is
+    lit by one ray, whatever the light polygon given.
 
     Shared by the split tree (VisibilitySplitTree), which tells which part of this light a point sees, and by the
     renderers that sample it.*/
@@ -46,7 +51,8 @@ namespace visilib
             DIRECTIONAL   /**< @brief A directional light, along the axis*/
         };
 
-        /** @brief The light aSource of kind aKind over aReceiver; a directional light runs along anAxis.*/
+        /** @brief The light aSource of kind aKind over aReceiver; a directional light runs along anAxis, aSource on its
+        light plane (see makeDirectional).*/
         void reset(Kind aKind, const std::vector<MathVector3d>& aSource, const std::vector<MathVector3d>& aReceiver, const MathVector3d& anAxis)
         {
             mKind = aKind;
@@ -83,10 +89,38 @@ namespace visilib
             return true;
         }
 
-        /** @brief The query's axis: from the center of the source to the center of the receiver.*/
-        static MathVector3d getAxis(const std::vector<MathVector3d>& aSource, const std::vector<MathVector3d>& aReceiver)
+        /** @brief Directional light: the direction of the rays of a light of center aCenter, -aCenter / |aCenter| (from
+        the light toward the origin); zero for a light at the origin.*/
+        static MathVector3d getDirectionalAxis(const MathVector3d& aCenter)
         {
-            return getCenter(aReceiver) - getCenter(aSource);
+            const double length = aCenter.getNorm();
+            return length > 0.0 ? aCenter * (-1.0 / length) : MathVector3d(0, 0, 0);
+        }
+
+        /** @brief Directional light: the polygon aReceiver projected along aDirection onto the plane through aCenter
+        across aDirection (the light plane), its vertices in the same order. Empty when aDirection is zero.*/
+        static std::vector<MathVector3d> projectOnLightPlane(const std::vector<MathVector3d>& aReceiver, const MathVector3d& aCenter, const MathVector3d& aDirection)
+        {
+            std::vector<MathVector3d> projected;
+            const double norm2 = aDirection.dot(aDirection);
+            if (!(norm2 > 0.0))
+            {
+                return projected;
+            }
+            for (const MathVector3d& r : aReceiver)
+            {
+                projected.push_back(r + aDirection * ((aCenter - r).dot(aDirection) / norm2));
+            }
+            return projected;
+        }
+
+        /** @brief A directional light of center aCenter over aReceiver (see the class): its rays and its polygon derived.*/
+        static VisibilityLightGeometry makeDirectional(const MathVector3d& aCenter, const std::vector<MathVector3d>& aReceiver)
+        {
+            VisibilityLightGeometry light;
+            const MathVector3d axis = getDirectionalAxis(aCenter);
+            light.reset(DIRECTIONAL, projectOnLightPlane(aReceiver, aCenter, axis), aReceiver, axis);
+            return light;
         }
 
         Kind getKind() const { return mKind; }
@@ -131,16 +165,27 @@ namespace visilib
             return isInPolygon(mReceiver, mReceiverNormal, x, aTolerance);
         }
 
-        /** @brief Directional light: whether the ray through x crosses the light polygon.*/
+        /** @brief Directional light: whether x lies past the light plane, along the rays. The light polygon is the
+        receiver projected (see the class): the beam is the whole half space, every point of it having its ray.*/
         bool isInBeam(const MathVector3d& x) const
         {
-            const double along = mAxis.dot(mSourceNormal);
-            if (mSource.size() < 3 || along == 0.0)
+            if (mSource.empty())
             {
                 return false;
             }
-            const MathVector3d s = x + mAxis * ((mSource[0] - x).dot(mSourceNormal) / along);
-            return isInPolygon(mSource, mSourceNormal, s, 0.0);
+            return (x - mSource[0]).dot(mAxis) > 0.0;
+        }
+
+        /** @brief Directional light: the ray from x back to the light plane (x + the result is on it), zero when the light
+        has no plane.*/
+        MathVector3d getRayToLightPlane(const MathVector3d& x) const
+        {
+            const double norm2 = mAxis.dot(mAxis);
+            if (mSource.empty() || !(norm2 > 0.0))
+            {
+                return MathVector3d(0, 0, 0);
+            }
+            return mAxis * ((mSource[0] - x).dot(mAxis) / norm2);
         }
 
         static MathVector3d getCenter(const std::vector<MathVector3d>& aPolygon)

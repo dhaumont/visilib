@@ -153,19 +153,23 @@ namespace visilib
     Two polygons: a point and a direction from one of them, cosine distributed, kept when it meets the other, which samples
     the lines between them uniformly. A point or a segment at one end (a point light, or a degenerate polygon) has no
     area for a direction to meet: a point is drawn on each end and joined. A directional light: a point of the receiver,
-    and the line through it parallel to the axis of the query, back to the plane of the light.
+    and the line through it parallel to the rays of the light (aDirection), back to the plane of the light.
 
     sample() draws one candidate and says whether it is a line of the query: the caller counts the valid ones.*/
     class VisibilityLineSampler
     {
     public:
-        VisibilityLineSampler(const GeometryConvexPolygon& q0, const GeometryConvexPolygon& q1, bool isDirectional,
+        /** @brief The sampler of the lines from q0 to q1; a directional light (aDirection not zero) runs along aDirection.*/
+        VisibilityLineSampler(const GeometryConvexPolygon& q0, const GeometryConvexPolygon& q1, const MathVector3d& aDirection,
                               const VisibilityRandomSource& aRandom = VisibilityRandomSource())
-            : mQ0(q0), mQ1(q1), mRandom(aRandom), mSampler0(q0, 2048, aRandom), mSampler1(q1, 2048, aRandom), mIsDirectional(isDirectional)
+            : mQ0(q0), mQ1(q1), mRandom(aRandom), mSampler0(q0, 2048, aRandom), mSampler1(q1, 2048, aRandom), mIsDirectional(!aDirection.isZero(0.0))
         {
             mIsDegenerate = q0.getVertexCount() < 3 || q1.getVertexCount() < 3;
-            mAxis = MathGeometry::getGravityCenter(q1) - MathGeometry::getGravityCenter(q0);
-            mAxis.normalize();
+            mAxis = aDirection;
+            if (mIsDirectional)
+            {
+                mAxis.normalize();
+            }
             const double totalArea = mSampler0.getPolygonArea() + mSampler1.getPolygonArea();
             mPolygonAreaRatio = totalArea > 0.0 ? mSampler0.getPolygonArea() / totalArea : 0.5;
         }
