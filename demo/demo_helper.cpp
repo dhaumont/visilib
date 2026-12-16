@@ -1642,7 +1642,8 @@ std::string DemoConfiguration::caseFileName() const
             segment(sceneGrouping != d.sceneGrouping, "grp", std::to_string(sceneGrouping));
             segment(sceneGround != d.sceneGround, "gnd", sceneGround ? "1" : "0");
         }
-        segment(enlargedReceiver != d.enlargedReceiver, "enl", enlargedReceiver ? "1" : "0");
+        // the scene mode enlarges only the ground: without it, the flag changes nothing
+        segment(enlargedReceiver != d.enlargedReceiver && (mode != SCENE_RENDERING || sceneGround), "enl", enlargedReceiver ? "1" : "0");
         if (mode == SHADOW_DISCONTINUITY)
             segment(shadowArcs != d.shadowArcs, "arc", shadowArcs ? "1" : "0");
         segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));

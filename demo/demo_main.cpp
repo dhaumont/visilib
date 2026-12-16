@@ -489,6 +489,17 @@ namespace visilibDemo
             return true;
         }
 
+        /* Delete the bake of the current settings, its file included: nothing is baked again until Bake. */
+        void clearBake()
+        {
+            std::error_code error;
+            std::filesystem::remove(getBakePath(), error);
+            mBake = nullptr;
+            mBakeName.clear();
+            mBakeStale = false;
+            mBakeMessage = error ? "the bake file could not be deleted: " + error.message() : "bake cleared";
+        }
+
         /* Bake the receivers of the current settings, resuming from their file. */
         void startBake(bool aDiscard)
         {
@@ -551,8 +562,24 @@ namespace visilibDemo
             const char* groupings[] = { DemoReceiverGrouping::typeName(DemoReceiverGrouping::PER_TRIANGLE), DemoReceiverGrouping::typeName(DemoReceiverGrouping::PLANAR_PATCHES) };
             if (ImGui::Combo("Receivers", &c.sceneGrouping, groupings, IM_ARRAYSIZE(groupings)))
                 forceDisplay = true;
+            /* Off, the ground is neither baked nor drawn. A bake made without it has no ground receiver: the ground is
+            added by a new bake, once that one is cleared. */
+            std::error_code error;
+            const bool groundLocked = !c.sceneGround && std::filesystem::exists(getBakePath(), error);
+            ImGui::BeginDisabled(groundLocked);
             if (ImGui::Checkbox("Ground", &c.sceneGround))
+            {
                 forceDisplay = true;
+                // the bake of the new settings, when there is one
+                DemoSceneBaker::Job job;
+                prepareBake(false, false, job);
+            }
+            ImGui::EndDisabled();
+            if (groundLocked)
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("(baked without the ground: clear the bake to add it)");
+            }
             if (ImGui::InputDouble("Max seconds per receiver", &c.sceneMaxSeconds, 1.0, 10.0, "%.1f"))
                 c.sceneMaxSeconds = std::max(0.0, c.sceneMaxSeconds);
             ImGui::SameLine();
@@ -574,6 +601,13 @@ namespace visilibDemo
             else if (!baking && mBake != nullptr && ImGui::Button("Discard bake"))
             {
                 startBake(true);
+            }
+            if (!baking && std::filesystem::exists(getBakePath(), error))
+            {
+                if (mBake != nullptr)
+                    ImGui::SameLine();
+                if (ImGui::Button("Clear bake"))
+                    clearBake();
             }
         }
 
@@ -858,7 +892,10 @@ namespace visilibDemo
         computeShadowReceiver), else the receiver as given. The polygons are those startQuery hands the query. */
         std::vector<float> computeDisplayedReceiver()
         {
-            if (!mDemoConfiguration.isShadowDiscontinuity() || occluderSet == nullptr || v0.empty() || v1.empty())
+            // the scene mode enlarges the ground only, when it is baked
+            const DemoConfiguration& c = mDemoConfiguration;
+            const bool enlarged = c.isShadowDiscontinuity() || (c.isSceneRendering() && c.sceneGround);
+            if (!enlarged || occluderSet == nullptr || v0.empty() || v1.empty())
                 return v1;
             std::vector<float> source, displayed;
             getShadowPolygons(source, displayed);
@@ -873,7 +910,19 @@ namespace visilibDemo
             std::vector<float> receiver = v1;
             if (mDemoConfiguration.isSourceSwapped())
                 std::swap(aSource, receiver);
-            visilib::computeShadowReceiver(occluderSet, &aSource[0], aSource.size() / 3, &receiver[0], receiver.size() / 3, aReceiver, makeQueryConfiguration());
+            visilib::computeShadowReceiver(occluderSet, &aSource[0], aSource.size() / 3, &receiver[0], receiver.size() / 3, aReceiver, makeReceiverConfiguration());
+        }
+
+        /* The configuration the receiver is enlarged with: that of the query of the shadow mode, or the bake's (the
+        occluders clipped to the slab between the light and the receiver) when the query is the one of the scene bake:
+        the scene mode, and the shadow mode without the arcs (see startQuery). */
+        VisibilityExactQueryConfiguration makeReceiverConfiguration() const
+        {
+            const DemoConfiguration& c = mDemoConfiguration;
+            const VisibilityExactQueryConfiguration config = makeQueryConfiguration();
+            if (c.isSceneRendering() || (c.isShadowDiscontinuity() && !c.monteCarlo && !c.shadowArcs))
+                return DemoSceneBaker::makeConfiguration(config);
+            return config;
         }
 
         /* The light of the current settings for the Monte Carlo image, as the query takes it (see VisibilityExactQuery:
@@ -955,6 +1004,14 @@ namespace visilibDemo
                     mStale = true;
                     forceDisplay = false;
                 }
+            }
+
+            // a new bake asked by a change of the settings, once the change is applied (see the enlarged receiver)
+            if (mRebakeRequested && !forceDisplay && !mBaker.isRunning())
+            {
+                mRebakeRequested = false;
+                if (mDemoConfiguration.isSceneRendering())
+                    startBake(true);
             }
 
             if (mBaker.poll())
@@ -1626,7 +1683,14 @@ namespace visilibDemo
                 }
                 forceDisplay |= ImGui::SliderFloat("Size##receiver", &c.scaling1, 0.01f, 1.0f);
                 forceDisplay |= ImGui::SliderFloat("Rotation", &c.receiverRotation, 0.0f, twoPi);
-                forceDisplay |= ImGui::Checkbox("enlarged receiver", &c.enlargedReceiver);
+                // the scene mode: the ground baked on it, baked again from scratch when it changes
+                ImGui::BeginDisabled(c.isSceneRendering() && mBaker.isRunning());
+                if (ImGui::Checkbox("enlarged receiver", &c.enlargedReceiver))
+                {
+                    forceDisplay = true;
+                    mRebakeRequested = c.isSceneRendering() && c.sceneGround;
+                }
+                ImGui::EndDisabled();
                 if (c.isShadowDiscontinuity())
                 {
                     // off: only the split tree of the soft shadow image, the query the scene mode bakes for a receiver
@@ -2335,7 +2399,8 @@ namespace visilibDemo
         std::shared_ptr<DemoBakedScene> mBake; // the receivers and the bake of mBakeName (null when none is loaded)
         std::string mBakeName;                // the case file name of the settings mBake is of
         std::string mBakeMessage;             // what the bake file said when opened
-        bool mBakeStale = false;              // the bake file is of other settings (or damaged): it can be discarded
+        bool mBakeStale = false;
+        bool mRebakeRequested = false;        // bake the current settings anew once the change of the settings is applied              // the bake file is of other settings (or damaged): it can be discarded
         bool mBakeRetryFailed = false;        // a resumed bake queries again the receivers timed out or failed
 
         DemoConfiguration mDemoConfiguration;
