@@ -55,6 +55,7 @@ bool SceneBakeTest(std::string&);
 bool CreateAssets(std::string&);
 bool ImageFileTest(std::string&);
 bool TraceLogTest(std::string&);
+bool GltfReaderTest(std::string&);
 
 void selectSolverTestVariants(const std::string& idList);
 

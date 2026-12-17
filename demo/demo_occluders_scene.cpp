@@ -108,7 +108,7 @@ const char* DemoOccludersScene::formatName(FileFormat aFormat)
 bool DemoOccludersScene::isSupported(FileFormat aFormat)
 {
     // the formats with a reader: extended as readers are added
-    static const FileFormat supported[] = { OBJ };
+    static const FileFormat supported[] = { OBJ, GLB };
     for (FileFormat format : supported)
     {
         if (format == aFormat)

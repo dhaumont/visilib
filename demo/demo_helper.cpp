@@ -38,6 +38,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <sys/types.h>
 #endif
 #include "demo_helper.h"
+#include "demo_gltf_reader.h"
 #include "math_vector_3.h"
 #include "math_arithmetic.h"
 #include "helper_triangle_mesh_container.h"
@@ -92,6 +93,31 @@ bool DemoHelper::load(visilib::HelperTriangleMeshContainer* scene, const std::st
     return result;
 }
 
+namespace
+{
+    /* The triangles of a model flat at the precision of its floats are dropped: those whose edge cross product (twice
+    their area, as a vector) is below 1e-12 times the squared diagonal of the model's box in every coordinate. The
+    threshold follows the size of the model, whatever its units: an absolute one dropped the real triangles of a
+    dense model (the 5 million of model.glb are each smaller than 1e-6 in its units). */
+    void removeFlatTriangles(HelperTriangleMeshContainer* aContainer)
+    {
+        MathVector3f lower(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
+        MathVector3f upper(-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max());
+        for (const HelperTriangleMesh* mesh : aContainer->getMeshArray())
+        {
+            for (const MathVector3f& v : mesh->getVertices())
+            {
+                lower = MathVector3f(std::min(lower.x, v.x), std::min(lower.y, v.y), std::min(lower.z, v.z));
+                upper = MathVector3f(std::max(upper.x, v.x), std::max(upper.y, v.y), std::max(upper.z, v.z));
+            }
+        }
+        if (lower.x > upper.x)
+            return;
+        const float diagonal = (upper - lower).getSquaredNorm();
+        aContainer->removeDegeneratedTriangles(1e-12f * diagonal);
+    }
+}
+
 HelperTriangleMeshContainer* DemoHelper::loadOccluders(const DemoOccludersScene& aScene, float aGlobalScaling)
 {
     HelperTriangleMeshContainer* container = new HelperTriangleMeshContainer();
@@ -104,8 +130,16 @@ HelperTriangleMeshContainer* DemoHelper::loadOccluders(const DemoOccludersScene&
     switch (aScene.format)
     {
     case DemoOccludersScene::OBJ:
-        loaded = load(container, aScene.geometryPath(), aScene.fitToUnitBox);
+        loaded = load(container, aScene.geometryPath(), false);
         break;
+    case DemoOccludersScene::GLB:
+    {
+        std::string error;
+        loaded = DemoGltfReader::read(aScene.geometryPath(), container, error);
+        if (!loaded)
+            std::cerr << "occluders: " << error << std::endl;
+        break;
+    }
     default:
         std::cerr << "occluders: the format " << DemoOccludersScene::formatName(aScene.format) << " of '" << aScene.stem << "' cannot be read yet" << std::endl;
         delete container;
@@ -120,6 +154,7 @@ HelperTriangleMeshContainer* DemoHelper::loadOccluders(const DemoOccludersScene&
 
     if (aScene.fitToUnitBox)
     {
+        removeFlatTriangles(container);
         HelperSyntheticMeshBuilder::rescaleToUnitBox(container);
     }
     HelperSyntheticMeshBuilder::scale(container, aGlobalScaling);

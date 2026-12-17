@@ -100,7 +100,8 @@ const TestDefinition cTests[] =
     { "ShadowDiscontinuityTest", &ShadowDiscontinuityTest },
     { "SceneBakeTest", &SceneBakeTest },
     { "ImageFileTest", &ImageFileTest },
-    { "TraceLogTest", &TraceLogTest }
+    { "TraceLogTest", &TraceLogTest },
+    { "GltfReaderTest", &GltfReaderTest }
 };
 
 static void printUsage(const char* program)
