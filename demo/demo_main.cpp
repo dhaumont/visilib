@@ -478,8 +478,10 @@ namespace visilibDemo
             DemoSceneTriangles triangles;
             triangles.build(*meshContainer);
             std::vector<DemoReceiverPatch> patches;
-            DemoReceiverGrouping::create(DemoReceiverGrouping::Type(c.sceneGrouping))->build(triangles, patches);
-            if (c.sceneGround)
+            // the receivers asked for: the scene triangles grouped, the ground, or both
+            if (c.hasSceneGeometry())
+                DemoReceiverGrouping::create(DemoReceiverGrouping::Type(c.sceneGrouping))->build(triangles, patches);
+            if (c.hasSceneGround())
             {
                 std::vector<MathVector3d> ground;
                 for (size_t i = 0; i + 2 < v1.size(); i += 3)
@@ -599,23 +601,37 @@ namespace visilibDemo
             const char* groupings[] = { DemoReceiverGrouping::typeName(DemoReceiverGrouping::PER_TRIANGLE), DemoReceiverGrouping::typeName(DemoReceiverGrouping::PLANAR_PATCHES) };
             if (ImGui::Combo("Receivers", &c.sceneGrouping, groupings, IM_ARRAYSIZE(groupings)))
                 forceDisplay = true;
-            /* Off, the ground is neither baked nor drawn. A bake made without it has no ground receiver: the ground is
-            added by a new bake, once that one is cleared. */
+            /* The receivers baked: the geometry and the ground, the geometry, or the ground only (the geometry then gets
+            the flat shading, as in the shadow mode). A bake made without the ground, or without the geometry, has no
+            such receivers: they are added by a new bake, once that one is cleared. */
             std::error_code error;
-            const bool groundLocked = !c.sceneGround && std::filesystem::exists(getBakePath(), error);
-            ImGui::BeginDisabled(groundLocked);
-            if (ImGui::Checkbox("Ground", &c.sceneGround))
+            const bool baked = std::filesystem::exists(getBakePath(), error);
+            const bool groundLocked = baked && !c.hasSceneGround();
+            const bool geometryLocked = baked && !c.hasSceneGeometry();
+            const char* receivers[] = { "Geometry + ground", "Geometry", "Ground only" };
+            if (ImGui::BeginCombo("Receivers baked", receivers[std::max(0, std::min(2, c.sceneReceivers))]))
             {
-                forceDisplay = true;
-                // the bake of the new settings, when there is one
-                DemoSceneBaker::Job job;
-                prepareBake(false, false, job);
+                for (int i = 0; i < DemoConfiguration::SCENE_RECEIVERS_COUNT; i++)
+                {
+                    const bool ground = i != DemoConfiguration::SCENE_GEOMETRY, geometry = i != DemoConfiguration::SCENE_GROUND_ONLY;
+                    ImGui::BeginDisabled((groundLocked && ground) || (geometryLocked && geometry));
+                    if (ImGui::Selectable(receivers[i], c.sceneReceivers == i) && c.sceneReceivers != i)
+                    {
+                        c.sceneReceivers = i;
+                        forceDisplay = true;
+                        // the bake of the new settings, when there is one
+                        DemoSceneBaker::Job job;
+                        prepareBake(false, false, job);
+                    }
+                    ImGui::EndDisabled();
+                }
+                ImGui::EndCombo();
             }
-            ImGui::EndDisabled();
-            if (groundLocked)
+            if (groundLocked || geometryLocked)
             {
                 ImGui::SameLine();
-                ImGui::TextDisabled("(baked without the ground: clear the bake to add it)");
+                ImGui::TextDisabled(groundLocked ? "(baked without the ground: clear the bake to add it)"
+                    : "(baked without the geometry: clear the bake to add it)");
             }
             /* What the query of each receiver extracts: the split tree that lights the ray-traced image (the shadow), the
             shadow discontinuities drawn in the 3D view, or both. Each choice has a bake of its own. */
@@ -723,14 +739,14 @@ namespace visilibDemo
                 // the ground as baked (enlarged when the bake enlarged it), Monte Carlo included when a bake of these
                 // settings is loaded; else as given
                 std::vector<MathVector3d> ground;
-                if (mDemoConfiguration.sceneGround)
+                if (mDemoConfiguration.hasSceneGround())
                 {
                     const bool loaded = mBake != nullptr && mBakeName == mDemoConfiguration.caseFileName();
                     ground = loaded ? mBake->getGroundPolygon(0) : light.getReceiver();
                     if (ground.size() < 3)
                         ground = light.getReceiver();
                 }
-                mRenderer->setScene(light, ground, bake, mDemoConfiguration.display.softShadowSamples);
+                mRenderer->setScene(light, ground, bake, mDemoConfiguration.display.softShadowSamples, mDemoConfiguration.hasSceneGeometry());
             }
             else if (monteCarlo)
                 mRenderer->setLight(light, mDemoConfiguration.display.softShadowSamples);
@@ -960,7 +976,7 @@ namespace visilibDemo
         {
             // the scene mode enlarges the ground only, when it is baked
             const DemoConfiguration& c = mDemoConfiguration;
-            const bool enlarged = c.isShadowDiscontinuity() || (c.isSceneRendering() && c.sceneGround);
+            const bool enlarged = c.isShadowDiscontinuity() || (c.isSceneRendering() && c.hasSceneGround());
             if (!enlarged || occluderSet == nullptr || v0.empty() || v1.empty())
                 return v1;
             std::vector<float> source, displayed;
@@ -2043,7 +2059,7 @@ namespace visilibDemo
                 if (ImGui::Checkbox("enlarged receiver", &c.enlargedReceiver))
                 {
                     forceDisplay = true;
-                    mRebakeRequested = c.isSceneRendering() && c.sceneGround;
+                    mRebakeRequested = c.isSceneRendering() && c.hasSceneGround();
                 }
                 ImGui::EndDisabled();
                 if (c.isShadowDiscontinuity())

@@ -59,8 +59,10 @@ namespace visilibDemo
         mSamples = std::max(1, aSamples);
     }
 
-    void DemoRayTracer::setScene(const VisibilityLightGeometry& aLight, std::vector<MathVector3d> aGround, std::shared_ptr<const DemoBakedScene> aBake, int aSamples)
+    void DemoRayTracer::setScene(const VisibilityLightGeometry& aLight, std::vector<MathVector3d> aGround, std::shared_ptr<const DemoBakedScene> aBake, int aSamples,
+        bool aLightGeometry)
     {
+        mLightGeometry = aLightGeometry;
         mMethod = aBake != nullptr ? SPLIT_TREE : MONTE_CARLO;
         mSceneMode = true;
         mTree = nullptr;
@@ -323,6 +325,14 @@ namespace visilibDemo
         normal = normal * (1.0 / length);
         if (normal.dot(aUnit) > 0.0)
             normal = normal * -1.0;
+
+        // the ground only: the triangles get the flat shading (a bake without them has no patch for them either)
+        if (aHit >= 0 && !mLightGeometry)
+        {
+            aSample.kind = SURFACE;
+            aSample.shade = float(0.2 + 0.6 * std::fabs(normal.dot(aUnit)));
+            return;
+        }
 
         if (mMethod == MONTE_CARLO)
         {

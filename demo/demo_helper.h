@@ -164,11 +164,15 @@ namespace visilibDemo
         a receiver (see DemoSceneBaker::makeConfiguration). */
         bool shadowArcs = true;
 
-        /* The scene rendering mode: how the triangles are grouped into receivers (DemoReceiverGrouping::Type), whether
-        the ground (the receiver polygon of the lighting layout) is lit too, and the budget of the query of one
-        receiver in seconds (0: none; a receiver whose query runs out of it is drawn unresolved). */
+        /* The scene rendering mode: how the triangles are grouped into receivers (DemoReceiverGrouping::Type), which
+        receivers are baked (SceneReceivers: the geometry, the ground, the receiver polygon of the lighting layout, or
+        both), and the budget of the query of one receiver in seconds (0: none; a receiver whose query runs out of it
+        is drawn unresolved). */
+        enum SceneReceivers { SCENE_GEOMETRY_AND_GROUND, SCENE_GEOMETRY, SCENE_GROUND_ONLY, SCENE_RECEIVERS_COUNT };
         int sceneGrouping = 1;
-        bool sceneGround = true;
+        int sceneReceivers = SCENE_GEOMETRY_AND_GROUND;
+        bool hasSceneGeometry() const { return sceneReceivers != SCENE_GROUND_ONLY; }
+        bool hasSceneGround() const { return sceneReceivers != SCENE_GEOMETRY; }
         /* What the query of each receiver extracts: its split tree (the shadow, lighting the ray-traced image), its
         shadow discontinuities (drawn in the 3D view, as in the shadow mode), or both. The order of the "Extract" combo. */
         enum SceneExtract { EXTRACT_SHADOW, EXTRACT_DISCONTINUITY, EXTRACT_SHADOW_AND_DISCONTINUITY, SCENE_EXTRACT_COUNT };

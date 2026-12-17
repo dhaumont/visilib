@@ -443,7 +443,9 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   `DemoReceiverGrouping`: per triangle, or planar patches (edge-adjacent by vertex index, same plane and side to a
   relative 1e-6 since the scene is turned in floats, grown greedily while the 2D hull keeps the summed area). A
   query's receiver must be one convex planar polygon holding its triangles: the hull. The ground (the receiver
-  polygon of the layout) is one more patch, optional. `DemoReceiverPatch::kind` (EXACT only) is where a proxy plane
+  polygon of the layout) is one more patch. "Receivers baked" (`DemoConfiguration::sceneReceivers`: geometry +
+  ground, geometry, ground only; case name `gnd0` / `gndonly`) picks the patches; a bake file of the current choice
+  locks the choices adding a kind it lacks until it is cleared. `DemoReceiverPatch::kind` (EXACT only) is where a proxy plane
   for silhouettes would plug in.
 - **Two sides**: the query clips the light and the receiver to the front of each other, so the receiver polygon must
   face the light, and a light the patch plane cuts lights each side by its own part. Each side is its own query
@@ -496,7 +498,8 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   cut off on open; a hash mismatch is STALE (the UI offers to discard). Resume = open + bake the pending sides.
 - **Render** (`DemoRayTracer::setScene`): every triangle and the ground; the side the view ray meets picks the tree;
   the light is clipped to the front of that side (the polygon form factor has no horizon). Pending: flat shading;
-  timed out / failed: magenta. Monte Carlo (no bake) lights every surface the same way and is the reference.
+  timed out / failed: magenta. Monte Carlo (no bake) lights every surface the same way and is the reference. A
+  triangle in no patch (ground only, or `setScene(..., aLightGeometry = false)` for Monte Carlo) gets flat shading.
 - Checks: `SceneBakeTest` (groupings; bake; the top of a cube equals a free quad to 0; resume after 4 stops, a cut
   record, stale hash), `MathSplitTreeTest` (write/read round trip, three kinds), `agent_verification/scene_check.cpp`
   (image against Monte Carlo, and each tree at its centroid against 256 shadow rays).

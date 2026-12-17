@@ -100,7 +100,8 @@ namespace visilibDemo
         receiver of the bake when it enlarged it, see DemoBakedScene::getGroundPolygon). With a bake, each surface by
         the split tree of its patch (SPLIT_TREE: a patch not baked yet gets the flat shading, a patch whose query timed
         out or failed is drawn unresolved); without, by Monte Carlo with aSamples. */
-        void setScene(const visilib::VisibilityLightGeometry& aLight, std::vector<visilib::MathVector3d> aGround, std::shared_ptr<const DemoBakedScene> aBake, int aSamples);
+        void setScene(const visilib::VisibilityLightGeometry& aLight, std::vector<visilib::MathVector3d> aGround, std::shared_ptr<const DemoBakedScene> aBake, int aSamples,
+            bool aLightGeometry = true);
 
         /* The rays cast with Embree when the demo is built with it (the default), else with the BVH of the demo; aPacketWidth
         forces the width of the Embree packets (0: the native one). Before setTriangles, or it builds again. */
@@ -212,6 +213,7 @@ namespace visilibDemo
         std::vector<visilib::MathVector3d> mPatchNormals;         /* the normal of each patch: its FRONT side */
         std::vector<int> mTrianglePatches;                        /* the patch of each triangle */
         int mGroundPatch = -1;
+        bool mLightGeometry = true;                               /* scene mode: the triangles are lit too (else only the ground; the triangles get the flat shading) */
         double mOffset = 0.0;                                     /* scene mode, Monte Carlo: the shadow rays leave the surface this far */
         int mSupersampling = 1;
         std::vector<Pixel> mPixels;

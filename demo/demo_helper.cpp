@@ -492,7 +492,7 @@ void DemoConfiguration::resetSection(Section section)
         break;
     case SECTION_SCENE_RENDERING:
         sceneGrouping = d.sceneGrouping;
-        sceneGround = d.sceneGround;
+        sceneReceivers = d.sceneReceivers;
         sceneExtract = d.sceneExtract;
         sceneMaxSeconds = d.sceneMaxSeconds;
         sceneThreads = d.sceneThreads;
@@ -816,7 +816,7 @@ std::string DemoConfiguration::jsonString() const
     root["occluderHeight"] = asJsonNumber(occluderHeight);
     root["enlargedReceiver"] = enlargedReceiver;
     root["shadowArcs"] = shadowArcs;
-    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "ground", sceneGround }, { "extract", sceneExtract }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
+    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "receivers", sceneReceivers }, { "extract", sceneExtract }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
 
     root["monteCarlo"] = monteCarlo;
     root["minimumApertureEnabled"] = minimumApertureEnabled;
@@ -914,10 +914,11 @@ std::string DemoConfiguration::caseFileName() const
         {
             segment(sceneGrouping != d.sceneGrouping, "grp", std::to_string(sceneGrouping));
             segment(sceneExtract != d.sceneExtract, "ext", std::to_string(sceneExtract));
-            segment(sceneGround != d.sceneGround, "gnd", sceneGround ? "1" : "0");
+            // the names of before for the geometry with or without the ground
+            segment(sceneReceivers != d.sceneReceivers, "gnd", sceneReceivers == SCENE_GEOMETRY ? "0" : sceneReceivers == SCENE_GROUND_ONLY ? "only" : "1");
         }
         // the scene mode enlarges only the ground: without it, the flag changes nothing
-        segment(enlargedReceiver != d.enlargedReceiver && (mode != SCENE_RENDERING || sceneGround), "enl", enlargedReceiver ? "1" : "0");
+        segment(enlargedReceiver != d.enlargedReceiver && (mode != SCENE_RENDERING || hasSceneGround()), "enl", enlargedReceiver ? "1" : "0");
         if (mode == SHADOW_DISCONTINUITY)
             segment(shadowArcs != d.shadowArcs, "arc", shadowArcs ? "1" : "0");
         segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));
@@ -1120,7 +1121,12 @@ void DemoConfiguration::readConfig(const std::string& filename)
         const nlohmann::json& scene = root["sceneRendering"];
         readNumber(scene, "grouping", sceneGrouping);
         sceneGrouping = std::max(0, std::min(1, sceneGrouping));
-        readBool(scene, "ground", sceneGround);
+        // the files of before have the ground as a flag: off, the geometry alone
+        bool ground = true;
+        readBool(scene, "ground", ground);
+        sceneReceivers = ground ? SCENE_GEOMETRY_AND_GROUND : SCENE_GEOMETRY;
+        readNumber(scene, "receivers", sceneReceivers);
+        sceneReceivers = std::max(0, std::min(int(SCENE_RECEIVERS_COUNT) - 1, sceneReceivers));
         readNumber(scene, "extract", sceneExtract);
         sceneExtract = std::max(0, std::min(int(SCENE_EXTRACT_COUNT) - 1, sceneExtract));
         readNumber(scene, "maxSeconds", sceneMaxSeconds);
