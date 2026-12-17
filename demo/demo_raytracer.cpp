@@ -240,6 +240,16 @@ namespace visilibDemo
         if (hit == -2)
         {
             sample.kind = RECEIVER;
+            if (!mShadows)
+            {
+                // no shadow: the whole light in front of the side of the receiver it is on
+                MathVector3d normal = mLight.getReceiverNormal();
+                if (normal.dot(mLight.getPoint() - point) < 0.0)
+                    normal = normal * -1.0;
+                sample.unoccluded = float(getUnoccluded(point, normal));
+                sample.visible = sample.unoccluded;
+                return;
+            }
             if (mMethod == SPLIT_TREE)
             {
                 const VisibilitySplitTree::Lighting lighting = mTree->light(point, mLight.getReceiverNormal());
@@ -331,6 +341,15 @@ namespace visilibDemo
         {
             aSample.kind = SURFACE;
             aSample.shade = float(0.2 + 0.6 * std::fabs(normal.dot(aUnit)));
+            return;
+        }
+
+        // no shadow: the whole light in front of the side met, without a tree or a shadow ray
+        if (!mShadows)
+        {
+            aSample.kind = RECEIVER;
+            aSample.unoccluded = float(getUnoccluded(aPoint, normal));
+            aSample.visible = aSample.unoccluded;
             return;
         }
 

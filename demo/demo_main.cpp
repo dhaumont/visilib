@@ -694,7 +694,10 @@ namespace visilibDemo
         can change while it runs. False when there is nothing to trace. */
         bool startRender()
         {
-            const bool monteCarlo = mDemoConfiguration.display.softShadowMethod == DemoRayTracer::MONTE_CARLO;
+            /* Without the shadows the light alone is read, as by Monte Carlo (no tree, no bake, no shadow ray): the
+            image needs no query. */
+            const bool shadows = mDemoConfiguration.display.softShadowShadows;
+            const bool monteCarlo = !shadows || mDemoConfiguration.display.softShadowMethod == DemoRayTracer::MONTE_CARLO;
             const bool scene = mDemoConfiguration.isSceneRendering();
             visilib::VisibilityLightGeometry light;
             std::shared_ptr<const DemoBakedScene> bake;
@@ -748,6 +751,7 @@ namespace visilibDemo
             mRenderer->setEmbree(mDemoConfiguration.display.rayTracing == DemoDisplayOptions::RAY_TRACING_EMBREE);
             mRenderer->setTriangles(std::move(triangles));
             mRenderer->setSupersampling(std::max(1, std::min(8, mDemoConfiguration.display.softShadowSupersampling)));
+            mRenderer->setShadows(shadows);
             if (scene)
             {
                 // the ground as baked (enlarged when the bake enlarged it), Monte Carlo included when a bake of these
@@ -866,10 +870,17 @@ namespace visilibDemo
                 return;
             ImGui::TextDisabled("the receiver lit through the split tree of the exact query (lazy visibility, Mora et al. 2012)");
             // each change traces the image again (see the Ray tracing menu)
+            // off: the surfaces lit by the whole light, without the split tree or shadow rays (no query or bake needed)
+            if (ImGui::Checkbox("Shadows", &d.softShadowShadows))
+                requestRender();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Off: every surface gets the whole light in front of it; the split tree and the shadow rays are not used");
+            ImGui::BeginDisabled(!d.softShadowShadows);
             const char* methods[] = { "Split tree (exact)", "Monte Carlo" };
             if (ImGui::Combo("Method", &d.softShadowMethod, methods, IM_ARRAYSIZE(methods)))
                 requestRender();
-            const bool monteCarlo = d.softShadowMethod == DemoRayTracer::MONTE_CARLO;
+            ImGui::EndDisabled();
+            const bool monteCarlo = d.softShadowShadows && d.softShadowMethod == DemoRayTracer::MONTE_CARLO;
             if (monteCarlo && ImGui::InputInt("Samples per point", &d.softShadowSamples, 16, 64))
             {
                 d.softShadowSamples = std::max(1, std::min(4096, d.softShadowSamples));
@@ -1384,7 +1395,7 @@ namespace visilibDemo
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
 
             std::string text;
-            const bool split = mDemoConfiguration.display.softShadowMethod != DemoRayTracer::MONTE_CARLO;
+            const bool split = mDemoConfiguration.display.softShadowShadows && mDemoConfiguration.display.softShadowMethod != DemoRayTracer::MONTE_CARLO;
             if (mDemoConfiguration.display.rayTracing == DemoDisplayOptions::RAY_TRACING_OFF)
                 text = "Ray tracing is off";
             else if (isRendering())

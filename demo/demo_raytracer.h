@@ -107,6 +107,12 @@ namespace visilibDemo
         forces the width of the Embree packets (0: the native one). Before setTriangles, or it builds again. */
         void setEmbree(bool anEmbree, int aPacketWidth = 0);
 
+        /* Shadows off: every lit point gets the whole light in front of it (its unoccluded form factor), neither the
+        split tree nor shadow rays are read; a tree or a bake is then not needed, the light alone (setLight, or
+        setScene without a bake). On by default. */
+        void setShadows(bool aShadows) { mShadows = aShadows; }
+        bool getShadows() const { return mShadows; }
+
         /* Supersampling: aSide x aSide view rays per pixel, on a regular grid of the pixel, averaged. */
         void setSupersampling(int aSide) { mSupersampling = std::max(1, aSide); }
 
@@ -213,6 +219,7 @@ namespace visilibDemo
         std::vector<visilib::MathVector3d> mPatchNormals;         /* the normal of each patch: its FRONT side */
         std::vector<int> mTrianglePatches;                        /* the patch of each triangle */
         int mGroundPatch = -1;
+        bool mShadows = true;                                     /* see setShadows */
         bool mLightGeometry = true;                               /* scene mode: the triangles are lit too (else only the ground; the triangles get the flat shading) */
         double mOffset = 0.0;                                     /* scene mode, Monte Carlo: the shadow rays leave the surface this far */
         int mSupersampling = 1;

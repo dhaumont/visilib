@@ -69,6 +69,7 @@ namespace visilibDemo
         int softShadowMethod = 0;             /* 0: the split tree of the query (exact), 1: Monte Carlo (DemoRayTracer::Method) */
         int softShadowSamples = 64;           /* Monte Carlo: the points of the light per receiver point */
         int softShadowSupersampling = 1;      /* the view rays per pixel: this many squared, on a grid (1 to 8) */
+        bool softShadowShadows = true;        /* off: the surfaces lit by the whole light, no split tree nor shadow ray read (DemoRayTracer::setShadows) */
         /* The ray-traced image of the shadow and the scene modes, in the right view (see DemoRayTracer): its rays cast
         with Embree (when the demo is built with it) or with the BVH of the demo, or no image. The order of the
         "Ray tracing" menu. */

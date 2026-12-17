@@ -526,6 +526,7 @@ void DemoConfiguration::resetSection(Section section)
         display.softShadowMethod = d.display.softShadowMethod;
         display.softShadowSamples = d.display.softShadowSamples;
         display.softShadowSupersampling = d.display.softShadowSupersampling;
+        display.softShadowShadows = d.display.softShadowShadows;
         display.rayTracing = d.display.rayTracing;
         break;
     case SECTION_SCENE_RENDERING:
@@ -890,7 +891,7 @@ std::string DemoConfiguration::jsonString() const
     view["display"] = flags;
     view["softShadow"] = { { "shading", display.softShadowShading },
         { "method", display.softShadowMethod }, { "samples", display.softShadowSamples },
-        { "supersampling", display.softShadowSupersampling }, { "rayTracing", display.rayTracing } };
+        { "supersampling", display.softShadowSupersampling }, { "shadows", display.softShadowShadows }, { "rayTracing", display.rayTracing } };
     if (hasViewMatrix)
     {
         view["matrix"] = viewMatrix;
@@ -1198,6 +1199,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
             readNumber(image, "method", display.softShadowMethod);
             readNumber(image, "samples", display.softShadowSamples);
             readNumber(image, "supersampling", display.softShadowSupersampling);
+            readBool(image, "shadows", display.softShadowShadows);
             readNumber(image, "rayTracing", display.rayTracing);
             display.rayTracing = std::max(0, std::min(int(DemoDisplayOptions::RAY_TRACING_COUNT) - 1, display.rayTracing));
 #ifndef EMBREE
