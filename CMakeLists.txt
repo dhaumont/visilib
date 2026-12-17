@@ -38,8 +38,9 @@ else()
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake/modules/")
 endif()
 
-#Set USE_EMBREE flag to True to enable fast raytracing using Intel Embree library (default: false)
-set (USE_EMBREE False)
+#USE_EMBREE: fast ray casts with the Intel Embree 4 library (VisibilityExactQueryConfiguration::useEmbree), when it is
+#found through its CMake package (Linux: the libembree-dev package). Without it, the library is built without Embree.
+option (USE_EMBREE "Fast ray casts with Intel Embree 4" ON)
 
 #Set USE_LEDA flag to True to enable exact arithmetic computation with LEDA library (default:false)
 set (USE_LEDA True)
@@ -107,12 +108,15 @@ endif()
 
 # optional usage of EMBREE library
 if (USE_EMBREE)
-    find_package(embree 3.0 REQUIRED)
+    find_package(embree 4 CONFIG QUIET)
     if (embree_FOUND)
-        INCLUDE_DIRECTORIES(${EMBREE_INCLUDE_DIRS})
-        set(LIBS ${LIBS} ${EMBREE_LIBRARY})
+        message(STATUS "Embree found: ${embree_VERSION}")
+        set(LIBS ${LIBS} embree)
         add_definitions(-DEMBREE)
-   endif()
+    else()
+        message(STATUS "Embree 4 not found (Linux: install libembree-dev): built without Embree")
+        set (USE_EMBREE False)
+    endif()
 endif()
 
 if(NOT WIN32)
