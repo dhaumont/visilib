@@ -99,7 +99,8 @@ const TestDefinition cTests[] =
     { "SolverMinimumApertureTest", &SolverMinimumApertureTest },
     { "ShadowDiscontinuityTest", &ShadowDiscontinuityTest },
     { "SceneBakeTest", &SceneBakeTest },
-    { "ImageFileTest", &ImageFileTest }
+    { "ImageFileTest", &ImageFileTest },
+    { "TraceLogTest", &TraceLogTest }
 };
 
 static void printUsage(const char* program)

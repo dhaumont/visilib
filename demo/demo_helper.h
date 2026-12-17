@@ -238,6 +238,9 @@ namespace visilibDemo
 #if EMBREE
         bool embree = false;
 #endif
+        /* Debug: the calls to the library of each Compute, and of each bake, logged to a new file of the traces
+        folder (VisibilityExactQueryConfiguration::trace, see DemoHelper::traceFolder). */
+        bool trace = false;
         /* What the mode and the settings make of the query. */
         bool isLightingLayout() const { return mode == SHADOW_DISCONTINUITY || mode == SCENE_RENDERING; }
         bool isSceneRendering() const { return mode == SCENE_RENDERING; }
@@ -386,6 +389,10 @@ namespace visilibDemo
         /* The folder holding the .obj models the MODEL_* scenes read, known at configure
         time for the same reason. */
         static std::string dataFolder();
+        /* The folder of the traces of the library calls: demo/traces, next to the data folder, created when missing. */
+        static std::string traceFolder();
+        /* The local time: YYYY-MM-DD_HH-MM-SS, then -mmm with aMilliseconds (the name of a file of each Compute). */
+        static std::string getTimestamp(bool aMilliseconds = false);
         static std::vector<std::string> listTestCaseFiles(const std::string& folder, bool withLightingLayout = true);
 
         /* The names of the .json files of a folder, sorted (none for a missing folder). */

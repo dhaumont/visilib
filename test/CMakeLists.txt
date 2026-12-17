@@ -30,6 +30,7 @@ set(Tests
     ./src/test_scene.cpp
     ./src/test_assets.cpp
     ./src/test_image_file.cpp
+    ./src/test_trace_log.cpp
     ../demo/demo_helper.cpp
     ../demo/demo_occluders_scene.cpp
     ../demo/demo_image_file.cpp

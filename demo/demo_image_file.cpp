@@ -141,20 +141,6 @@ std::string DemoImageFile::picturesFolder()
     return (std::filesystem::path(DemoHelper::dataFolder()).parent_path() / "pictures").string();
 }
 
-std::string DemoImageFile::getTimestamp()
-{
-    const std::time_t now = std::time(nullptr);
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    char buffer[32];
-    std::strftime(buffer, sizeof(buffer), "%Y-%m-%d_%H-%M-%S", &local);
-    return buffer;
-}
-
 std::string DemoImageFile::getPicturePath(const std::string& aStamp, const std::string& aSuffix)
 {
     const std::string folder = picturesFolder();

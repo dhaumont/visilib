@@ -25,6 +25,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <cmath>
 #include <limits>
 #include <algorithm>
+#include <chrono>
+#include <ctime>
+#include <filesystem>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -516,6 +519,7 @@ void DemoConfiguration::resetSection(Section section)
 #if EMBREE
         embree = d.embree;
 #endif
+        trace = d.trace;
         break;
     }
 }
@@ -558,7 +562,7 @@ namespace
         "lightKind", "areaLightVertexCount", "pencilCoordinates",
         "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "occluderHeight",
         "occluderRotationX", "occluderRotationY", "occluderRotationZ", "occluderScaling",
-        "enlargedReceiver", "shadowArcs", "view",
+        "enlargedReceiver", "shadowArcs", "view", "trace",
         /* The keys of the case files of before the two modes, still in the test case folder until the tests are
         refactored: "scaling" and "normalization" are read, the others are known and ignored. */
         "scaling", "normalization", "phi", "eta", "detectApertureOnly", "directionalLight", "lightType", "lightingLayout",
@@ -837,6 +841,7 @@ std::string DemoConfiguration::jsonString() const
 #if EMBREE
     root["embree"] = embree;
 #endif
+    root["trace"] = trace;
 
     /* Only written when set: a file exported straight from the interface carries no
     expectation, and its absence must not show up as an empty key. */
@@ -1188,6 +1193,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
 #if EMBREE
     readBool(root, "embree", embree);
 #endif
+    readBool(root, "trace", trace);
 
     /* Unknown keys are reported and skipped rather than rejected: a file written by a
     newer build must still load in an older one, and vice versa. */
@@ -1320,6 +1326,36 @@ std::string DemoHelper::dataFolder()
 #else
     return "demo/data";
 #endif
+}
+
+std::string DemoHelper::traceFolder()
+{
+    const std::string folder = (std::filesystem::path(dataFolder()).parent_path() / "traces").string();
+    std::error_code error;
+    std::filesystem::create_directories(folder, error);
+    return folder;
+}
+
+std::string DemoHelper::getTimestamp(bool aMilliseconds)
+{
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &seconds);
+#else
+    localtime_r(&seconds, &local);
+#endif
+    char buffer[40];
+    std::strftime(buffer, sizeof(buffer), "%Y-%m-%d_%H-%M-%S", &local);
+    std::string stamp = buffer;
+    if (aMilliseconds)
+    {
+        char milliseconds[8];
+        snprintf(milliseconds, sizeof(milliseconds), "-%03d", int(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000));
+        stamp += milliseconds;
+    }
+    return stamp;
 }
 
 std::vector<std::string> DemoHelper::listTestCaseFiles(const std::string& folder, bool withLightingLayout)

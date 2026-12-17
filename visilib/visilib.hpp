@@ -27,6 +27,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "shadow_discontinuity_monitor.h"
 #include "geometry_convex_polygon.h"
 #include "geometry_occluder_set.h"
+#include "helper_trace_log.h"
 
 #ifdef ENABLE_GMP
 #include <gmp.h>
@@ -211,10 +212,33 @@ inline VisibilityResult runExactQuery(GeometryOccluderSet* scene, const float* v
     return visibility;
 }
 
+/* The time since aStart, in seconds: the time of a traced call. */
+inline double getTraceSeconds(const std::chrono::steady_clock::time_point& aStart)
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - aStart).count();
+}
+
+/* The enlarged receiver of computeShadowReceiver, not traced: computeShadowDiscontinuities reads it too. */
+inline bool computeShadowReceiverUntraced(GeometryOccluderSet* scene, const float* lightVertices, size_t numLightVertices,
+    const float* receiverVertices, size_t numReceiverVertices, std::vector<float>& receiver, const VisibilityExactQueryConfiguration& configuration);
+
 inline VisibilityResult visilib::computeVisibility(GeometryOccluderSet* scene, const float* vertices0, size_t numVertices0, const float* vertices1, size_t numVertices1,
     const VisibilityExactQueryConfiguration& configuration, VisibilityQueryResult& result)
 {
-    return runExactQuery(scene, vertices0, numVertices0, vertices1, numVertices1, configuration, result, nullptr);
+    // the Phase 2 of the result is traced with the query, and only then
+    result.setTrace(std::string(), 0);
+    if (!configuration.trace)
+    {
+        return runExactQuery(scene, vertices0, numVertices0, vertices1, numVertices1, configuration, result, nullptr);
+    }
+    const std::string path = HelperTraceLog::getPath(configuration);
+    const uint64_t id = HelperTraceLog::writeCall(configuration, "computeVisibility", scene, vertices0, numVertices0, vertices1, numVertices1);
+    const auto start = std::chrono::steady_clock::now();
+    const VisibilityResult visibility = runExactQuery(scene, vertices0, numVertices0, vertices1, numVertices1, configuration, result, nullptr);
+    HelperTraceLog::writeResult(path, id, "computeVisibility", &visibility, getTraceSeconds(start),
+        std::string(",\"complete\":") + HelperTraceLog::writeBool(result.isComplete()));
+    result.setTrace(path, id);
+    return visibility;
 }
 
 inline VisibilityResult visilib::areVisible(GeometryOccluderSet* scene, const float* vertices0, size_t numVertices0, const float* vertices1, size_t numVertices1,
@@ -231,7 +255,15 @@ inline VisibilityResult visilib::areVisible(GeometryOccluderSet* scene, const fl
     myConfiguration.shadowMonitor = nullptr;
     VisibilityQueryResult result;
     result.attachDebugger(debugger);
-    return runExactQuery(scene, vertices0, numVertices0, vertices1, numVertices1, myConfiguration, result, nullptr);
+    if (!configuration.trace)
+    {
+        return runExactQuery(scene, vertices0, numVertices0, vertices1, numVertices1, myConfiguration, result, nullptr);
+    }
+    const uint64_t id = HelperTraceLog::writeCall(configuration, "areVisible", scene, vertices0, numVertices0, vertices1, numVertices1);
+    const auto start = std::chrono::steady_clock::now();
+    const VisibilityResult visibility = runExactQuery(scene, vertices0, numVertices0, vertices1, numVertices1, myConfiguration, result, nullptr);
+    HelperTraceLog::writeResult(HelperTraceLog::getPath(configuration), id, "areVisible", &visibility, getTraceSeconds(start));
+    return visibility;
 }
 
 inline VisibilityResult visilib::computeShadowDiscontinuities(GeometryOccluderSet* scene, const float* lightVertices, size_t numLightVertices,
@@ -256,15 +288,39 @@ inline VisibilityResult visilib::computeShadowDiscontinuities(GeometryOccluderSe
     }
     VisibilityQueryResult result;
     result.attachDebugger(debugger);
+    const uint64_t id = configuration.trace
+        ? HelperTraceLog::writeCall(configuration, "computeShadowDiscontinuities", scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices) : 0;
+    const auto start = std::chrono::steady_clock::now();
     std::vector<float> receiver;
-    if (computeShadowReceiver(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, receiver, configuration))
+    const bool enlarged = computeShadowReceiverUntraced(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, receiver, configuration);
+    const VisibilityResult visibility = enlarged
+        ? runExactQuery(scene, lightVertices, numLightVertices, &receiver[0], receiver.size() / 3, shadowConfiguration, result, &arcs)
+        : runExactQuery(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, shadowConfiguration, result, &arcs);
+    if (configuration.trace)
     {
-        return runExactQuery(scene, lightVertices, numLightVertices, &receiver[0], receiver.size() / 3, shadowConfiguration, result, &arcs);
+        HelperTraceLog::writeResult(HelperTraceLog::getPath(configuration), id, "computeShadowDiscontinuities", &visibility, getTraceSeconds(start),
+            ",\"arcs\":" + std::to_string(arcs.size()) + ",\"enlarged\":" + HelperTraceLog::writeBool(enlarged)
+            + ",\"receiver\":" + HelperTraceLog::writeFloats(receiver.data(), receiver.size()));
     }
-    return runExactQuery(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, shadowConfiguration, result, &arcs);
+    return visibility;
 }
 
 inline bool visilib::computeShadowReceiver(GeometryOccluderSet* scene, const float* lightVertices, size_t numLightVertices,
+    const float* receiverVertices, size_t numReceiverVertices, std::vector<float>& receiver, const VisibilityExactQueryConfiguration& configuration)
+{
+    if (!configuration.trace)
+    {
+        return computeShadowReceiverUntraced(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, receiver, configuration);
+    }
+    const uint64_t id = HelperTraceLog::writeCall(configuration, "computeShadowReceiver", scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices);
+    const auto start = std::chrono::steady_clock::now();
+    const bool enlarged = computeShadowReceiverUntraced(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, receiver, configuration);
+    HelperTraceLog::writeResult(HelperTraceLog::getPath(configuration), id, "computeShadowReceiver", nullptr, getTraceSeconds(start),
+        std::string(",\"enlarged\":") + HelperTraceLog::writeBool(enlarged) + ",\"receiver\":" + HelperTraceLog::writeFloats(receiver.data(), receiver.size()));
+    return enlarged;
+}
+
+inline bool computeShadowReceiverUntraced(GeometryOccluderSet* scene, const float* lightVertices, size_t numLightVertices,
     const float* receiverVertices, size_t numReceiverVertices, std::vector<float>& receiver, const VisibilityExactQueryConfiguration& configuration)
 {
     receiver.clear();

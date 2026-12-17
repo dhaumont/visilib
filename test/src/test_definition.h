@@ -54,6 +54,7 @@ bool ShadowDiscontinuityTest(std::string&);
 bool SceneBakeTest(std::string&);
 bool CreateAssets(std::string&);
 bool ImageFileTest(std::string&);
+bool TraceLogTest(std::string&);
 
 void selectSolverTestVariants(const std::string& idList);
 

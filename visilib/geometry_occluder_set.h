@@ -71,6 +71,12 @@ namespace visilib
             return mOccluders.size();
         }
 
+        /** @brief The mesh of an occluder, as the caller gave it*/
+        const GeometryDiscreteMeshDescription* getOccluder(size_t geometryId) const
+        {
+            return mOccluders[geometryId];
+        }
+
         /** @brief Return the list of connected faces of a mesh
 
         @param scene: the scene containing the triangle mesh

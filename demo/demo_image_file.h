@@ -44,9 +44,6 @@ namespace visilibDemo
         /* The folder of the exported pictures: demo/pictures, next to the data folder. */
         static std::string picturesFolder();
 
-        /* The current local time, as the files of one export share it: YYYY-MM-DD_HH-MM-SS. */
-        static std::string getTimestamp();
-
         /* <pictures folder>/<aStamp>_<aSuffix>.png; the folder is created when it does not exist. */
         static std::string getPicturePath(const std::string& aStamp, const std::string& aSuffix);
     };

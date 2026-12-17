@@ -28,6 +28,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "visibility_light_geometry.h"
 #include "visibility_split_tree.h"
 #include "visilib.h"
+#include "helper_trace_log.h"
 
 namespace visilib
 {
@@ -113,11 +114,13 @@ namespace visilib
         {
             aVisiblePercentage = 0.0;
             anUndecidedPercentage = 0.0;
-            if (!mComplete || mCellComplex == nullptr)
+            const bool ok = mComplete && mCellComplex != nullptr && mCellComplex->computeFormFactor(aVisiblePercentage, anUndecidedPercentage);
+            if (mTraceId != 0)
             {
-                return false;
+                HelperTraceLog::writePhase2(mTraceFile, mTraceId, "VisibilityQueryResult::computeFormFactor", ok,
+                    ",\"visible\":" + HelperTraceLog::writeDouble(aVisiblePercentage) + ",\"undecided\":" + HelperTraceLog::writeDouble(anUndecidedPercentage));
             }
-            return mCellComplex->computeFormFactor(aVisiblePercentage, anUndecidedPercentage);
+            return ok;
         }
 
         /** @brief Phase 2: the shadow discontinuities on the receiver, one arc per maximal free range of each event of the
@@ -127,11 +130,13 @@ namespace visilib
         bool computeShadowDiscontinuities(std::vector<ShadowDiscontinuityArc>& someArcs) const
         {
             someArcs.clear();
-            if (mCellComplex == nullptr || !mCellComplex->computeShadowDiscontinuities(someArcs))
+            const bool ok = mCellComplex != nullptr && mCellComplex->computeShadowDiscontinuities(someArcs) && mComplete;
+            if (mTraceId != 0)
             {
-                return false;
+                HelperTraceLog::writePhase2(mTraceFile, mTraceId, "VisibilityQueryResult::computeShadowDiscontinuities", ok,
+                    ",\"arcs\":" + std::to_string(someArcs.size()));
             }
-            return mComplete;
+            return ok;
         }
 
         /** @brief Draw the arcs in the debugger, as polylines sampled along their family, the arcs that bound the umbra
@@ -205,6 +210,13 @@ namespace visilib
         }
         void setLight(const VisibilityLightGeometry& aLight) { mLight = aLight; }
         void setCellComplex(VisibilityCellComplex* aCellComplex) { mCellComplex.reset(aCellComplex); }
+        /** @brief The trace the Phase 2 calls are logged to, with the id of the call of the query (0: none; see
+        VisibilityExactQueryConfiguration::trace).*/
+        void setTrace(const std::string& aFile, uint64_t anId)
+        {
+            mTraceFile = aFile;
+            mTraceId = anId;
+        }
         /** @brief Start a split tree, owned by the result (see getSplitTree).*/
         VisibilitySplitTree* createSplitTree()
         {
@@ -222,5 +234,7 @@ namespace visilib
         std::unique_ptr<HelperVisualDebugger> mOwnedDebugger;
         HelperVisualDebugger* mDebugger = nullptr;
         HelperTimeout mTimeout;
+        std::string mTraceFile;
+        uint64_t mTraceId = 0;
     };
 }

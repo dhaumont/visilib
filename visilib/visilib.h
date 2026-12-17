@@ -21,6 +21,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <sys/types.h>
+#include <string>
 #include <vector>
 #include "geometry_mesh_description.h"
 #include "geometry_occluder_set.h"
@@ -125,8 +126,10 @@ namespace visilib
             shadowMonitor = nullptr;
             splitTree = nullptr;
             postProcessing = NO_POST_PROCESSING;
+            trace = false;
         }
 
+        /* A field added to the configuration is copied here, and written in the trace (HelperTraceLog::writeConfiguration). */
         VisibilityExactQueryConfiguration(const VisibilityExactQueryConfiguration& other)
         {
             silhouetteOptimization = other.silhouetteOptimization;
@@ -162,6 +165,8 @@ namespace visilib
             shadowMonitor = other.shadowMonitor;
             splitTree = other.splitTree;
             postProcessing = other.postProcessing;
+            trace = other.trace;
+            traceFile = other.traceFile;
         }
 
         /** @brief The post-processings a query can be asked for (Phase 2, see VisibilityQueryResult): each one makes the
@@ -233,6 +238,8 @@ namespace visilib
         size_t largeOccluderMaximumCount;                 /**< @brief The most large occluders taken*/
         VisibilitySplitTree* splitTree;                   /**< @brief Deprecated, see postProcessing (LIGHTING) and VisibilityQueryResult::getSplitTree: a copy of the tree of the result is written there at the end. Both exact solvers, without early stop: the history of the splits of the query is written there, each leaf with its verdict, to light any point of the receiver afterwards (see VisibilitySplitTree); the caller keeps it alive during the query. Nothing is recorded when null (the default)*/
         ShadowDiscontinuityMonitor* shadowMonitor;        /**< @brief computeShadowDiscontinuities: a view of the discontinuities, whose traces another thread may read while the query runs (see ShadowDiscontinuityMonitor); the caller keeps it alive during the query*/
+        bool trace;                                       /**< @brief Debug trace: every call to the library made with this configuration (areVisible, computeVisibility, computeShadowDiscontinuities, computeShadowReceiver, and the Phase 2 of its result) is logged to traceFile, with its parameters, a summary of the occluders and every field of the configuration (see HelperTraceLog). Off by default*/
+        std::string traceFile;                            /**< @brief The trace: a JSON-lines file the records are appended to (empty: visilib_trace.jsonl in the working directory); the caller picks one per bake, or per run*/
     };
 
 

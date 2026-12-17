@@ -301,6 +301,7 @@ namespace visilibDemo
             if (mDemoConfiguration.isSourceSwapped())
                 std::swap(mJob.v0, mJob.v1);
             mJob.config = makeQueryConfiguration();
+            startTrace(mJob.config, "query");
             // Monte Carlo samples the visibility of the light: the shadow arcs are only traced by the exact search
             const bool exactShadow = mDemoConfiguration.isShadowDiscontinuity() && !mDemoConfiguration.monteCarlo;
             mJob.shadowDiscontinuities = exactShadow && mDemoConfiguration.shadowArcs;
@@ -545,7 +546,20 @@ namespace visilibDemo
             DemoSceneBaker::Job job;
             if (!prepareBake(true, aDiscard, job))
                 return;
+            startTrace(job.config, "bake");
             mBaker.start(mBake, job);
+        }
+
+        /* With the trace option, the calls to the library made with aConfig go to a new file of the traces folder,
+        named from the time and aKind (bake, or query: one per Compute). makeQueryConfiguration leaves the trace off:
+        only a Compute or a bake starts one, not the queries of the display, nor the hash of a bake. */
+        void startTrace(VisibilityExactQueryConfiguration& aConfig, const char* aKind) const
+        {
+            if (!mDemoConfiguration.trace)
+                return;
+            aConfig.trace = true;
+            aConfig.traceFile = DemoHelper::traceFolder() + "/" + DemoHelper::getTimestamp(true) + "_" + aKind + ".jsonl";
+            std::cout << "trace: " << aConfig.traceFile << std::endl;
         }
 
         /* The bake in progress, its counts, and what its file said. */
@@ -2292,6 +2306,10 @@ namespace visilibDemo
                 forceDisplay = true;
             }
 #endif
+            ImGui::Checkbox("Trace library calls", &c.trace);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Each Compute and each Bake logs every call to visilib, with its settings, to a new file of %s",
+                    DemoHelper::traceFolder().c_str());
             ImGui::Unindent();
         }
 
@@ -2573,7 +2591,7 @@ namespace visilibDemo
                 if (ImGui::Button("Export images"))
                 {
                     // one time for the files of the export: they pair up
-                    mExportStamp = DemoImageFile::getTimestamp();
+                    mExportStamp = DemoHelper::getTimestamp();
                     mExportRequested = true;
                     glutPostRedisplay();
                 }
