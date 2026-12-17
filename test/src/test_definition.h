@@ -53,6 +53,7 @@ bool SolverPrecisionTests(std::string&);
 bool ShadowDiscontinuityTest(std::string&);
 bool SceneBakeTest(std::string&);
 bool CreateAssets(std::string&);
+bool ImageFileTest(std::string&);
 
 void selectSolverTestVariants(const std::string& idList);
 

@@ -64,6 +64,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "demo_viewer_glut.h"
 #include "demo_debug_visualisation_gl.h"
 #include "demo_helper.h"
+#include "demo_image_file.h"
 #include "demo_raytracer.h"
 #include "demo_scene_receivers.h"
 #include "demo_bake_file.h"
@@ -811,8 +812,7 @@ namespace visilibDemo
             if (!mImageDirty || mRenderer == nullptr || isRendering() || mRenderer->getWidth() <= 0)
                 return;
             mImageDirty = false;
-            std::vector<unsigned char> rgba;
-            mRenderer->compose(DemoRayTracer::Shading(mDemoConfiguration.display.softShadowShading), rgba);
+            mRenderer->compose(DemoRayTracer::Shading(mDemoConfiguration.display.softShadowShading), mImageRgba);
 #ifdef USE_GLUT
             if (mImageTexture == 0)
                 glGenTextures(1, &mImageTexture);
@@ -821,7 +821,7 @@ namespace visilibDemo
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
             glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mRenderer->getWidth(), mRenderer->getHeight(), 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mRenderer->getWidth(), mRenderer->getHeight(), 0, GL_RGBA, GL_UNSIGNED_BYTE, mImageRgba.data());
             glBindTexture(GL_TEXTURE_2D, 0);
 #endif
             mImageWidth = mRenderer->getWidth();
@@ -2344,6 +2344,7 @@ namespace visilibDemo
         {
             updateRenderImage();
             drawViewOverlay();
+            drawExportButton();
            if (show_demo_window)
             {
                 ImGui::ShowDemoWindow(&show_demo_window);
@@ -2494,7 +2495,76 @@ namespace visilibDemo
             DemoDebugVisualisationGl::display(getDebugger(), *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces);
             if (mDemoConfiguration.isSceneRendering())
                 drawBakeOverlay();
+            if (mExportRequested)
+                exportViews();
             drawImagePane();
+        }
+
+        /* The export of the views, asked by the button: the interactive view as it was just drawn (the back buffer,
+        before ImGui draws over it: the scene alone), and the ray-traced image at its own resolution, each into a PNG
+        of the pictures folder named from the time of the click. */
+        void exportViews()
+        {
+            mExportRequested = false;
+            mExportStatus.clear();
+#ifdef USE_GLUT
+            int windowWidth, windowHeight;
+            getWindowSize(windowWidth, windowHeight);
+            const int width = isSplitView() ? std::max(1, getSplitX() - cBorderHalfWidth) : windowWidth;
+            std::vector<unsigned char> bottomUp(size_t(width) * windowHeight * 3);
+            glReadBuffer(GL_BACK);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadPixels(0, 0, width, windowHeight, GL_RGB, GL_UNSIGNED_BYTE, bottomUp.data());
+            // GL reads the bottom row first, PNG writes the top one first
+            const size_t rowSize = size_t(width) * 3;
+            std::vector<unsigned char> pixels(bottomUp.size());
+            for (int y = 0; y < windowHeight; y++)
+                std::copy(bottomUp.begin() + (windowHeight - 1 - y) * rowSize, bottomUp.begin() + (windowHeight - y) * rowSize, pixels.begin() + y * rowSize);
+            writePicture("3d", width, windowHeight, 3, pixels);
+#endif
+            if (isSplitView() && mImageWidth > 0 && !mImageRgba.empty() && mDemoConfiguration.display.rayTracing != DemoDisplayOptions::RAY_TRACING_OFF)
+                writePicture("raytraced", mImageWidth, mImageHeight, 4, mImageRgba);
+            else
+                mExportStatus += "no ray-traced image\n";
+            mExportStatusTime = std::chrono::steady_clock::now();
+        }
+
+        void writePicture(const std::string& aSuffix, int aWidth, int aHeight, int aChannels, const std::vector<unsigned char>& aPixels)
+        {
+            const std::string path = DemoImageFile::getPicturePath(mExportStamp, aSuffix);
+            const bool written = DemoImageFile::writePng(path, aWidth, aHeight, aChannels, aPixels);
+            const std::string line = (written ? "saved " : "cannot write ") + path;
+            std::cout << line << std::endl;
+            mExportStatus += line + "\n";
+        }
+
+        /* The button of the export, at the bottom right corner of the window, over the views; the files of the last
+        export are listed beside it for a few seconds. */
+        void drawExportButton()
+        {
+            const ImGuiIO& io = ImGui::GetIO();
+            ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 8.0f, io.DisplaySize.y - 8.0f), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+            const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove
+                | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+            if (ImGui::Begin("##export", nullptr, flags))
+            {
+                const bool recent = !mExportStatus.empty() && std::chrono::steady_clock::now() - mExportStatusTime < std::chrono::seconds(4);
+                if (recent)
+                {
+                    ImGui::TextUnformatted(mExportStatus.c_str());
+                    ImGui::SameLine();
+                }
+                if (ImGui::Button("Export images"))
+                {
+                    // one time for the files of the export: they pair up
+                    mExportStamp = DemoImageFile::getTimestamp();
+                    mExportRequested = true;
+                    glutPostRedisplay();
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Save the views as PNG files in %s", DemoImageFile::picturesFolder().c_str());
+            }
+            ImGui::End();
         }
 
         /* The scene rendering mode: the receivers over the scene, by what the bake found (green: a tree, blue: unlit,
@@ -2776,6 +2846,11 @@ namespace visilibDemo
         std::chrono::steady_clock::time_point mRenderStart;
         GLuint mImageTexture = 0;             // the image, composed in the current shading
         int mImageWidth = 0, mImageHeight = 0; // the size of the texture
+        std::vector<unsigned char> mImageRgba; // the image of the texture, its rows top first
+        bool mExportRequested = false;        // the views are saved at the next frame, after the scene is drawn
+        std::string mExportStamp;             // the time of the export, in the names of its files
+        std::string mExportStatus;            // the files the last export wrote
+        std::chrono::steady_clock::time_point mExportStatusTime; // when it wrote them
         bool mImageDirty = false;             // the texture is to be composed again
         bool mRenderRequested = false;        // the image is to be traced again (see serveRenderRequest)
         float mSplit = 0.5f;                  // the split view: the share of the window width of the interactive view

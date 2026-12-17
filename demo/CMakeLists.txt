@@ -23,6 +23,8 @@ set(Src
    demo_helper.cpp
    demo_occluders_scene.h
    demo_occluders_scene.cpp
+   demo_image_file.h
+   demo_image_file.cpp
    demo_main.cpp
    demo_ray_caster.h
    demo_ray_caster.cpp
