@@ -113,6 +113,11 @@ namespace visilibDemo
         void setShadows(bool aShadows) { mShadows = aShadows; }
         bool getShadows() const { return mShadows; }
 
+        /* Backface culling (scene mode): a view ray meeting the back of a triangle (its winding clockwise as seen from
+        the eye) goes through it, to the surface behind. The shadow rays still meet both sides. Off by default. */
+        void setBackfaceCulling(bool aCulling) { mBackfaceCulling = aCulling; }
+        bool getBackfaceCulling() const { return mBackfaceCulling; }
+
         /* Supersampling: aSide x aSide view rays per pixel, on a regular grid of the pixel, averaged. */
         void setSupersampling(int aSide) { mSupersampling = std::max(1, aSide); }
 
@@ -187,10 +192,17 @@ namespace visilibDemo
             DemoRayBatch shadowRays;
             std::vector<size_t> shadowViews;
             std::vector<double> shadowWeights;
+            DemoRayBatch passRays;              /* backface culling: the view rays cast again beyond a back face */
+            std::vector<size_t> passing, passingNext;
         };
 
         /* The tile of pixels [x0, x1) x [y0, y1): the view rays, cast, their shadow rays, cast, then the pixels. */
         void traceTile(const Camera& aCamera, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays);
+        /* The view rays of the tile cast: the closest triangle of each in its hits (-1 for none) and its t in its ends
+        (the end given, for none), checked in double; with backface culling, the first front face. */
+        void castViewRays(Tile& aTile) const;
+        /* Whether a ray of aDirection meets the back of triangle aHit. */
+        bool isBackFace(int aHit, const visilib::MathVector3d& aDirection) const;
         /* The receiver polygon along a view ray (its t, negative when it misses it), tested before the triangles. */
         double hitReceiver(const visilib::MathVector3d& anOrigin, const visilib::MathVector3d& aDirection) const;
         /* What the view ray of direction aUnit meets at aPoint (aHit: the triangle, -2 the receiver): the sample, or,
@@ -220,6 +232,7 @@ namespace visilibDemo
         std::vector<int> mTrianglePatches;                        /* the patch of each triangle */
         int mGroundPatch = -1;
         bool mShadows = true;                                     /* see setShadows */
+        bool mBackfaceCulling = false;                            /* see setBackfaceCulling */
         bool mLightGeometry = true;                               /* scene mode: the triangles are lit too (else only the ground; the triangles get the flat shading) */
         double mOffset = 0.0;                                     /* scene mode, Monte Carlo: the shadow rays leave the surface this far */
         int mSupersampling = 1;

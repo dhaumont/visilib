@@ -180,6 +180,10 @@ namespace visilibDemo
         int sceneExtract = EXTRACT_SHADOW;
         bool extractsShadow() const { return sceneExtract != EXTRACT_DISCONTINUITY; }
         bool extractsDiscontinuities() const { return sceneExtract != EXTRACT_SHADOW; }
+        /* Backface culling: only the front side of each receiver (along its normal, the winding of its triangles) is
+        baked and shown, in the 3D view and in the ray-traced image. Not part of the case name: the same bake file holds
+        both sides, the back sides baked once the culling is off. */
+        bool sceneBackfaceCulling = true;
         double sceneMaxSeconds = 0.0;
         int sceneThreads = 0;   /* the worker threads of the bake (0: one per core); not part of the case name (the trees do not depend on it) */
 

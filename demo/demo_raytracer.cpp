@@ -396,6 +396,84 @@ namespace visilibDemo
         }
     }
 
+    bool DemoRayTracer::isBackFace(int aHit, const MathVector3d& aDirection) const
+    {
+        const MathVector3d& a = mTriangles[3 * size_t(aHit)];
+        return MathVector3d::cross(mTriangles[3 * size_t(aHit) + 1] - a, mTriangles[3 * size_t(aHit) + 2] - a).dot(aDirection) > 0.0;
+    }
+
+    void DemoRayTracer::castViewRays(Tile& aTile) const
+    {
+        DemoRayBatch& rays = aTile.viewRays;
+        /* The closest triangle of a ray of aBatch, which runs along view ray r from its t aStart: the float cast of
+        Embree reaches beyond the end (see DemoRayCaster), the triangle hides the end only when it is in front of it by
+        more than the margin of the BVH, in double, as the BVH decides. */
+        auto resolve = [this, &rays, &aTile](const DemoRayBatch& aBatch, size_t k, size_t r, double aStart)
+        {
+            const double end = aTile.groundEnds[r] >= 0.0 ? aTile.groundEnds[r] : 1.0;
+            int hit = aBatch.hits[k];
+            double t = hit >= 0 ? aBatch.ends[k] : end - aStart;
+            if (hit >= 0 && mCaster.isEmbree())
+            {
+                const double h = DemoRayCaster::hitTriangle(aBatch.origins[k], aBatch.directions[k], mTriangles[3 * hit], mTriangles[3 * hit + 1], mTriangles[3 * hit + 2]);
+                if (h > cEpsilon && h < end - aStart - cEpsilon)
+                    t = h;
+                else
+                    hit = -1;
+            }
+            rays.hits[r] = hit;
+            rays.ends[r] = hit >= 0 ? aStart + t : end;
+        };
+        mCaster.castClosest(rays);
+        for (size_t r = 0; r < rays.size(); r++)
+            resolve(rays, r, r, 0.0);
+        if (!mBackfaceCulling)
+            return;
+
+        /* Backface culling: the rays on a back face cast again from just beyond it, until each meets a front face, or
+        nothing before its end (given up after a number of back faces in a row, as if it met none). */
+        const int cMaximumPasses = 32;
+        const double cPass = 1e-7;   // the step beyond the back face, in the t of the ray (the near plane to the far one)
+        aTile.passing.clear();
+        for (size_t r = 0; r < rays.size(); r++)
+            if (rays.hits[r] >= 0 && isBackFace(rays.hits[r], rays.directions[r]))
+                aTile.passing.push_back(r);
+        for (int pass = 0; pass < cMaximumPasses && !aTile.passing.empty(); pass++)
+        {
+            aTile.passRays.clear();
+            aTile.passingNext.clear();
+            std::vector<double> starts(aTile.passing.size());
+            for (size_t k = 0; k < aTile.passing.size(); k++)
+            {
+                const size_t r = aTile.passing[k];
+                const double end = aTile.groundEnds[r] >= 0.0 ? aTile.groundEnds[r] : 1.0;
+                starts[k] = rays.ends[r] + cPass;
+                aTile.passRays.add(rays.origins[r] + rays.directions[r] * starts[k], rays.directions[r], std::max(0.0, end - starts[k]));
+            }
+            mCaster.castClosest(aTile.passRays);
+            for (size_t k = 0; k < aTile.passing.size(); k++)
+            {
+                const size_t r = aTile.passing[k];
+                if (aTile.passRays.ends[k] <= 0.0)
+                {
+                    // the back face lies on the end: nothing in between
+                    rays.hits[r] = -1;
+                    rays.ends[r] = aTile.groundEnds[r] >= 0.0 ? aTile.groundEnds[r] : 1.0;
+                    continue;
+                }
+                resolve(aTile.passRays, k, r, starts[k]);
+                if (rays.hits[r] >= 0 && isBackFace(rays.hits[r], rays.directions[r]))
+                    aTile.passingNext.push_back(r);
+            }
+            aTile.passing.swap(aTile.passingNext);
+        }
+        for (size_t r : aTile.passing)
+        {
+            rays.hits[r] = -1;
+            rays.ends[r] = aTile.groundEnds[r] >= 0.0 ? aTile.groundEnds[r] : 1.0;
+        }
+    }
+
     void DemoRayTracer::traceTile(const Camera& aCamera, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays)
     {
         aTile.viewRays.clear();
@@ -449,7 +527,7 @@ namespace visilibDemo
         }
 
         // 2. the view rays cast together, then what each meets
-        mCaster.castClosest(aTile.viewRays);
+        castViewRays(aTile);
         for (size_t s = 0; s < aTile.samples.size(); s++)
         {
             const int r = rays[s];
@@ -459,21 +537,7 @@ namespace visilibDemo
             const double ground = aTile.groundEnds[size_t(r)];
             const MathVector3d& origin = aTile.viewRays.origins[size_t(r)];
             const MathVector3d& direction = aTile.viewRays.directions[size_t(r)];
-            double t = aTile.viewRays.ends[size_t(r)];
-            if (hit >= 0 && mCaster.isEmbree())
-            {
-                /* The float cast reaches beyond the receiver (see DemoRayCaster): the triangle hides it only when it is
-                in front of it by more than the margin of the BVH, in double, as the BVH decides. */
-                const double end = ground >= 0.0 ? ground : 1.0;
-                const double h = DemoRayCaster::hitTriangle(origin, direction, mTriangles[3 * hit], mTriangles[3 * hit + 1], mTriangles[3 * hit + 2]);
-                if (h > cEpsilon && h < end - cEpsilon)
-                    t = h;
-                else
-                {
-                    hit = -1;
-                    t = end;
-                }
-            }
+            const double t = aTile.viewRays.ends[size_t(r)];
             if (hit < 0 && ground < 0.0)
                 continue;
             if (hit < 0)

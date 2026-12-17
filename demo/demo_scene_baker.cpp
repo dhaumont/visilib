@@ -389,7 +389,7 @@ namespace visilibDemo
             const std::vector<MathVector3d>& polygon = patches[p].polygon;
             for (size_t i = 1; i + 1 < polygon.size(); i++)
                 areas[p] += 0.5 * MathVector3d::cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]).getNorm();
-            for (size_t side = 0; side < DemoBakedScene::SIDE_COUNT; side++)
+            for (size_t side = 0; side < (mJob.frontOnly ? size_t(1) : DemoBakedScene::SIDE_COUNT); side++)
             {
                 const DemoBakeStatus status = mScene->getEntry(light, p, side).status;
                 if (status == DemoBakeStatus::PENDING || (mJob.retryFailed && (status == DemoBakeStatus::TIMED_OUT || status == DemoBakeStatus::FAILED)))

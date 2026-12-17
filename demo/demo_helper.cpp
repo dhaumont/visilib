@@ -533,6 +533,7 @@ void DemoConfiguration::resetSection(Section section)
         sceneGrouping = d.sceneGrouping;
         sceneReceivers = d.sceneReceivers;
         sceneExtract = d.sceneExtract;
+        sceneBackfaceCulling = d.sceneBackfaceCulling;
         sceneMaxSeconds = d.sceneMaxSeconds;
         sceneThreads = d.sceneThreads;
         break;
@@ -856,7 +857,7 @@ std::string DemoConfiguration::jsonString() const
     root["occluderHeight"] = asJsonNumber(occluderHeight);
     root["enlargedReceiver"] = enlargedReceiver;
     root["shadowArcs"] = shadowArcs;
-    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "receivers", sceneReceivers }, { "extract", sceneExtract }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
+    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "receivers", sceneReceivers }, { "extract", sceneExtract }, { "backfaceCulling", sceneBackfaceCulling }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
 
     root["monteCarlo"] = monteCarlo;
     root["minimumApertureEnabled"] = minimumApertureEnabled;
@@ -1170,6 +1171,8 @@ void DemoConfiguration::readConfig(const std::string& filename)
         sceneReceivers = std::max(0, std::min(int(SCENE_RECEIVERS_COUNT) - 1, sceneReceivers));
         readNumber(scene, "extract", sceneExtract);
         sceneExtract = std::max(0, std::min(int(SCENE_EXTRACT_COUNT) - 1, sceneExtract));
+        sceneBackfaceCulling = true;
+        readBool(scene, "backfaceCulling", sceneBackfaceCulling);
         readNumber(scene, "maxSeconds", sceneMaxSeconds);
         sceneMaxSeconds = std::max(0.0, sceneMaxSeconds);
         readNumber(scene, "threads", sceneThreads);

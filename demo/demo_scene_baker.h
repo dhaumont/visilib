@@ -71,6 +71,7 @@ namespace visilibDemo
             std::shared_ptr<const DemoSceneTriangles> triangles; /* the scene triangles, in the order of the patches */
             double maximumSeconds = 0.0;                        /* the budget per receiver, 0 for none */
             bool retryFailed = false;                           /* query again the patches TIMED_OUT or FAILED */
+            bool frontOnly = false;                             /* backface culling: the FRONT sides alone, the BACK ones left PENDING */
             size_t maximumRecords = 0;                          /* stop once this many records are written (0: all), as a stop would */
             size_t threads = 0;                                 /* the worker threads (0: one per core) */
         };

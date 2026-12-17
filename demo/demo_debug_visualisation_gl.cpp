@@ -383,7 +383,7 @@ void DemoDebugVisualisationGl::drawGridAndAxes(const visilib::HelperTriangleMesh
 #endif
 }
 
-size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const visilib::HelperTriangleMeshContainer & scene, const std::vector<float> & v0, const std::vector<float> & v1, VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<ShadowDiscontinuityTrace>& someTraces)
+size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const visilib::HelperTriangleMeshContainer & scene, const std::vector<float> & v0, const std::vector<float> & v1, VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<ShadowDiscontinuityTrace>& someTraces, bool aCullSceneBackFaces)
 {
 #ifdef USE_GLUT
 
@@ -425,6 +425,14 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
 
     if (options.scene)
     {
+        // the scene rendering mode with backface culling: the front side of the triangles alone (counterclockwise)
+        if (aCullSceneBackFaces)
+        {
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_BACK);
+            glFrontFace(GL_CCW);
+        }
+
         glLineWidth(2);
 
         glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
@@ -440,6 +448,8 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
         glColor3f(0.4f, 0.4f, 0.4f);
 
         DemoDebugVisualisationGl::drawScene(scene);
+
+        glDisable(GL_CULL_FACE);
     }
 
     switch (result)

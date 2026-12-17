@@ -93,7 +93,7 @@ namespace visilibDemo
         /* Bumped by every setEntry: whoever shows the bake reads it again when it changed. */
         size_t getRevision() const;
 
-        /* The counts of the sides of the patches (two per patch). */
+        /* The counts of the sides of the patches (two per patch, or their FRONT sides alone with aFrontOnly). */
         struct Counts
         {
             size_t total = 0, trees = 0, unlit = 0, timedOut = 0, failed = 0;
@@ -101,7 +101,7 @@ namespace visilibDemo
             size_t getDone() const { return trees + unlit + timedOut + failed; }
             double seconds = 0.0;   /* the sum of the query times */
         };
-        Counts getCounts(size_t aLight) const;
+        Counts getCounts(size_t aLight, bool aFrontOnly = false) const;
 
     private:
         std::vector<DemoReceiverPatch> mPatches;

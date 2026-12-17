@@ -505,6 +505,7 @@ namespace visilibDemo
             aJob.path = getBakePath();
             aJob.maximumSeconds = c.sceneMaxSeconds;
             aJob.retryFailed = mBakeRetryFailed;
+            aJob.frontOnly = c.sceneBackfaceCulling;
             aJob.threads = size_t(std::max(0, c.sceneThreads));
             aJob.triangles = std::make_shared<const DemoSceneTriangles>(triangles);
 
@@ -571,7 +572,7 @@ namespace visilibDemo
                 ImGui::TextDisabled("%s", mBakeMessage.empty() ? "bake: not loaded (Bake to start or resume, Compute to render)" : mBakeMessage.c_str());
                 return;
             }
-            const DemoBakedScene::Counts counts = mBake->getCounts(0);
+            const DemoBakedScene::Counts counts = mBake->getCounts(0, mDemoConfiguration.sceneBackfaceCulling);
             if (mBaker.isRunning())
             {
                 char text[200];
@@ -657,6 +658,16 @@ namespace visilibDemo
                 DemoSceneBaker::Job job;
                 prepareBake(false, false, job);
             }
+            /* Backface culling: the FRONT side of each receiver alone is baked and shown. The bake file is the same: once
+            the culling is off, a bake resumes it with the BACK sides. */
+            if (ImGui::Checkbox("Backface culling", &c.sceneBackfaceCulling))
+            {
+                forceDisplay = true;
+                requestRender();
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Only the front side of each receiver (the winding of its triangles) is baked and shown,\n"
+                                  "in the 3D view and in the ray-traced image. Off, a bake adds the back sides to the same file.");
             if (ImGui::InputDouble("Max seconds per receiver", &c.sceneMaxSeconds, 1.0, 10.0, "%.1f"))
                 c.sceneMaxSeconds = std::max(0.0, c.sceneMaxSeconds);
             ImGui::SameLine();
@@ -752,6 +763,7 @@ namespace visilibDemo
             mRenderer->setTriangles(std::move(triangles));
             mRenderer->setSupersampling(std::max(1, std::min(8, mDemoConfiguration.display.softShadowSupersampling)));
             mRenderer->setShadows(shadows);
+            mRenderer->setBackfaceCulling(scene && mDemoConfiguration.sceneBackfaceCulling);
             if (scene)
             {
                 // the ground as baked (enlarged when the bake enlarged it), Monte Carlo included when a bake of these
@@ -1153,7 +1165,7 @@ namespace visilibDemo
             if (mBaker.poll())
             {
                 const std::string error = mBaker.getError();
-                const DemoBakedScene::Counts counts = mBake != nullptr ? mBake->getCounts(0) : DemoBakedScene::Counts();
+                const DemoBakedScene::Counts counts = mBake != nullptr ? mBake->getCounts(0, mDemoConfiguration.sceneBackfaceCulling) : DemoBakedScene::Counts();
                 std::cout << "Bake: " << counts.getDone() << " of " << counts.total << " receivers" << (error.empty() ? "" : ", ") << error << std::endl;
                 if (!error.empty())
                     mBakeMessage = error;
@@ -2537,7 +2549,8 @@ namespace visilibDemo
 #endif
             // the worker adds to the debug data as it goes: it is read under its lock
             std::lock_guard<std::mutex> myLock(getDebugger()->getMutex());
-            DemoDebugVisualisationGl::display(getDebugger(), *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces);
+            DemoDebugVisualisationGl::display(getDebugger(), *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces,
+                mDemoConfiguration.isSceneRendering() && mDemoConfiguration.sceneBackfaceCulling);
             if (mDemoConfiguration.isSceneRendering())
                 drawBakeOverlay();
             if (mExportRequested)
@@ -2633,11 +2646,15 @@ namespace visilibDemo
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(-1.0f, -2.0f);
             glDepthMask(GL_FALSE);
+            // backface culling: the front side alone, its polygon wound counterclockwise around the patch normal
+            const bool culling = mDemoConfiguration.sceneBackfaceCulling;
+            glCullFace(GL_BACK);
+            glFrontFace(GL_CCW);
             for (size_t p = 0; p < patches.size(); p++)
             {
-                // the side most baked: a tree on either side shows as a tree
+                // the side most baked: a tree on either side shows as a tree (with the culling, the front side alone)
                 const DemoBakeStatus front = mBake->getEntry(0, p, DemoBakedScene::FRONT).status;
-                const DemoBakeStatus back = mBake->getEntry(0, p, DemoBakedScene::BACK).status;
+                const DemoBakeStatus back = culling ? front : mBake->getEntry(0, p, DemoBakedScene::BACK).status;
                 const DemoBakeStatus status = front == DemoBakeStatus::TREE || back == DemoBakeStatus::TREE ? DemoBakeStatus::TREE
                     : front == DemoBakeStatus::PENDING || back == DemoBakeStatus::PENDING ? DemoBakeStatus::PENDING
                     : front == DemoBakeStatus::UNLIT && back == DemoBakeStatus::UNLIT ? DemoBakeStatus::UNLIT : DemoBakeStatus::FAILED;
@@ -2651,9 +2668,14 @@ namespace visilibDemo
                     glColor4f(0.85f, 0.2f, 0.75f, 0.6f);
                 else
                     continue;
+                const bool ground = int(p) == mBake->getGroundPatch();
+                if (culling && !ground)
+                    glEnable(GL_CULL_FACE);
+                else
+                    glDisable(GL_CULL_FACE);
                 glBegin(GL_POLYGON);
                 // the ground as baked: enlarged when the bake enlarged it
-                for (const MathVector3d& v : int(p) == mBake->getGroundPatch() ? mBake->getGroundPolygon(0) : patches[p].polygon)
+                for (const MathVector3d& v : ground ? mBake->getGroundPolygon(0) : patches[p].polygon)
                     glVertex3d(v.x, v.y, v.z);
                 glEnd();
             }

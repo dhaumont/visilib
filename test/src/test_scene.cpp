@@ -161,11 +161,15 @@ namespace
         std::vector<DemoReceiverPatch> patches;
         DemoSceneBaker::Job job;
 
-        BakeScene(const std::string& aPath)
+        /* anOpenWall adds an open quad standing between the boxes, in the plane x = 0.5, its normal along x: the light
+        reaches both its sides. */
+        BakeScene(const std::string& aPath, bool anOpenWall = false)
         {
             container = new HelperTriangleMeshContainer();
             container->add(createSceneBox(0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f));
             container->add(createSceneBox(0.4f, 0.35f, 1.3f, 0.6f, 0.55f, 1.4f));
+            if (anOpenWall)
+                container->add(new HelperTriangleMesh({ 0.5f, 0.1f, 1.05f, 0.5f, 0.9f, 1.05f, 0.5f, 0.9f, 1.25f, 0.5f, 0.1f, 1.25f }, { 0, 1, 2, 0, 2, 3 }));
             triangles.build(*container);
             DemoPlanarPatchGrouping().build(triangles, patches);
             job.path = aPath;
@@ -432,6 +436,71 @@ namespace
         return true;
     }
 
+    /* Backface culling: a bake of the FRONT sides alone leaves the BACK sides PENDING in the file; resumed without the
+    culling, the same file gets the BACK sides, the FRONT ones kept as they were, and lights as a bake of both sides
+    in one go. */
+    bool checkBakeFrontOnly(std::string& errorMessage)
+    {
+        const std::string folder = (std::filesystem::temp_directory_path() / "visilib_scene_bake_test").string();
+        std::filesystem::create_directories(folder);
+        const std::string front = folder + "/front.vbake", both = folder + "/both.vbake";
+        std::filesystem::remove(front);
+        std::filesystem::remove(both);
+
+        BakeScene a(front, true);
+        DemoBakeFile::OpenResult opened;
+        std::shared_ptr<DemoBakedScene> scene = a.open(opened);
+        SCENE_CHECK(opened == DemoBakeFile::CREATED);
+        const size_t patches = scene->getPatches().size();
+        // the wall: lit on both sides
+        int wall = -1;
+        for (size_t p = 0; p < patches; p++)
+            if (std::fabs(scene->getPatches()[p].normal.x) > 0.999 && std::fabs(scene->getPatches()[p].polygon[0].x - 0.5) < 1e-6)
+                wall = int(p);
+        SCENE_CHECK(wall >= 0 && !scene->getPatches()[size_t(wall)].oneSided);
+
+        a.job.frontOnly = true;
+        a.bake(scene, 0);
+        DemoBakedScene::Counts frontCounts = scene->getCounts(0, true), allCounts = scene->getCounts(0);
+        std::cout << "    front only: " << frontCounts.getDone() << " / " << frontCounts.total << " front sides, " << allCounts.getDone() << " / " << allCounts.total
+                  << " sides" << std::endl;
+        SCENE_CHECK(frontCounts.total == patches && frontCounts.getDone() == patches && frontCounts.timedOut == 0 && frontCounts.failed == 0);
+        SCENE_CHECK(allCounts.total == 2 * patches && allCounts.getDone() == patches);
+        std::vector<DemoBakeEntry> fronts;
+        for (size_t p = 0; p < patches; p++)
+        {
+            fronts.push_back(scene->getEntry(0, p, DemoBakedScene::FRONT));
+            SCENE_CHECK(fronts.back().status != DemoBakeStatus::PENDING);
+            SCENE_CHECK(scene->getEntry(0, p, DemoBakedScene::BACK).status == DemoBakeStatus::PENDING);
+        }
+        SCENE_CHECK(fronts[size_t(wall)].status == DemoBakeStatus::TREE);
+
+        // the same file, its back sides still pending; a bake without the culling adds them
+        scene = a.open(opened);
+        SCENE_CHECK(opened == DemoBakeFile::RESUMED && scene->getCounts(0, true).getDone() == patches && scene->getCounts(0).getDone() == patches);
+        a.job.frontOnly = false;
+        a.bake(scene, 0);
+        allCounts = scene->getCounts(0);
+        SCENE_CHECK(allCounts.getDone() == 2 * patches && allCounts.timedOut == 0 && allCounts.failed == 0);
+        for (size_t p = 0; p < patches; p++)
+        {
+            const DemoBakeEntry entry = scene->getEntry(0, p, DemoBakedScene::FRONT);
+            // not queried again
+            SCENE_CHECK(entry.status == fronts[p].status && entry.seconds == fronts[p].seconds);
+        }
+        SCENE_CHECK(scene->getEntry(0, size_t(wall), DemoBakedScene::BACK).status == DemoBakeStatus::TREE);
+
+        // as both sides in one go
+        BakeScene b(both, true);
+        std::shared_ptr<DemoBakedScene> sceneBoth = b.open(opened);
+        SCENE_CHECK(opened == DemoBakeFile::CREATED);
+        b.bake(sceneBoth, 0);
+        SCENE_CHECK(sampleLighting(*scene, a.triangles) == sampleLighting(*sceneBoth, b.triangles));
+        std::filesystem::remove(front);
+        std::filesystem::remove(both);
+        return true;
+    }
+
     /* The scene mode extracting the shadow discontinuities (see DemoConfiguration::SceneExtract): the ground under the
     boxes of checkBake, baked with its arcs, and the arcs of the shadow mode's query on that ground; the arcs kept by the
     bake file; the bake of the arcs alone, without a tree; a file of version 2 read and converted. */
@@ -572,5 +641,5 @@ namespace
 
 bool SceneBakeTest(std::string& errorMessage)
 {
-    return checkGroupings(errorMessage) && checkBake(errorMessage) && checkBakeArcs(errorMessage);
+    return checkGroupings(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage);
 }

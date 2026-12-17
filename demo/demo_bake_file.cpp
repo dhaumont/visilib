@@ -108,15 +108,19 @@ namespace visilibDemo
         return mPatches[size_t(mGroundPatch)].polygon;
     }
 
-    DemoBakedScene::Counts DemoBakedScene::getCounts(size_t aLight) const
+    DemoBakedScene::Counts DemoBakedScene::getCounts(size_t aLight, bool aFrontOnly) const
     {
         std::lock_guard<std::mutex> lock(mMutex);
         Counts counts;
         if (aLight >= mEntries.size())
             return counts;
-        counts.total = mEntries[aLight].size();
-        for (const DemoBakeEntry& entry : mEntries[aLight])
+        for (size_t i = 0; i < mEntries[aLight].size(); i++)
         {
+            // the entries of a patch are its sides in turn, FRONT first
+            if (aFrontOnly && i % SIDE_COUNT != FRONT)
+                continue;
+            const DemoBakeEntry& entry = mEntries[aLight][i];
+            counts.total++;
             switch (entry.status)
             {
             case DemoBakeStatus::TREE: counts.trees++; break;
