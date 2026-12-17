@@ -101,7 +101,8 @@ const TestDefinition cTests[] =
     { "SceneBakeTest", &SceneBakeTest },
     { "ImageFileTest", &ImageFileTest },
     { "TraceLogTest", &TraceLogTest },
-    { "GltfReaderTest", &GltfReaderTest }
+    { "GltfReaderTest", &GltfReaderTest },
+    { "HelperTriangleMeshTest", &HelperTriangleMeshTest }
 };
 
 static void printUsage(const char* program)

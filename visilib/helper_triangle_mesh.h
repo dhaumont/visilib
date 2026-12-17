@@ -188,24 +188,21 @@ namespace visilib
             return;
         }
 
-        if (mIndices.size() <= 4)
+        // every triangle, the last one included: a degenerate one is replaced by the last triangle, checked in its turn
+        size_t i = 0;
+        while (i + 2 < mIndices.size())
         {
-            myNormal = MathVector3f::cross(mVertices[1] - mVertices[0], mVertices[2] - mVertices[0]);
-            if (myNormal.isZero(threshold))mIndices.clear();
-        }
-        else
-        {
-            for (size_t i = 0; i < mIndices.size() - 3; i += 3)
+            V_ASSERT(mIndices[i + 0] < mVertices.size());
+            V_ASSERT(mIndices[i + 1] < mVertices.size());
+            V_ASSERT(mIndices[i + 2] < mVertices.size());
+            myNormal = MathVector3f::cross(mVertices[mIndices[i + 1]] - mVertices[mIndices[i]], mVertices[mIndices[i + 2]] - mVertices[mIndices[i]]);
+            if (myNormal.isZero(threshold))
             {
-                V_ASSERT(mIndices[i + 0] < mVertices.size());
-                V_ASSERT(mIndices[i + 1] < mVertices.size());
-                V_ASSERT(mIndices[i + 2] < mVertices.size());
-                myNormal = MathVector3f::cross(mVertices[mIndices[i + 1]] - mVertices[mIndices[i]], mVertices[mIndices[i + 2]] - mVertices[mIndices[i]]);
-                if (myNormal.isZero(threshold))
-                {
-                    swapLastIndice(i);
-                    i -= 3;
-                }
+                swapLastIndice(i);
+            }
+            else
+            {
+                i += 3;
             }
         }
     }
