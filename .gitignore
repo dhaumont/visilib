@@ -390,3 +390,4 @@ release
 build
 /demo/pictures/
 /demo/traces/
+/demo/.browser_state.json

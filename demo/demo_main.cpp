@@ -69,6 +69,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "demo_raytracer.h"
 #include "demo_scene_receivers.h"
 #include "demo_bake_file.h"
+#include "demo_file_browser.h"
 #include "demo_scene_baker.h"
 #include "visibility_query_result.h"
 #include "visibility_split_tree.h"
@@ -87,11 +88,14 @@ namespace visilibDemo
     {
     public:
        bool show_demo_window;
-       /* The test case browser is modal: one frame asks for it, the popup then stays up
-       until a case is picked or it is cancelled. */
-       bool browseTestCases = false;
-       std::vector<std::string> mTestCaseFiles;
-       size_t mSelectedTestCase = 0;
+       /* The folder browsers (modal: one frame asks for one, its popup then stays up until a choice is made or it is
+       cancelled), one per use so that each keeps its own last folder: the test cases (Save case, Open case), and the
+       configurations of the File menu. */
+       DemoFileBrowser mCaseBrowser{ "cases", DemoHelper::testCaseFolder() };
+       DemoFileBrowser mConfigBrowser{ "configs", std::filesystem::current_path().string() };
+       bool mCaseBrowserSaves = false;     // mCaseBrowser was opened to save (else to open)
+       bool mConfigBrowserSaves = false;   // mConfigBrowser was opened to save (else to open)
+       std::string mConfigFileName = "config.json";   // the last name the File menu saved under
        std::string mStatusMessage;
         
         VisilibDemoMain()
@@ -1679,23 +1683,49 @@ namespace visilibDemo
             std::cout << message << std::endl;
         }
 
-        /* One file per configuration, in the test case folder, named after what it holds.
-        An existing file is never overwritten, which is what lets the folder be curated by
-        hand without the demo quietly rewriting part of it. */
-        void saveTestCase()
+        /* One file per configuration, in the folder chosen (the test case folder or any other), named after what it
+        holds. An existing file is never overwritten, which is what lets the folder be curated by hand without the
+        demo quietly rewriting part of it. */
+        void saveTestCase(const std::string& aFolder)
         {
             std::string message;
             captureView();
-            mDemoConfiguration.writeTestCase(DemoHelper::testCaseFolder(), message);
-            setStatus(message);
+            mDemoConfiguration.writeTestCase(aFolder, message);
+            setStatus(message + " (" + describePath(aFolder) + ")");
         }
 
-        void openTestCase(const std::string& filename)
+        /* A case file read from its full path, anywhere. Its bake, if any, is still found: bake files live in
+        test/test_cases/bake/, keyed on the case name, not on where the case file is (see getBakePath). */
+        void openTestCase(const std::string& aPath)
         {
-            readConfig(DemoHelper::testCaseFolder() + "/" + filename);
+            readConfig(aPath);
             initScene();
-            setStatus("loaded " + filename);
+            setStatus("loaded " + describePath(aPath));
             forceDisplay = true;
+        }
+
+        /* A path as the status line shows it: relative to the test case folder when it is under it, else whole. */
+        static std::string describePath(const std::string& aPath)
+        {
+            std::error_code error;
+            const std::filesystem::path root = std::filesystem::weakly_canonical(DemoHelper::testCaseFolder(), error);
+            const std::filesystem::path path = std::filesystem::weakly_canonical(aPath, error);
+            const std::filesystem::path relative = path.lexically_relative(root);
+            if (!relative.empty() && *relative.begin() != "..")
+                return relative.string();
+            return aPath;
+        }
+
+        /* The case browsers: Save case asks for the folder (the name is the case's), Open case for the file. */
+        void browseSaveCase()
+        {
+            mCaseBrowserSaves = true;
+            mCaseBrowser.open(DemoFileBrowser::SAVE, "Save case in a folder", mDemoConfiguration.caseFileName());
+        }
+        void browseOpenCase()
+        {
+            mCaseBrowserSaves = false;
+            mCaseBrowser.open(DemoFileBrowser::OPEN, "Open case");
         }
 
         /* The header of a section with its Reset on the same line: the button puts the fields of the section back to
@@ -2572,64 +2602,33 @@ namespace visilibDemo
             ImGui::Unindent();
         }
 
-        void drawTestCaseBrowser()
+        /* The browsers, drawn each frame: a choice is acted on once. */
+        void drawBrowsers()
         {
-            if (browseTestCases)
+            std::string chosen;
+            if (mCaseBrowser.draw(chosen))
             {
-                mTestCaseFiles = DemoHelper::listTestCaseFiles(DemoHelper::testCaseFolder());
-                if (mSelectedTestCase >= mTestCaseFiles.size())
-                    mSelectedTestCase = 0;
-
-                ImGui::OpenPopup("Test cases");
-                browseTestCases = false;
+                if (mCaseBrowserSaves)
+                    saveTestCase(chosen);
+                else
+                    openTestCase(chosen);
             }
-
-            if (ImGui::BeginPopupModal("Test cases", NULL, ImGuiWindowFlags_AlwaysAutoResize))
+            if (mConfigBrowser.draw(chosen))
             {
-                ImGui::Text("test cases in %s", DemoHelper::testCaseFolder().c_str());
-
-                size_t opened = static_cast<size_t>(-1);
-
-                if (mTestCaseFiles.empty())
+                if (mConfigBrowserSaves)
                 {
-                    ImGui::Text("(none yet: 'write config' stores the current settings here)");
+                    mConfigFileName = mConfigBrowser.getFileName();
+                    const std::string path = (std::filesystem::path(chosen) / mConfigFileName).string();
+                    writeConfig(path);
+                    setStatus("saved " + path);
                 }
-                else if (ImGui::BeginListBox("##cases", ImVec2(640, 300)))
+                else
                 {
-                    for (size_t i = 0; i < mTestCaseFiles.size(); ++i)
-                    {
-                        if (ImGui::Selectable(mTestCaseFiles[i].c_str(), mSelectedTestCase == i))
-                            mSelectedTestCase = i;
-
-                        if (mSelectedTestCase == i)
-                            ImGui::SetItemDefaultFocus();
-
-                        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-                            opened = i;
-                    }
-                    ImGui::EndListBox();
+                    readConfig(chosen);
+                    initScene();
+                    forceDisplay = true;
+                    setStatus("loaded " + chosen);
                 }
-
-                const bool hasSelection = mSelectedTestCase < mTestCaseFiles.size();
-                ImGui::BeginDisabled(!hasSelection);
-                if (ImGui::Button("Open"))
-                    opened = mSelectedTestCase;
-                ImGui::EndDisabled();
-
-                ImGui::SameLine();
-                if (ImGui::Button("Cancel"))
-                    ImGui::CloseCurrentPopup();
-
-                if (ImGui::IsKeyPressed(ImGuiKey_Escape))
-                    ImGui::CloseCurrentPopup();
-
-                if (opened != static_cast<size_t>(-1))
-                {
-                    openTestCase(mTestCaseFiles[opened]);
-                    ImGui::CloseCurrentPopup();
-                }
-
-                ImGui::EndPopup();
             }
         }
         
@@ -2646,12 +2645,12 @@ namespace visilibDemo
             if (ImGui::BeginMainMenuBar()) {
                 if (ImGui::BeginMenu("File")) {
                     if (ImGui::MenuItem("Open...", NULL, false, true)) {
-                        readConfig("config.json");
-                        initScene();
-                        forceDisplay = true;
+                        mConfigBrowserSaves = false;
+                        mConfigBrowser.open(DemoFileBrowser::OPEN, "Open configuration");
                     }
                     if (ImGui::MenuItem("Save...", NULL, false, true)) {
-                        writeConfig("config.json");
+                        mConfigBrowserSaves = true;
+                        mConfigBrowser.open(DemoFileBrowser::SAVE, "Save configuration", mConfigFileName, true, true);
                     }
                     if (ImGui::MenuItem("Quit", NULL, false, true)) {
                         exit(0);
@@ -2661,6 +2660,7 @@ namespace visilibDemo
                 }
                 ImGui::EndMainMenuBar();
             }
+            drawBrowsers();
 
            
 
@@ -2695,14 +2695,13 @@ namespace visilibDemo
                 ImGui::Checkbox("animate", &animated);
 
                 ImGui::Separator();
-                if (ImGui::Button("Save case")) {
-                    saveTestCase();
+                if (ImGui::Button("Save case...")) {
+                    browseSaveCase();
                 }
                 ImGui::SameLine();
                 if (ImGui::Button("Open case...")) {
-                    browseTestCases = true;
+                    browseOpenCase();
                 }
-                drawTestCaseBrowser();
 
                 ImGui::TextDisabled("%.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
                 ImGui::EndChild();
@@ -2998,8 +2997,8 @@ namespace visilibDemo
             std::cout << "  /-*: increase/decrease global scaling" << std::endl;
             std::cout << "  [/]: increase/decrease scaling" << std::endl;
 
-            std::cout << "  w: write config | store the settings in the test case folder, refusing to overwrite" << std::endl;
-            std::cout << "  o: open config | pick one of the files of the test case folder" << std::endl;
+            std::cout << "  w: save case | choose a folder (the test cases or any other) for the case file, never overwriting a different case" << std::endl;
+            std::cout << "  o: open case | browse the folders for a case file" << std::endl;
 
             std::cout << "  space: start/pause animation" << std::endl;
             std::cout << "  c: cycle the camera (orbit ortho, orbit perspective, walk)" << std::endl;
@@ -3136,13 +3135,12 @@ namespace visilibDemo
 #endif
 
             case 'w':
-                saveTestCase();
+                browseSaveCase();
                 break;
 
             case 'o':
                 /* The browser is drawn by the interface, which owns the popup state. */
-                browseTestCases = true;
-                forceDisplay = true;
+                browseOpenCase();
                 break;
 
             case 'c':
