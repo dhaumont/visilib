@@ -513,6 +513,18 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   - The worker runs `computeVisibility`; in shadow mode it also runs Phase 2 (the arcs, `addToDebugger`, the form
     factor). `publishQuery` takes the arcs, the tree and the final form factor; the running measure is shown only
     while the query runs.
+  - Camera (`demo/demo_viewer_glut.h`, math in `demo/demo_camera.h`, checked by `DemoCameraTest`): the Display
+    section's "Camera" combo, or the key `c`, selects orbit ortho, orbit perspective or walk.
+    - The perspective orbit keeps the orbit modelview. It sets the eye back by D on the projection stack, where D is
+      chosen so that the eye-space plane z = 0 shows the orthographic window. Switching projection keeps the framing,
+      and pan and zoom keep working.
+    - Walk mode is a free-fly camera: WASD or the arrows move, R/F go up and down, and a left drag looks around. In
+      this mode W, S, A and E move the camera instead of running their commands.
+    - The ray-traced image uses the same projection (`zprGetProjection`).
+    - In perspective and walk, the near and far planes are recomputed every frame. They are fitted to the box of what
+      the view draws (`updateSceneBounds`: the occluders, the light, the receiver, the baked ground, the grid and the
+      axes), with a 2% margin (`DemoCamera::getDepthRange`). The near plane stays at or beyond 1/1000 of the far one.
+    - The case file saves the mode, field of view and walk speed in `view`, next to the matrix.
 - Case files: `test/test_cases/*.json` (saved by the demo; **untracked** in git). The name encodes the settings
   (`oc` occluder orientation, `l` light kind/size, `st`, `rc`, `oh` height, solver...). `scaling0` is the light size.
 - Tests: `release/test/visilibTest <TestName>`; suites include SolverConsistencyTest, SolverDegenerateTests,
@@ -601,3 +613,18 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   (x ≈ 0.49, y ≈ −0.49), which no line from the point to the light passes near. Repro: `REUSE=1 GROUND=120`,
   `FRAG=0.496875,-0.378886` and `REQUERY=1` with `scene_check 14 0 1 200 256 1 5` (`agent_verification/README.md`).
   Open.
+- **The silhouette optimization misses a sliver of penumbra near the edge of a small receiver** (found 2026-12-18,
+  splitting the scene ground into tiles). Scene: boxes [-0.3,0.3]²×[0.3,0.6] and [0.4,0.6]×[-0.5,-0.1]×[0.2,0.9]
+  under the square light [-0.3,0.3]² at z = 2. Point (-0.5167, 0.45, 0), in the penumbra of the first box, near the
+  edge of the receiver tile [-1,-0.5]×[0,0.5]; reference 0.94634 (ray sampling, 1500² light samples). With
+  `silhouetteOptimization` on, the tile gives 1 (SEQ) and the whole ground [-1.5,1.5]² 0.992712 (both solvers); off,
+  both give 0.946362 with SEQ. `clipOccludersToSources` changes nothing. In a ray-traced split ground (36 tiles)
+  170 pixels along the tile edges differ from the whole ground, by up to 1.0; with the optimization off, none. So
+  `SceneBakeTest`'s split check and `split_check` run SEQ with the optimization off. Not investigated: probably an
+  occluder edge dropped as non-silhouette against a receiver that is too small to show it. Repro:
+  `agent_verification/tile_query.cpp`, `split_check.cpp`, built by `build_split.sh` (untracked).
+- **The aperture finder under-lights small receivers**, even with the silhouette optimization off: on the point
+  above, the tile gives 0.650526 (0.723459 with the optimization on), against 0.946362 for the whole ground and for
+  SEQ. In `SceneBakeTest`'s split check, the outer corners of the corner tiles get 0.41 from the AF, against 0.494
+  from SEQ, the whole ground and ray sampling. Not investigated; it may share a cause with the triangulation
+  dependence above.

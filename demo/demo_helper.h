@@ -206,6 +206,13 @@ namespace visilibDemo
         int editMode = 0;
         bool hasViewMatrix = false;
         std::array<double, 16> viewMatrix = {};
+        /* The camera of the view (DemoCamera::Mode): orbit ortho, orbit perspective or walk, the vertical field of
+        view in degrees (perspective and walk), and the walk speed in global scaling per second. A file without them
+        opens in ortho. */
+        enum CameraMode { CAMERA_ORTHO, CAMERA_PERSPECTIVE, CAMERA_WALK, CAMERA_MODE_COUNT };
+        int cameraMode = CAMERA_ORTHO;
+        double cameraFov = 45.0;
+        double walkSpeed = 0.5;
         /* The size of each query polygon, S then R, in the order of the vertex
         counts. */
         float scaling0 = 0.1f;

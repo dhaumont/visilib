@@ -295,13 +295,8 @@ void DemoDebugVisualisationGl::drawShadowDiscontinuities(const std::vector<Shado
 axes from the origin, sized to hold the query polygons: a square of 10 by 10 cells, each a round size (1, 2 or 5 times a
 power of ten). The checkerboard is translucent and leaves the depth buffer as it is, so that it hides nothing drawn after
 it. */
-void DemoDebugVisualisationGl::drawGridAndAxes(const visilib::HelperTriangleMeshContainer& aScene, const std::vector<float>& v0, const std::vector<float>& v1, const DemoDisplayOptions& options)
+void DemoDebugVisualisationGl::getGrid(float aSceneFloor, const std::vector<float>& v0, const std::vector<float>& v1, float& aFloor, float& aCell)
 {
-#ifdef USE_GLUT
-    if (!options.grid && !options.axes)
-    {
-        return;
-    }
     float extent = 1.0f;
     for (const std::vector<float>* v : { &v0, &v1 })
     {
@@ -313,14 +308,7 @@ void DemoDebugVisualisationGl::drawGridAndAxes(const visilib::HelperTriangleMesh
     extent *= 1.25f;
 
     // the floor: the lowest point of the occluders and of the query polygons
-    float floor = std::numeric_limits<float>::max();
-    for (const HelperTriangleMesh* mesh : aScene.getMeshArray())
-    {
-        for (const MathVector3f& p : mesh->getVertices())
-        {
-            floor = std::min(floor, p.z);
-        }
-    }
+    float floor = aSceneFloor;
     for (const std::vector<float>* v : { &v0, &v1 })
     {
         for (size_t i = 2; i < v->size(); i += 3)
@@ -342,7 +330,28 @@ void DemoDebugVisualisationGl::drawGridAndAxes(const visilib::HelperTriangleMesh
             break;
         }
     }
-    const int half = 5;
+    aFloor = floor;
+    aCell = cell;
+}
+
+void DemoDebugVisualisationGl::drawGridAndAxes(const visilib::HelperTriangleMeshContainer& aScene, const std::vector<float>& v0, const std::vector<float>& v1, const DemoDisplayOptions& options)
+{
+#ifdef USE_GLUT
+    if (!options.grid && !options.axes)
+    {
+        return;
+    }
+    float sceneFloor = std::numeric_limits<float>::max();
+    for (const HelperTriangleMesh* mesh : aScene.getMeshArray())
+    {
+        for (const MathVector3f& p : mesh->getVertices())
+        {
+            sceneFloor = std::min(sceneFloor, p.z);
+        }
+    }
+    float floor = 0.0f, cell = 1.0f;
+    getGrid(sceneFloor, v0, v1, floor, cell);
+    const int half = cGridHalfCells;
     const float side = half * cell;
 
     glDisable(GL_LIGHTING);

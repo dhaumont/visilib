@@ -42,6 +42,10 @@ namespace visilibDemo
         static size_t drawTriangles(const visilib::GeometryTriangleMeshDescription& info);
 
         static size_t display(visilib::HelperVisualDebugger* debugger, const visilib::HelperTriangleMeshContainer& aScene, const std::vector<float>& v0, const std::vector<float>& v1, visilib::VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<visilib::ShadowDiscontinuityTrace>& someTraces, bool aCullSceneBackFaces = false, bool aDrawReceiver = true);
+        static const int cGridHalfCells = 5;   /**< the grid spans this many cells on each side of the origin */
+        /** @brief The floor and the cell size of the grid (drawGridAndAxes): aSceneFloor is the lowest height of the
+        occluders (FLT_MAX without any). The grid spans cGridHalfCells cells each side of the origin, the axes as far. */
+        static void getGrid(float aSceneFloor, const std::vector<float>& v0, const std::vector<float>& v1, float& aFloor, float& aCell);
         static void drawGridAndAxes(const visilib::HelperTriangleMeshContainer& aScene, const std::vector<float>& v0, const std::vector<float>& v1, const DemoDisplayOptions& options);
         static void drawShadowDiscontinuities(const std::vector<visilib::ShadowDiscontinuityTrace>& someTraces, const std::vector<float>& v0, const std::vector<float>& v1, const DemoDisplayOptions& options);
     };

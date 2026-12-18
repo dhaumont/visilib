@@ -39,6 +39,7 @@ set(Src
    demo_scene_baker.h
    demo_scene_baker.cpp
    demo_viewer_glut.h
+   demo_camera.h
 
    external/imgui/imgui_demo.cpp
    external/imgui/imgui.cpp

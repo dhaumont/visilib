@@ -29,6 +29,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #else
 #include <GL/gl.h>
 #include <GL/glut.h>
+#include <GL/freeglut.h>
 #endif
 #endif
 
@@ -117,7 +118,8 @@ namespace visilibDemo
         }
 
         /* The view of both layouts: from the side and a little above, with z up. In the lighting layout the light is
-        at the top and the receiver at the bottom. */
+        at the top and the receiver at the bottom. The camera mode is kept: in walk mode, the eye goes where the
+        perspective orbit camera would see that view from. */
         void resetView()
         {
 #ifdef USE_GLUT
@@ -127,6 +129,32 @@ namespace visilibDemo
                 0, 0, 0,
                 0, 0, 1);
             getMatrix();
+            if (zprGetCameraMode() == DemoCamera::WALK)
+            {
+                zprSetCamera(DemoCamera::PERSPECTIVE, zprGetFov());
+                zprChangeCamera(DemoCamera::WALK);
+            }
+#endif
+        }
+
+        /* The camera of the configuration given to the view (after the Reset of the display section). */
+        void applyCameraSettings()
+        {
+#ifdef USE_GLUT
+            zprChangeCamera(mDemoConfiguration.cameraMode);
+            zprSetFov(mDemoConfiguration.cameraFov);
+            zprSetWalkSpeed(mDemoConfiguration.walkSpeed);
+            requestRender();
+#endif
+        }
+
+        /* The camera mode changed from the interface (the combo or the key c), keeping the view. */
+        void changeCamera(int aMode)
+        {
+#ifdef USE_GLUT
+            zprChangeCamera(aMode);
+            mDemoConfiguration.cameraMode = zprGetCameraMode();
+            requestRender();
 #endif
         }
         /* The occluders of a description of the occluder folder, with the Size and Rotations it starts them with. */
@@ -141,8 +169,66 @@ namespace visilibDemo
         std::vector<DemoOccludersScene> mOccluderScenes;   // the Geometry combo, in the order of the names
         bool mOccluderScenesListed = false;
 
+        /* The box of what the view draws, for the perspective clipping planes (zprSetSceneBounds): the occluders
+        (their box kept until the scene changes), the light and the receiver as drawn, the baked ground (enlarged by the
+        bake), and the grid and the axes when shown. */
+        void updateSceneBounds(const std::vector<float>& aSource, const std::vector<float>& aReceiver)
+        {
+#ifdef USE_GLUT
+            if (!mSceneBoundsValid)
+            {
+                mSceneMin = MathVector3d(std::numeric_limits<double>::max(), std::numeric_limits<double>::max(), std::numeric_limits<double>::max());
+                mSceneMax = MathVector3d(-mSceneMin.x, -mSceneMin.y, -mSceneMin.z);
+                if (meshContainer != nullptr)
+                    for (const HelperTriangleMesh* mesh : meshContainer->getMeshArray())
+                        for (const MathVector3f& p : mesh->getVertices())
+                        {
+                            mSceneMin = MathVector3d(std::min(mSceneMin.x, double(p.x)), std::min(mSceneMin.y, double(p.y)), std::min(mSceneMin.z, double(p.z)));
+                            mSceneMax = MathVector3d(std::max(mSceneMax.x, double(p.x)), std::max(mSceneMax.y, double(p.y)), std::max(mSceneMax.z, double(p.z)));
+                        }
+                mSceneBoundsValid = true;
+            }
+            double minimum[3] = { mSceneMin.x, mSceneMin.y, mSceneMin.z }, maximum[3] = { mSceneMax.x, mSceneMax.y, mSceneMax.z };
+            auto add = [&minimum, &maximum](double x, double y, double z)
+            {
+                const double p[3] = { x, y, z };
+                for (int k = 0; k < 3; k++)
+                {
+                    minimum[k] = std::min(minimum[k], p[k]);
+                    maximum[k] = std::max(maximum[k], p[k]);
+                }
+            };
+            const std::vector<float>* polygons[] = { &aSource, &aReceiver, &v0, &v1 };
+            for (const std::vector<float>* polygon : polygons)
+                for (size_t i = 0; i + 2 < polygon->size(); i += 3)
+                    add((*polygon)[i], (*polygon)[i + 1], (*polygon)[i + 2]);
+            if (mDemoConfiguration.isSceneRendering() && mBake != nullptr && !mBake->getGroundPatches().empty())
+                for (const MathVector3d& p : mBake->getGroundPolygon(0))
+                    add(p.x, p.y, p.z);
+            const DemoDisplayOptions& d = mDemoConfiguration.display;
+            if (d.grid || d.axes)
+            {
+                float floor = 0.0f, cell = 1.0f;
+                DemoDebugVisualisationGl::getGrid(mSceneBoundsValid && mSceneMin.z <= mSceneMax.z ? float(mSceneMin.z) : std::numeric_limits<float>::max(), aSource, aReceiver, floor, cell);
+                const double side = DemoDebugVisualisationGl::cGridHalfCells * double(cell);
+                if (d.grid)
+                {
+                    add(-side, -side, floor);
+                    add(side, side, floor);
+                }
+                if (d.axes)
+                {
+                    add(0.0, 0.0, 0.0);
+                    add(side, side, side);
+                }
+            }
+            zprSetSceneBounds(minimum, maximum);
+#endif
+        }
+
         bool initScene()
         {
+            mSceneBoundsValid = false;
             /* The query in progress reads the occluder set and writes to the debugger of its result, both rebuilt
             here: it is stopped first, and waited for (it ends at the next check of its solver). */
             stopQuery(true);
@@ -915,8 +1001,8 @@ namespace visilibDemo
         }
 
         /* The camera of the image: that of the interactive view (its modelview), at the same scale and center,
-        framing the right view: its orthographic projection rebuilt for the size of the right view, one pixel of the
-        image per pixel of the view. */
+        framing the right view: the projection of the camera mode rebuilt for the size of the right view, one pixel of
+        the image per pixel of the view (zprGetProjection, the one the view is drawn with). */
         bool getImageCamera(DemoRayTracer::Camera& aCamera) const
         {
             int x0, x1, height;
@@ -926,17 +1012,7 @@ namespace visilibDemo
             if (!mHasCamera || width < 16 || height < 16 || viewWidth <= 0)
                 return false;
             aCamera = mCamera;
-            // the interactive view spans 2 x scaling across its width (see zprSetViewport)
-            const double scaling = zprGetScaling();
-            const double right = scaling * double(width) / double(viewWidth), top = scaling * double(height) / double(viewWidth);
-            const double zNear = -100.0 * scaling, zFar = 100.0 * scaling;
-            for (double& m : aCamera.projection)
-                m = 0.0;
-            aCamera.projection[0] = 1.0 / right;
-            aCamera.projection[5] = 1.0 / top;
-            aCamera.projection[10] = -2.0 / (zFar - zNear);
-            aCamera.projection[14] = -(zFar + zNear) / (zFar - zNear);
-            aCamera.projection[15] = 1.0;
+            zprGetProjection(width, height, viewWidth, mCamera.viewport[3], mCamera.modelview, aCamera.projection);
             aCamera.viewport[0] = 0;
             aCamera.viewport[1] = 0;
             aCamera.viewport[2] = width;
@@ -1241,6 +1317,16 @@ namespace visilibDemo
 
         void animate()
         {
+#ifdef USE_GLUT
+            // the walk camera moves by the keys held, at its speed per second of the frame (the keys let go when the
+            // interface takes the keyboard)
+            const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+            const double dt = std::chrono::duration<double>(now - mLastFrame).count();
+            mLastFrame = now;
+            if (ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().WantCaptureKeyboard)
+                zprWalkClearKeys();
+            zprWalkStep(dt);
+#endif
             publishQuery();
             pollShadowArcs();
             pollBakeTraces();
@@ -1561,6 +1647,9 @@ namespace visilibDemo
 #ifdef USE_GLUT
             mDemoConfiguration.hasViewMatrix = true;
             std::copy(_matrix, _matrix + 16, mDemoConfiguration.viewMatrix.begin());
+            mDemoConfiguration.cameraMode = zprGetCameraMode();
+            mDemoConfiguration.cameraFov = zprGetFov();
+            mDemoConfiguration.walkSpeed = zprGetWalkSpeed();
 #endif
         }
 
@@ -1570,11 +1659,12 @@ namespace visilibDemo
             active_source = mDemoConfiguration.editMode;
 #ifdef USE_GLUT
             setViewPortScaling(mDemoConfiguration.globalScaling);
+            // the camera mode first: the matrix is read as a view of that mode
+            zprSetCamera(mDemoConfiguration.cameraMode, mDemoConfiguration.cameraFov);
+            zprSetWalkSpeed(mDemoConfiguration.walkSpeed);
             if (mDemoConfiguration.hasViewMatrix)
             {
-                glMatrixMode(GL_MODELVIEW);
-                glLoadMatrixd(mDemoConfiguration.viewMatrix.data());
-                getMatrix();
+                zprLoadView(mDemoConfiguration.viewMatrix.data());
             }
             else
             {
@@ -1622,6 +1712,8 @@ namespace visilibDemo
                 mDemoConfiguration.resetSection(section);
                 if (rebuildsScene)
                     initScene();
+                if (section == DemoConfiguration::SECTION_DISPLAY)
+                    applyCameraSettings();
                 forceDisplay = true;
             }
             ImGui::PopID();
@@ -2250,6 +2342,44 @@ namespace visilibDemo
         }
 
         /* What is drawn. Nothing here is computed: no change restarts the query. */
+        /* The camera combo (key c), the field of view in perspective and walk, the walk speed in walk. A change
+        keeps the view and traces the image again; the results stay. */
+        void drawCameraSettings()
+        {
+#ifdef USE_GLUT
+            DemoConfiguration& c = mDemoConfiguration;
+            const char* cameraItems[] = { "Orbit ortho", "Orbit perspective", "Walk" };
+            int camera = zprGetCameraMode();
+            if (ImGui::Combo("Camera", &camera, cameraItems, IM_ARRAYSIZE(cameraItems)))
+                changeCamera(camera);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Key c cycles the modes");
+            if (camera != DemoCamera::ORTHO)
+            {
+                ImGui::Indent();
+                float fov = float(zprGetFov());
+                if (ImGui::SliderFloat("Field of view", &fov, 20.0f, 100.0f, "%.0f deg"))
+                {
+                    zprSetFov(fov);
+                    c.cameraFov = zprGetFov();
+                }
+                if (ImGui::IsItemDeactivatedAfterEdit())
+                    requestRender();
+                if (camera == DemoCamera::WALK)
+                {
+                    float speed = float(zprGetWalkSpeed());
+                    if (ImGui::SliderFloat("Walk speed", &speed, 0.01f, 10.0f, "%.3f", ImGuiSliderFlags_Logarithmic))
+                    {
+                        zprSetWalkSpeed(speed);
+                        c.walkSpeed = zprGetWalkSpeed();
+                    }
+                    ImGui::TextDisabled("WASD/arrows move, R/F up/down, drag to look, wheel: speed (Shift: x4)");
+                }
+                ImGui::Unindent();
+            }
+#endif
+        }
+
         void drawDisplaySection()
         {
             DemoConfiguration& c = mDemoConfiguration;
@@ -2267,6 +2397,7 @@ namespace visilibDemo
             ImGui::SameLine();
             ImGui::Checkbox("axes", &d.axes);
             ImGui::Checkbox("cull source back faces", &d.cullSourceBackFaces);
+            drawCameraSettings();
             if (c.isShadowDiscontinuity() || (c.isSceneRendering() && c.extractsDiscontinuities()))
             {
                 // the number of arcs of each kind, those of a directional or a point light counted as VE
@@ -2645,6 +2776,7 @@ namespace visilibDemo
             // the interactive view: the left part of the window with the split view, else all of it
             int windowWidth, windowHeight;
             getWindowSize(windowWidth, windowHeight);
+            updateSceneBounds(source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver);
             zprSetViewport(0, 0, isSplitView() ? std::max(1, getSplitX() - cBorderHalfWidth) : windowWidth, windowHeight);
             // the view the soft shadow image is traced from: that of the last frame
             glGetDoublev(GL_MODELVIEW_MATRIX, mCamera.modelview);
@@ -2870,6 +3002,9 @@ namespace visilibDemo
             std::cout << "  o: open config | pick one of the files of the test case folder" << std::endl;
 
             std::cout << "  space: start/pause animation" << std::endl;
+            std::cout << "  c: cycle the camera (orbit ortho, orbit perspective, walk)" << std::endl;
+            std::cout << "  walk camera: W/S or up/down forward/back, A/D or left/right strafe, R/F up/down, Shift x4," << std::endl;
+            std::cout << "    left drag looks around, the wheel or a middle drag sets the speed (W, S, A and E move, not their commands)" << std::endl;
 
             std::cout << "  h: write this help" << std::endl;
         }
@@ -3010,6 +3145,12 @@ namespace visilibDemo
                 forceDisplay = true;
                 break;
 
+            case 'c':
+#ifdef USE_GLUT
+                changeCamera((zprGetCameraMode() + 1) % int(DemoCamera::MODE_COUNT));
+#endif
+                break;
+
             case 'n':
                 mDemoConfiguration.normalization = NormalizationType((int(mDemoConfiguration.normalization) + 1) % 3);
 
@@ -3092,6 +3233,9 @@ namespace visilibDemo
         bool forceDisplay = true;
         bool animated = false;
         int active_source = 0;
+        std::chrono::steady_clock::time_point mLastFrame = std::chrono::steady_clock::now();   // the walk camera's clock
+        bool mSceneBoundsValid = false;       // mSceneMin/Max hold the box of the occluders (see updateSceneBounds)
+        MathVector3d mSceneMin, mSceneMax;
     };
 }
 
@@ -3139,8 +3283,37 @@ void keyboard(unsigned char key, int x, int y)
     if (!io.WantCaptureKeyboard)
 #endif
     {
-        demo->keyboard(key, x, y);
+        // in walk mode the camera keys move it, instead of their commands
+        if (!zprWalkKey(key, true))
+            demo->keyboard(key, x, y);
     }
+}
+
+/* The releases always reach the walk camera: a key let go over the interface would otherwise stay held. */
+void keyboardUp(unsigned char key, int x, int y)
+{
+    ImGui_ImplGLUT_KeyboardUpFunc(key, x, y);
+    zprWalkKey(key, false);
+}
+
+void special(int key, int x, int y)
+{
+    ImGui_ImplGLUT_SpecialFunc(key, x, y);
+    if (!ImGui::GetIO().WantCaptureKeyboard)
+        zprWalkSpecial(key, true);
+}
+
+void specialUp(int key, int x, int y)
+{
+    ImGui_ImplGLUT_SpecialUpFunc(key, x, y);
+    zprWalkSpecial(key, false);
+}
+
+void wheel(int button, int direction, int x, int y)
+{
+    ImGui_ImplGLUT_MouseWheelFunc(button, direction, x, y);
+    if (!ImGui::GetIO().WantCaptureMouse)
+        zprWheel(direction);
 }
 
 void animate()
@@ -3200,6 +3373,10 @@ int main(int argc, char** argv)
     glutDisplayFunc(display);
 
     glutKeyboardFunc(keyboard);
+    glutKeyboardUpFunc(keyboardUp);
+    glutSpecialFunc(special);
+    glutSpecialUpFunc(specialUp);
+    glutMouseWheelFunc(wheel);
 
     glutIdleFunc(animate);
 

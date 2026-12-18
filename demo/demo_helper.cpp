@@ -511,6 +511,9 @@ void DemoConfiguration::resetSection(Section section)
         break;
     case SECTION_DISPLAY:
         display = d.display;
+        cameraMode = d.cameraMode;
+        cameraFov = d.cameraFov;
+        walkSpeed = d.walkSpeed;
         break;
     case SECTION_SOLVER_TRACES:
         display.removedEdges = d.display.removedEdges;
@@ -899,6 +902,9 @@ std::string DemoConfiguration::jsonString() const
     {
         view["matrix"] = viewMatrix;
     }
+    view["mode"] = cameraMode;
+    view["fov"] = cameraFov;
+    view["walkSpeed"] = walkSpeed;
     root["view"] = view;
 
     return root.dump(2);
@@ -1193,8 +1199,12 @@ void DemoConfiguration::readConfig(const std::string& filename)
         sceneThreads = std::max(0, sceneThreads);
     }
 
-    /* The view: without it, or without its matrix, the demo keeps its display and resets the camera. */
+    /* The view: without it, or without its matrix, the demo keeps its display and resets the camera. Without a camera
+mode, it opens in ortho. */
     hasViewMatrix = false;
+    cameraMode = CAMERA_ORTHO;
+    cameraFov = 45.0;
+    walkSpeed = 0.5;
     if (root.contains("view") && root["view"].is_object())
     {
         const nlohmann::json& view = root["view"];
@@ -1228,6 +1238,11 @@ void DemoConfiguration::readConfig(const std::string& filename)
             display.softShadowSamples = std::max(1, std::min(4096, display.softShadowSamples));
             display.softShadowShading = std::max(0, std::min(1, display.softShadowShading));
         }
+        readEnum(view, "mode", cameraMode, CAMERA_MODE_COUNT);
+        readNumber(view, "fov", cameraFov);
+        cameraFov = std::max(20.0, std::min(100.0, cameraFov));
+        readNumber(view, "walkSpeed", walkSpeed);
+        walkSpeed = std::max(1e-3, std::min(100.0, walkSpeed));
         if (view.contains("matrix") && view["matrix"].is_array() && view["matrix"].size() == 16)
         {
             hasViewMatrix = true;

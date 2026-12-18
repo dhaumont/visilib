@@ -33,6 +33,7 @@ set(Tests
     ./src/test_trace_log.cpp
     ./src/test_gltf_reader.cpp
     ./src/test_helper_mesh.cpp
+    ./src/test_camera.cpp
     ../demo/demo_helper.cpp
     ../demo/demo_occluders_scene.cpp
     ../demo/demo_image_file.cpp

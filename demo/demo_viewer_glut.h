@@ -20,6 +20,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <math.h>
 #include <string.h>
+#include <ctype.h>
+
+#include "demo_camera.h"
 
 static double _left = 0.0;
 static double _right = 0.0;
@@ -43,6 +46,24 @@ static int _viewport[4] = { 0, 0, 1, 1 };
 static bool _viewMoved = false;      /* the view moved since a button was pressed */
 static bool _viewReleased = false;   /* a button was released after the view moved (see zprTakeViewReleased) */
 
+/* The camera mode (visilib::DemoCamera::Mode) and its vertical field of view in degrees (perspective and walk). */
+static int _cameraMode = visilib::DemoCamera::ORTHO;
+static double _cameraFov = 45.0;
+/* The walk camera: the eye in world space, the yaw about +z and the pitch (radians, see DemoCamera), the speed in
+_scaling per second, the keys held (cWalk* bits) and Shift. The modelview is rebuilt from them (zprApplyWalk). */
+static double _walkEye[3] = { 0.0, 0.0, 0.0 };
+static double _walkYaw = 0.0;
+static double _walkPitch = 0.0;
+static double _walkSpeed = 0.5;
+static unsigned _walkKeys = 0;
+static bool _walkFast = false;
+static bool _walkMoving = false;     /* the eye moved since the keys were last all up */
+/* The box of what the view draws, in world space (zprSetSceneBounds): the perspective clipping planes follow it. */
+static bool _hasSceneBounds = false;
+static double _sceneMin[3] = { 0.0, 0.0, 0.0 };
+static double _sceneMax[3] = { 0.0, 0.0, 0.0 };
+static const unsigned cWalkForward = 1, cWalkBack = 2, cWalkLeft = 4, cWalkRight = 8, cWalkUp = 16, cWalkDown = 32;
+
 static double vlen(double x, double y, double z);
 #ifdef USE_GLUT
 GLfloat zprReferencePoint[4] = { 0, 0, 0, 0 };
@@ -52,6 +73,9 @@ static double _matrixInverse[16];
 
 static void setViewPortScaling(double s);
 static void   pos(double *px, double *py, double *pz, int x, int y, const int *viewport);
+#ifdef USE_GLUT
+static void zprApplyWalk();
+#endif
 
 #ifdef USE_GLUT
 static void
@@ -250,6 +274,31 @@ zprMotionView(int x, int y)
     if (dx == 0 && dy == 0)
         return;
 
+    if (_cameraMode == visilib::DemoCamera::WALK)
+    {
+        // look around with the left button, the speed with the middle one; the right one is free
+        if (_mouseLeft)
+        {
+            const double k = 0.004;
+            _walkYaw -= dx * k;
+            _walkPitch = std::max(-visilib::DemoCamera::cMaximumPitch, std::min(visilib::DemoCamera::cMaximumPitch, _walkPitch - dy * k));
+            zprApplyWalk();
+            changed = true;
+        }
+        else if (_mouseMiddle)
+        {
+            _walkSpeed = std::max(1e-3, std::min(100.0, _walkSpeed * exp(-(double)dy * 0.01)));
+        }
+        _mouseX = x;
+        _mouseY = y;
+        if (changed)
+        {
+            _viewMoved = true;
+            glutPostRedisplay();
+        }
+        return;
+    }
+
     if (_mouseMiddle || (_mouseLeft && _mouseRight))
     {
         double s = exp((double)dy*0.01);
@@ -323,11 +372,11 @@ zprMotion(int x, int y)
         zprMotionView(x, y);
 }
 
-/* Whether a mouse button is held over the view (it is being moved). */
+/* Whether the view is being moved: a mouse button held over it, or a walk key held. */
 static bool
 zprIsDragging()
 {
-    return _mouseLeft || _mouseMiddle || _mouseRight;
+    return _mouseLeft || _mouseMiddle || _mouseRight || (_cameraMode == visilib::DemoCamera::WALK && _walkKeys != 0);
 }
 
 /* True once after the buttons are released on a view that moved. */
@@ -346,8 +395,36 @@ zprGetScaling()
     return _scaling;
 }
 
-/* The interactive view in the rectangle (x, y, w, h) of the window: its viewport, and its orthographic projection,
-_scaling wide on each side of the center, the height following the aspect of the rectangle. */
+/* The box of what the view draws, in world space; the perspective clipping planes hold it (see zprGetProjection). */
+static void
+zprSetSceneBounds(const double minimum[3], const double maximum[3])
+{
+    _hasSceneBounds = minimum[0] <= maximum[0] && minimum[1] <= maximum[1] && minimum[2] <= maximum[2];
+    memcpy(_sceneMin, minimum, sizeof(_sceneMin));
+    memcpy(_sceneMax, maximum, sizeof(_sceneMax));
+}
+
+/* The projection of a rectangle width x height pixels seen with the pixels of the interactive view, in the current
+camera mode (see DemoCamera::getProjection): that of the view itself, or of the ray-traced image. In perspective and
+walk, the near and far planes hold the scene box seen through modelview (DemoCamera::getDepthRange). */
+static void
+zprGetProjection(int width, int height, int viewWidth, int viewHeight, const double modelview[16], double out[16])
+{
+    const visilib::DemoCamera::Mode mode = visilib::DemoCamera::Mode(_cameraMode);
+    double zNear = 0.0, zFar = 0.0;
+    if (mode != visilib::DemoCamera::ORTHO && _hasSceneBounds)
+    {
+        const double distance = mode == visilib::DemoCamera::PERSPECTIVE ? visilib::DemoCamera::getEyeDistance(_scaling, _cameraFov, viewWidth, viewHeight) : 0.0;
+        if (!visilib::DemoCamera::getDepthRange(modelview, distance, _sceneMin, _sceneMax, zNear, zFar))
+            zNear = zFar = 0.0;
+    }
+    visilib::DemoCamera::getProjection(mode, _cameraFov, _scaling, viewWidth, viewHeight, width, height, out, zNear, zFar);
+}
+
+/* The interactive view in the rectangle (x, y, w, h) of the window: its viewport, and the projection of the camera
+mode. The orthographic window is _scaling wide on each side of the center, the height following the aspect of the
+rectangle; the perspective orbit shows the same window at the pivot's depth (see DemoCamera), so that the pan, which
+maps the mouse onto it (pos), keeps its meaning. */
 static void
 zprSetViewport(int x, int y, int w, int h)
 {
@@ -360,10 +437,220 @@ zprSetViewport(int x, int y, int w, int h)
     _bottom = -_scaling * aspect;
     _left = -_scaling;
     _right = _scaling;
+    double projection[16];
+    zprGetProjection(w, h, w, h, _matrix, projection);
     glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    glOrtho(_left, _right, _bottom, _top, -100 * _scaling, 100 * _scaling);
+    glLoadMatrixd(projection);
     glMatrixMode(GL_MODELVIEW);
+}
+
+/* The walk modelview loaded from the eye, the yaw and the pitch. */
+static void
+zprApplyWalk()
+{
+    double m[16];
+    visilib::DemoCamera::getWalkModelview(_walkEye, _walkYaw, _walkPitch, m);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadMatrixd(m);
+    getMatrix();
+}
+
+static int
+zprGetCameraMode()
+{
+    return _cameraMode;
+}
+
+static double
+zprGetFov()
+{
+    return _cameraFov;
+}
+
+static void
+zprSetFov(double fov)
+{
+    _cameraFov = visilib::DemoCamera::clampFov(fov);
+    zprSetViewport(_viewport[0], _viewport[1], _viewport[2], _viewport[3]);
+}
+
+static double
+zprGetWalkSpeed()
+{
+    return _walkSpeed;
+}
+
+static void
+zprSetWalkSpeed(double speed)
+{
+    _walkSpeed = std::max(1e-3, std::min(100.0, speed));
+}
+
+static void
+zprWalkClearKeys()
+{
+    _walkKeys = 0;
+    _walkFast = false;
+}
+
+/* A modelview loaded as the view of the current mode: in walk mode the eye, the yaw and the pitch are read from it
+(its roll and scale dropped). */
+static void
+zprLoadView(const double* m)
+{
+    glMatrixMode(GL_MODELVIEW);
+    glLoadMatrixd(m);
+    getMatrix();
+    if (_cameraMode == visilib::DemoCamera::WALK && visilib::DemoCamera::toWalk(_matrix, 0.0, _walkEye, _walkYaw, _walkPitch))
+        zprApplyWalk();
+}
+
+/* The camera mode set, without changing the view (a case file read: its matrix follows, see zprLoadView). */
+static void
+zprSetCamera(int mode, double fov)
+{
+    _cameraMode = std::max(0, std::min(int(visilib::DemoCamera::MODE_COUNT) - 1, mode));
+    _cameraFov = visilib::DemoCamera::clampFov(fov);
+    zprWalkClearKeys();
+    glutIgnoreKeyRepeat(_cameraMode == visilib::DemoCamera::WALK ? 1 : 0);
+    zprSetViewport(_viewport[0], _viewport[1], _viewport[2], _viewport[3]);
+}
+
+/* The camera mode changed, keeping what the view shows. Orbit to walk: the eye is the orbit eye (the perspective one,
+set back by D; from ortho, D of the current field of view), looking the same way. Walk to orbit: the modelview that
+shows the same view under the perspective orbit, its pivot the world origin. Ortho and perspective share the
+modelview. */
+static void
+zprChangeCamera(int mode)
+{
+    mode = std::max(0, std::min(int(visilib::DemoCamera::MODE_COUNT) - 1, mode));
+    const int previous = _cameraMode;
+    if (mode == previous)
+        return;
+    const double distance = visilib::DemoCamera::getEyeDistance(_scaling, _cameraFov, _viewport[2], _viewport[3]);
+    if (mode == visilib::DemoCamera::WALK)
+    {
+        double eye[3], yaw, pitch;
+        if (visilib::DemoCamera::toWalk(_matrix, distance, eye, yaw, pitch))
+        {
+            memcpy(_walkEye, eye, sizeof(eye));
+            _walkYaw = yaw;
+            _walkPitch = pitch;
+        }
+        zprSetCamera(mode, _cameraFov);
+        zprApplyWalk();
+    }
+    else if (previous == visilib::DemoCamera::WALK)
+    {
+        double m[16];
+        visilib::DemoCamera::toOrbit(_walkEye, _walkYaw, _walkPitch, distance, m);
+        zprSetCamera(mode, _cameraFov);
+        zprLoadView(m);
+    }
+    else
+    {
+        zprSetCamera(mode, _cameraFov);
+    }
+    _viewReleased = true;   // the image is traced again
+    glutPostRedisplay();
+}
+
+/* A key of the walk camera pressed or released: W/S forward and back, A/D strafe, R/F up and down (Shift: x4).
+True when it is one, in walk mode: the demo's own binding of the key is then skipped. A release is always taken. */
+static bool
+zprWalkKey(unsigned char key, bool down)
+{
+    unsigned bit = 0;
+    switch (tolower(key))
+    {
+    case 'w': bit = cWalkForward; break;
+    case 's': bit = cWalkBack; break;
+    case 'a': bit = cWalkLeft; break;
+    case 'd': bit = cWalkRight; break;
+    case 'r': bit = cWalkUp; break;
+    case 'f': bit = cWalkDown; break;
+    default: return false;
+    }
+    if (_cameraMode != visilib::DemoCamera::WALK)
+        return false;
+    _walkFast = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) != 0;
+    if (down)
+        _walkKeys |= bit;
+    else
+        _walkKeys &= ~bit;
+    return true;
+}
+
+/* The arrows of the walk camera (as W/A/S/D), and Shift. */
+static bool
+zprWalkSpecial(int key, bool down)
+{
+    if (_cameraMode != visilib::DemoCamera::WALK)
+        return false;
+    unsigned bit = 0;
+    switch (key)
+    {
+    case GLUT_KEY_UP: bit = cWalkForward; break;
+    case GLUT_KEY_DOWN: bit = cWalkBack; break;
+    case GLUT_KEY_LEFT: bit = cWalkLeft; break;
+    case GLUT_KEY_RIGHT: bit = cWalkRight; break;
+#ifdef GLUT_KEY_SHIFT_L
+    case GLUT_KEY_SHIFT_L:
+    case GLUT_KEY_SHIFT_R:
+        _walkFast = down;
+        return true;
+#endif
+    default: return false;
+    }
+    _walkFast = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) != 0;
+    if (down)
+        _walkKeys |= bit;
+    else
+        _walkKeys &= ~bit;
+    return true;
+}
+
+/* The wheel: in walk mode, the speed (x1.25 a notch). True when it was used. */
+static bool
+zprWheel(int direction)
+{
+    if (_cameraMode != visilib::DemoCamera::WALK || direction == 0)
+        return false;
+    zprSetWalkSpeed(_walkSpeed * pow(1.25, direction > 0 ? 1.0 : -1.0));
+    return true;
+}
+
+/* The walk eye moved by the keys held, for dt seconds (capped at 0.1 s). Once they are all up after a move, the view
+counts as released (see zprTakeViewReleased). True when it moved. */
+static bool
+zprWalkStep(double dt)
+{
+    if (_cameraMode != visilib::DemoCamera::WALK || _walkKeys == 0)
+    {
+        if (_walkMoving)
+        {
+            _walkMoving = false;
+            _viewReleased = true;
+        }
+        return false;
+    }
+    dt = std::max(0.0, std::min(0.1, dt));
+    const double step = _walkSpeed * _scaling * dt * (_walkFast ? 4.0 : 1.0);
+    double forward[3], right[3];
+    visilib::DemoCamera::getWalkForward(_walkYaw, _walkPitch, forward);
+    visilib::DemoCamera::getWalkRight(_walkYaw, right);
+    const double f = ((_walkKeys & cWalkForward) ? 1.0 : 0.0) - ((_walkKeys & cWalkBack) ? 1.0 : 0.0);
+    const double r = ((_walkKeys & cWalkRight) ? 1.0 : 0.0) - ((_walkKeys & cWalkLeft) ? 1.0 : 0.0);
+    const double u = ((_walkKeys & cWalkUp) ? 1.0 : 0.0) - ((_walkKeys & cWalkDown) ? 1.0 : 0.0);
+    if (f == 0.0 && r == 0.0 && u == 0.0)
+        return false;
+    for (int k = 0; k < 3; k++)
+        _walkEye[k] += step * (f * forward[k] + r * right[k]);
+    _walkEye[2] += step * u;
+    zprApplyWalk();
+    _walkMoving = true;
+    glutPostRedisplay();
+    return true;
 }
 
 static void
