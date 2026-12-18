@@ -298,6 +298,7 @@ namespace visilibDemo
             std::shared_ptr<visilib::VisibilityQueryResult> queryResult;
             // Phase 2, run by the worker once the query is done (see runQuery)
             std::vector<visilib::ShadowDiscontinuityArc> arcs;
+            bool computeFormFactor = true;   // with the shadow discontinuities: the exact form factor too
             double formFactor = -1.0;
             double formFactorUndecided = -1.0;
             std::vector<float> receiver;
@@ -336,7 +337,7 @@ namespace visilibDemo
             config.exactMinimumAperture = mDemoConfiguration.minimumApertureEnabled && !mDemoConfiguration.monteCarlo;
             // shadow mode: the visible share of the lines from the light to the receiver, measured on the cells
             config.computeVisibilityMeasure = mDemoConfiguration.isShadowDiscontinuity() && !mDemoConfiguration.monteCarlo
-                && mDemoConfiguration.shadowArcs;
+                && mDemoConfiguration.shadowArcs && mDemoConfiguration.formFactor;
             config.visibilityMeasureSamples = size_t(std::max(1, mDemoConfiguration.measureSamples));
 #if EMBREE 
             config.useEmbree = mDemoConfiguration.embree;
@@ -365,8 +366,8 @@ namespace visilibDemo
                 config.detectApertureOnly = false;
                 if (config.solverType != VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER)
                     config.solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;
-                config.postProcessing = VisibilityExactQueryConfiguration::SHADOW_DISCONTINUITIES
-                    | VisibilityExactQueryConfiguration::FORM_FACTOR | VisibilityExactQueryConfiguration::LIGHTING;
+                config.postProcessing = VisibilityExactQueryConfiguration::SHADOW_DISCONTINUITIES | VisibilityExactQueryConfiguration::LIGHTING
+                    | (job.computeFormFactor ? VisibilityExactQueryConfiguration::FORM_FACTOR : 0);
                 if (config.shadowMonitor != nullptr)
                     config.shadowMonitor->clear();
             }
@@ -393,7 +394,8 @@ namespace visilibDemo
                 // the arcs of the visible cells (those found so far, when the query was stopped), drawn in the debugger too
                 queryResult.computeShadowDiscontinuities(job.arcs);
                 queryResult.addToDebugger(job.arcs);
-                queryResult.computeFormFactor(job.formFactor, job.formFactorUndecided);
+                if (job.computeFormFactor)
+                    queryResult.computeFormFactor(job.formFactor, job.formFactorUndecided);
             }
         }
 
@@ -412,6 +414,7 @@ namespace visilibDemo
             // Monte Carlo samples the visibility of the light: the shadow arcs are only traced by the exact search
             const bool exactShadow = mDemoConfiguration.isShadowDiscontinuity() && !mDemoConfiguration.monteCarlo;
             mJob.shadowDiscontinuities = exactShadow && mDemoConfiguration.shadowArcs;
+            mJob.computeFormFactor = mJob.shadowDiscontinuities && mDemoConfiguration.formFactor;
             /* Without the arcs, the query of the scene bake for this receiver: the lighting only (the split tree), no
             measure, the occluders clipped to the slab between the light and the receiver. It is set before the enlarged
             receiver below, which then reads the clip as the bake does. */
@@ -1809,6 +1812,11 @@ namespace visilibDemo
                 }
                 return;
             }
+            if (mDemoConfiguration.isShadowDiscontinuity() && !mDemoConfiguration.formFactor)
+            {
+                ImGui::TextDisabled("form-factor not computed");
+                return;
+            }
             // the running measure while the query runs (debug), that of the cells of the result once it is done
             const bool done = !isQueryRunning() && mFormFactor >= 0.0;
             const double measured = done ? mFormFactor : getDebugger()->getVisibleMeasure();
@@ -2330,6 +2338,10 @@ namespace visilibDemo
                 {
                     // off: only the split tree of the soft shadow image, the query the scene mode bakes for a receiver
                     forceDisplay |= ImGui::Checkbox("shadow discontinuities", &c.shadowArcs);
+                    // the measure needs the cells of the full query: none without the discontinuities
+                    ImGui::BeginDisabled(!c.shadowArcs);
+                    forceDisplay |= ImGui::Checkbox("compute exact form-factor", &c.formFactor);
+                    ImGui::EndDisabled();
                 }
             }
         }

@@ -92,7 +92,7 @@ namespace visilibDemo
         bool silhouetteOptimisation = true;
         VisibilityExactQueryConfiguration::PrecisionType precisionType = VisibilityExactQueryConfiguration::DOUBLE;
         NormalizationType normalization = NO_NORMALIZATION;
-        VisibilityExactQueryConfiguration::OccluderOrderingType occluderOrdering = VisibilityExactQueryConfiguration::RAY_SAMPLING_ORDERING; // the sequential solver
+        VisibilityExactQueryConfiguration::OccluderOrderingType occluderOrdering = VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING; // both exact solvers (the library's default)
         bool largeOccluders = false; // the sequential solver: the occluders hiding the most silhouette edges first
         int orderingRayCount = 200; // RAY_SAMPLING_ORDERING: the sample rays cast before the query
         int measureSamples = 256; // shadow mode: the quadrature points of the visibility measure (see VisibilityLineMeasure)
@@ -167,6 +167,9 @@ namespace visilibDemo
         tree of the query, from which the soft shadow image is lit: the very query the scene rendering mode bakes for
         a receiver (see DemoSceneBaker::makeConfiguration). */
         bool shadowArcs = true;
+        /* With the shadow discontinuities, the exact form factor too: the visibility measure during the query, then
+        that of the cells of the result (VisibilityExactQueryConfiguration::FORM_FACTOR). Off, the measure is skipped. */
+        bool formFactor = true;
 
         /* The scene rendering mode: how the triangles are grouped into receivers (DemoReceiverGrouping::Type), which
         receivers are baked (SceneReceivers: the geometry, the ground, the receiver polygon of the lighting layout, or
@@ -259,7 +262,7 @@ namespace visilibDemo
         the test, instead of a table that has to be kept in sync with the folder. */
         std::string expected;
 #if EMBREE
-        bool embree = false;
+        bool embree = true;   /* the library's ray casts through Embree, on whenever the demo is built with it */
 #endif
         /* Debug: the calls to the library of each Compute, and of each bake, logged to a new file of the traces
         folder (VisibilityExactQueryConfiguration::trace, see DemoHelper::traceFolder). */

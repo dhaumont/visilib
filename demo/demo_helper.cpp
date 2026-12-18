@@ -508,6 +508,7 @@ void DemoConfiguration::resetSection(Section section)
         receiverRotation = d.receiverRotation;
         enlargedReceiver = d.enlargedReceiver;
         shadowArcs = d.shadowArcs;
+        formFactor = d.formFactor;
         break;
     case SECTION_DISPLAY:
         display = d.display;
@@ -604,7 +605,7 @@ namespace
         "lightKind", "areaLightVertexCount", "pencilCoordinates",
         "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "occluderHeight",
         "occluderRotationX", "occluderRotationY", "occluderRotationZ", "occluderScaling",
-        "enlargedReceiver", "shadowArcs", "view", "trace",
+        "enlargedReceiver", "shadowArcs", "formFactor", "sceneRendering", "view", "trace",
         /* The keys of the case files of before the two modes, still in the test case folder until the tests are
         refactored: "scaling" and "normalization" are read, the others are known and ignored. */
         "scaling", "normalization", "phi", "eta", "detectApertureOnly", "directionalLight", "lightType", "lightingLayout",
@@ -862,6 +863,7 @@ std::string DemoConfiguration::jsonString() const
     root["occluderHeight"] = asJsonNumber(occluderHeight);
     root["enlargedReceiver"] = enlargedReceiver;
     root["shadowArcs"] = shadowArcs;
+    root["formFactor"] = formFactor;
     root["sceneRendering"] = { { "grouping", sceneGrouping }, { "receivers", sceneReceivers }, { "extract", sceneExtract }, { "backfaceCulling", sceneBackfaceCulling }, { "split", sceneSplit }, { "splitSize", sceneSplitSize }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
 
     root["monteCarlo"] = monteCarlo;
@@ -972,7 +974,10 @@ std::string DemoConfiguration::caseFileName() const
         // the scene mode always enlarges its ground (see isReceiverEnlarged): the flag is not part of its name
         segment(enlargedReceiver != d.enlargedReceiver && mode != SCENE_RENDERING, "enl", enlargedReceiver ? "1" : "0");
         if (mode == SHADOW_DISCONTINUITY)
+        {
             segment(shadowArcs != d.shadowArcs, "arc", shadowArcs ? "1" : "0");
+            segment(shadowArcs && formFactor != d.formFactor, "ff", formFactor ? "1" : "0");
+        }
         segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));
     }
 
@@ -1171,6 +1176,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
     if (mode == SCENE_RENDERING)
         enlargedReceiver = true;
     readBool(root, "shadowArcs", shadowArcs);
+    readBool(root, "formFactor", formFactor);
     if (root.contains("sceneRendering") && root["sceneRendering"].is_object())
     {
         const nlohmann::json& scene = root["sceneRendering"];
