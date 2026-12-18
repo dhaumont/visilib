@@ -41,7 +41,7 @@ namespace visilibDemo
         static size_t drawRemovedEdges(const visilib::HelperVisualDebugger* debugger);
         static size_t drawTriangles(const visilib::GeometryTriangleMeshDescription& info);
 
-        static size_t display(visilib::HelperVisualDebugger* debugger, const visilib::HelperTriangleMeshContainer& aScene, const std::vector<float>& v0, const std::vector<float>& v1, visilib::VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<visilib::ShadowDiscontinuityTrace>& someTraces, bool aCullSceneBackFaces = false);
+        static size_t display(visilib::HelperVisualDebugger* debugger, const visilib::HelperTriangleMeshContainer& aScene, const std::vector<float>& v0, const std::vector<float>& v1, visilib::VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<visilib::ShadowDiscontinuityTrace>& someTraces, bool aCullSceneBackFaces = false, bool aDrawReceiver = true);
         static void drawGridAndAxes(const visilib::HelperTriangleMeshContainer& aScene, const std::vector<float>& v0, const std::vector<float>& v1, const DemoDisplayOptions& options);
         static void drawShadowDiscontinuities(const std::vector<visilib::ShadowDiscontinuityTrace>& someTraces, const std::vector<float>& v0, const std::vector<float>& v1, const DemoDisplayOptions& options);
     };

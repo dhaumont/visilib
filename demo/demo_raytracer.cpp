@@ -23,6 +23,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <random>
 #include <thread>
 
@@ -70,6 +71,7 @@ namespace visilibDemo
         mPatchNormals.clear();
         mTrianglePatches.clear();
         mGroundPatch = -1;
+        mGroundTiles = GroundTiles();
         if (aBake != nullptr)
         {
             for (size_t p = 0; p < aBake->getPatches().size(); p++)
@@ -79,11 +81,94 @@ namespace visilibDemo
                 mPatchNormals.push_back(aBake->getPatches()[p].normal);
             }
             mTrianglePatches = aBake->getTrianglePatches();
-            mGroundPatch = aBake->getGroundPatch();
+            const std::vector<size_t>& grounds = aBake->getGroundPatches();
+            if (grounds.size() == 1)
+                mGroundPatch = int(grounds[0]);
+            else if (grounds.size() > 1)
+            {
+                // the tiles of a split ground, binned on a grid of about one tile per cell
+                GroundTiles& tiles = mGroundTiles;
+                DemoReceiverGrouping::getBasis(aBake->getPatches()[grounds[0]].normal, tiles.u, tiles.v);
+                double u0 = std::numeric_limits<double>::max(), v0 = u0, u1 = -u0, v1 = -u0, size = 0.0;
+                for (size_t p : grounds)
+                {
+                    std::vector<std::pair<double, double>> polygon;
+                    double tu0 = std::numeric_limits<double>::max(), tu1 = -tu0;
+                    for (const MathVector3d& x : aBake->getPatches()[p].polygon)
+                    {
+                        polygon.push_back(std::make_pair(x.dot(tiles.u), x.dot(tiles.v)));
+                        u0 = std::min(u0, polygon.back().first);
+                        u1 = std::max(u1, polygon.back().first);
+                        v0 = std::min(v0, polygon.back().second);
+                        v1 = std::max(v1, polygon.back().second);
+                        tu0 = std::min(tu0, polygon.back().first);
+                        tu1 = std::max(tu1, polygon.back().first);
+                    }
+                    size = std::max(size, tu1 - tu0);
+                    tiles.patches.push_back(int(p));
+                    tiles.polygons.push_back(polygon);
+                }
+                tiles.cell = std::max(size, 1e-30);
+                tiles.u0 = u0;
+                tiles.v0 = v0;
+                tiles.columns = std::max(1, int(std::ceil((u1 - u0) / tiles.cell)));
+                tiles.rows = std::max(1, int(std::ceil((v1 - v0) / tiles.cell)));
+                tiles.tolerance = 1e-9 * tiles.cell;
+                tiles.bins.assign(size_t(tiles.columns) * size_t(tiles.rows), std::vector<int>());
+                for (size_t t = 0; t < tiles.polygons.size(); t++)
+                {
+                    double a0 = std::numeric_limits<double>::max(), b0 = a0, a1 = -a0, b1 = -a0;
+                    for (const std::pair<double, double>& x : tiles.polygons[t])
+                    {
+                        a0 = std::min(a0, x.first);
+                        a1 = std::max(a1, x.first);
+                        b0 = std::min(b0, x.second);
+                        b1 = std::max(b1, x.second);
+                    }
+                    const int i0 = std::max(0, int(std::floor((a0 - u0) / tiles.cell))), i1 = std::min(tiles.columns - 1, int(std::floor((a1 - u0) / tiles.cell)));
+                    const int j0 = std::max(0, int(std::floor((b0 - v0) / tiles.cell))), j1 = std::min(tiles.rows - 1, int(std::floor((b1 - v0) / tiles.cell)));
+                    for (int j = j0; j <= j1; j++)
+                        for (int i = i0; i <= i1; i++)
+                            tiles.bins[size_t(j) * size_t(tiles.columns) + size_t(i)].push_back(int(t));
+                }
+            }
         }
         mLight = aLight;
         mGround = std::move(aGround);
         mSamples = std::max(1, aSamples);
+    }
+
+    int DemoRayTracer::findGroundPatch(const MathVector3d& aPoint) const
+    {
+        const GroundTiles& tiles = mGroundTiles;
+        if (tiles.patches.empty())
+            return mGroundPatch;
+        const double pu = aPoint.dot(tiles.u), pv = aPoint.dot(tiles.v);
+        const int i = int(std::floor((pu - tiles.u0) / tiles.cell)), j = int(std::floor((pv - tiles.v0) / tiles.cell));
+        // the cell of the point, and its neighbours for a point on a border of the grid
+        for (int dj = 0; dj <= 1; dj++)
+        {
+            for (int di = 0; di <= 1; di++)
+            {
+                const int ci = std::max(0, std::min(tiles.columns - 1, i - di)), cj = std::max(0, std::min(tiles.rows - 1, j - dj));
+                for (int t : tiles.bins[size_t(cj) * size_t(tiles.columns) + size_t(ci)])
+                {
+                    const std::vector<std::pair<double, double>>& polygon = tiles.polygons[size_t(t)];
+                    bool inside = true;
+                    for (size_t k = 0; k < polygon.size() && inside; k++)
+                    {
+                        const std::pair<double, double>& a = polygon[k];
+                        const std::pair<double, double>& b = polygon[(k + 1) % polygon.size()];
+                        const double du = b.first - a.first, dv = b.second - a.second;
+                        const double length = std::sqrt(du * du + dv * dv);
+                        inside = du * (pv - a.second) - dv * (pu - a.first) >= -tiles.tolerance * length;
+                    }
+                    if (inside)
+                        return tiles.patches[size_t(t)];
+                }
+            }
+        }
+        return -1;
     }
 
     void DemoRayTracer::setTriangles(std::vector<MathVector3d> someTriangles)
@@ -362,7 +447,7 @@ namespace visilibDemo
             return;
         }
 
-        const int patch = aHit == -2 ? mGroundPatch : (size_t(aHit) < mTrianglePatches.size() ? mTrianglePatches[size_t(aHit)] : -1);
+        const int patch = aHit == -2 ? findGroundPatch(aPoint) : (size_t(aHit) < mTrianglePatches.size() ? mTrianglePatches[size_t(aHit)] : -1);
         // the side of the patch the view ray meets has its own tree
         static const DemoBakeEntry cPending;
         const bool known = patch >= 0 && size_t(patch) < mPatchNormals.size();

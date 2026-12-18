@@ -534,6 +534,8 @@ void DemoConfiguration::resetSection(Section section)
         sceneReceivers = d.sceneReceivers;
         sceneExtract = d.sceneExtract;
         sceneBackfaceCulling = d.sceneBackfaceCulling;
+        sceneSplit = d.sceneSplit;
+        sceneSplitSize = d.sceneSplitSize;
         sceneMaxSeconds = d.sceneMaxSeconds;
         sceneThreads = d.sceneThreads;
         break;
@@ -857,7 +859,7 @@ std::string DemoConfiguration::jsonString() const
     root["occluderHeight"] = asJsonNumber(occluderHeight);
     root["enlargedReceiver"] = enlargedReceiver;
     root["shadowArcs"] = shadowArcs;
-    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "receivers", sceneReceivers }, { "extract", sceneExtract }, { "backfaceCulling", sceneBackfaceCulling }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
+    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "receivers", sceneReceivers }, { "extract", sceneExtract }, { "backfaceCulling", sceneBackfaceCulling }, { "split", sceneSplit }, { "splitSize", sceneSplitSize }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
 
     root["monteCarlo"] = monteCarlo;
     root["minimumApertureEnabled"] = minimumApertureEnabled;
@@ -958,9 +960,11 @@ std::string DemoConfiguration::caseFileName() const
             segment(sceneExtract != d.sceneExtract, "ext", std::to_string(sceneExtract));
             // the names of before for the geometry with or without the ground
             segment(sceneReceivers != d.sceneReceivers, "gnd", sceneReceivers == SCENE_GEOMETRY ? "0" : sceneReceivers == SCENE_GROUND_ONLY ? "only" : "1");
+            // the split: a bake of its own (its triangles, its patches and its tiles differ)
+            segment(sceneSplit != SPLIT_NONE, "split", pair(std::to_string(sceneSplit), fileNameTag(sceneSplitSize)));
         }
-        // the scene mode enlarges only the ground: without it, the flag changes nothing
-        segment(enlargedReceiver != d.enlargedReceiver && (mode != SCENE_RENDERING || hasSceneGround()), "enl", enlargedReceiver ? "1" : "0");
+        // the scene mode always enlarges its ground (see isReceiverEnlarged): the flag is not part of its name
+        segment(enlargedReceiver != d.enlargedReceiver && mode != SCENE_RENDERING, "enl", enlargedReceiver ? "1" : "0");
         if (mode == SHADOW_DISCONTINUITY)
             segment(shadowArcs != d.shadowArcs, "arc", shadowArcs ? "1" : "0");
         segment(solverType != d.solverType && !monteCarlo, "", solverTag(solverType));
@@ -1157,6 +1161,9 @@ void DemoConfiguration::readConfig(const std::string& filename)
     readNumber(root, "occluderScaling", occluderScaling);
 
     readBool(root, "enlargedReceiver", enlargedReceiver);
+    // the scene mode always enlarges its ground: a file written before says so too
+    if (mode == SCENE_RENDERING)
+        enlargedReceiver = true;
     readBool(root, "shadowArcs", shadowArcs);
     if (root.contains("sceneRendering") && root["sceneRendering"].is_object())
     {
@@ -1173,6 +1180,13 @@ void DemoConfiguration::readConfig(const std::string& filename)
         sceneExtract = std::max(0, std::min(int(SCENE_EXTRACT_COUNT) - 1, sceneExtract));
         sceneBackfaceCulling = true;
         readBool(scene, "backfaceCulling", sceneBackfaceCulling);
+        sceneSplit = SPLIT_NONE;
+        readNumber(scene, "split", sceneSplit);
+        sceneSplit = std::max(0, std::min(int(SCENE_SPLIT_COUNT) - 1, sceneSplit));
+        sceneSplitSize = DemoConfiguration().sceneSplitSize;
+        readNumber(scene, "splitSize", sceneSplitSize);
+        if (!(sceneSplitSize > 0.0))
+            sceneSplitSize = DemoConfiguration().sceneSplitSize;
         readNumber(scene, "maxSeconds", sceneMaxSeconds);
         sceneMaxSeconds = std::max(0.0, sceneMaxSeconds);
         readNumber(scene, "threads", sceneThreads);

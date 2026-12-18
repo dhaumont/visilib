@@ -111,11 +111,24 @@ namespace visilibDemo
         /* The name of the grouping, stored in the bake file. */
         virtual const char* getName() const = 0;
 
-        static std::unique_ptr<DemoReceiverGrouping> create(Type aType);
+        /* The grouping of aType; aMaximumEdge > 0 keeps every edge of the planar patches under it (see
+        DemoPlanarPatchGrouping), 0 for no limit. */
+        static std::unique_ptr<DemoReceiverGrouping> create(Type aType, double aMaximumEdge = 0.0);
         static const char* typeName(Type aType);
 
         /* The patch of a convex polygon: its normal, the polygon made counterclockwise about it. False when degenerate. */
         static bool makePatch(const std::vector<visilib::MathVector3d>& aPolygon, DemoReceiverPatch& aPatch);
+        /* A convex polygon (counterclockwise about aNormal, of unit length) cut into tiles: the squares of side aSize of
+        a grid of its plane, each clipped to the polygon, the slivers (area below 1e-9 of a square) left out. Each tile
+        is convex and counterclockwise about aNormal; together they cover the polygon. False, and no tile, when the
+        grid would have more than aMaximumTiles squares. */
+        static bool splitPolygon(const std::vector<visilib::MathVector3d>& aPolygon, const visilib::MathVector3d& aNormal, double aSize,
+            std::vector<std::vector<visilib::MathVector3d>>& someTiles, size_t aMaximumTiles = 1000000);
+        /* The convex hull of points of a plane, counterclockwise about its normal aNormal (of unit length), without
+        collinear vertices. */
+        static std::vector<visilib::MathVector3d> getPlanarHull(const std::vector<visilib::MathVector3d>& somePoints, const visilib::MathVector3d& aNormal);
+        /* Two unit vectors u, v of the plane of aNormal (of unit length), with u x v = aNormal. */
+        static void getBasis(const visilib::MathVector3d& aNormal, visilib::MathVector3d& u, visilib::MathVector3d& v);
     };
 
     class DemoPerTriangleGrouping : public DemoReceiverGrouping
@@ -128,14 +141,18 @@ namespace visilibDemo
     /* Coplanar, same-facing, edge-adjacent triangles of a mesh, grown greedily from a seed: a neighbour joins when the
     2D convex hull of the patch with it has the area of their triangles (to a relative 1e-6: the scene is turned in
     floats, so coplanar faces are coplanar to the float rounding). The polygon is that hull, without collinear vertices,
-    its vertices those of the triangles. */
+    its vertices those of the triangles. With a maximum edge, a neighbour joins only when no edge of the grown hull is
+    longer than it (the split scene: its triangles are not merged back into large receivers). */
     class DemoPlanarPatchGrouping : public DemoReceiverGrouping
     {
     public:
+        explicit DemoPlanarPatchGrouping(double aMaximumEdge = 0.0) : mMaximumEdge(aMaximumEdge) {}
         void build(const DemoSceneTriangles& someTriangles, std::vector<DemoReceiverPatch>& somePatches) const override;
         const char* getName() const override { return "planar patches"; }
 
         /* The relative tolerance of the coplanarity and the convexity tests. */
         static constexpr double cTolerance = 1e-6;
+    private:
+        double mMaximumEdge = 0.0;   /* 0: no limit */
     };
 }

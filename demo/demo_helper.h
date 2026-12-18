@@ -88,7 +88,7 @@ namespace visilibDemo
             return enable ? "ON" : "OFF";
         }
         size_t vertexCount0 = 3;
-        size_t vertexCount1 = 3;
+        size_t vertexCount1 = 4;   /* the receiver: a quad by default, in every mode */
         bool silhouetteOptimisation = true;
         VisibilityExactQueryConfiguration::PrecisionType precisionType = VisibilityExactQueryConfiguration::DOUBLE;
         NormalizationType normalization = NO_NORMALIZATION;
@@ -159,6 +159,9 @@ namespace visilibDemo
         }
         /* The shadow mode traces the arcs on the receiver polygon, or on the whole plane of the receiver. */
         bool enlargedReceiver = false;
+        /* Whether the receiver is enlarged: always in the scene rendering mode (its ground holds every shadow), else as
+        enlargedReceiver says. */
+        bool isReceiverEnlarged() const { return mode == SCENE_RENDERING || enlargedReceiver; }
 
         /* The shadow mode traces the shadow discontinuities (with the form factor), or, off, records only the split
         tree of the query, from which the soft shadow image is lit: the very query the scene rendering mode bakes for
@@ -184,6 +187,14 @@ namespace visilibDemo
         baked and shown, in the 3D view and in the ray-traced image. Not part of the case name: the same bake file holds
         both sides, the back sides baked once the culling is off. */
         bool sceneBackfaceCulling = true;
+        /* Split large polygons: the scene triangles (their edges halved until none is longer than sceneSplitSize, the
+        planar patches kept under it too), the ground (cut into tiles of that side), or both, so that no receiver query
+        is too large. The order of the "Split large polygons" combo. */
+        enum SceneSplit { SPLIT_NONE, SPLIT_GEOMETRY, SPLIT_GROUND, SPLIT_GROUND_AND_GEOMETRY, SCENE_SPLIT_COUNT };
+        int sceneSplit = SPLIT_NONE;
+        double sceneSplitSize = 0.1;   /* the longest edge, in scene units */
+        bool splitsGeometry() const { return sceneSplit == SPLIT_GEOMETRY || sceneSplit == SPLIT_GROUND_AND_GEOMETRY; }
+        bool splitsGround() const { return sceneSplit == SPLIT_GROUND || sceneSplit == SPLIT_GROUND_AND_GEOMETRY; }
         double sceneMaxSeconds = 0.0;
         int sceneThreads = 0;   /* the worker threads of the bake (0: one per core); not part of the case name (the trees do not depend on it) */
 

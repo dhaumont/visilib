@@ -22,6 +22,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <utility>
 
@@ -83,14 +84,134 @@ namespace visilibDemo
             return 0.5 * area;
         }
 
-        /* Two unit vectors u, v with u x v = n (n of unit length). */
         void getBasis(const MathVector3d& n, MathVector3d& u, MathVector3d& v)
         {
-            const MathVector3d other = std::fabs(n.x) < 0.9 ? MathVector3d(1, 0, 0) : MathVector3d(0, 1, 0);
-            u = MathVector3d::cross(other, n);
-            u.normalize();
-            v = MathVector3d::cross(n, u);
+            DemoReceiverGrouping::getBasis(n, u, v);
         }
+
+        /* Whether an edge of the polygon is longer than aMaximum (0: no limit). */
+        bool hasLongEdge(const std::vector<PlanePoint>& aPolygon, double aMaximum)
+        {
+            if (!(aMaximum > 0.0))
+                return false;
+            const double limit2 = aMaximum * aMaximum * (1.0 + 1e-9);
+            for (size_t i = 0; i < aPolygon.size(); i++)
+            {
+                const PlanePoint& a = aPolygon[i];
+                const PlanePoint& b = aPolygon[(i + 1) % aPolygon.size()];
+                if ((b.u - a.u) * (b.u - a.u) + (b.v - a.v) * (b.v - a.v) > limit2)
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    void DemoReceiverGrouping::getBasis(const MathVector3d& n, MathVector3d& u, MathVector3d& v)
+    {
+        const MathVector3d other = std::fabs(n.x) < 0.9 ? MathVector3d(1, 0, 0) : MathVector3d(0, 1, 0);
+        u = MathVector3d::cross(other, n);
+        u.normalize();
+        v = MathVector3d::cross(n, u);
+    }
+
+    std::vector<MathVector3d> DemoReceiverGrouping::getPlanarHull(const std::vector<MathVector3d>& somePoints, const MathVector3d& aNormal)
+    {
+        MathVector3d u, v;
+        getBasis(aNormal, u, v);
+        std::vector<PlanePoint> points;
+        double extent = 0.0;
+        for (const MathVector3d& p : somePoints)
+        {
+            PlanePoint point;
+            point.u = p.dot(u);
+            point.v = p.dot(v);
+            point.vertex = p;
+            points.push_back(point);
+            extent = std::max(extent, std::max(std::fabs(point.u), std::fabs(point.v)));
+        }
+        std::vector<MathVector3d> hull;
+        for (const PlanePoint& p : getConvexHull(points, 1e-12 * extent * extent))
+            hull.push_back(p.vertex);
+        return hull;
+    }
+
+    bool DemoReceiverGrouping::splitPolygon(const std::vector<MathVector3d>& aPolygon, const MathVector3d& aNormal, double aSize,
+        std::vector<std::vector<MathVector3d>>& someTiles, size_t aMaximumTiles)
+    {
+        someTiles.clear();
+        if (aPolygon.size() < 3 || !(aSize > 0.0))
+            return false;
+        MathVector3d u, v;
+        getBasis(aNormal, u, v);
+        const double offset = aNormal.dot(aPolygon[0]);
+        std::vector<PlanePoint> polygon;
+        double u0 = std::numeric_limits<double>::max(), v0 = u0, u1 = -u0, v1 = -u0;
+        for (const MathVector3d& p : aPolygon)
+        {
+            PlanePoint point;
+            point.u = p.dot(u);
+            point.v = p.dot(v);
+            polygon.push_back(point);
+            u0 = std::min(u0, point.u);
+            u1 = std::max(u1, point.u);
+            v0 = std::min(v0, point.v);
+            v1 = std::max(v1, point.v);
+        }
+        const double columns = std::max(1.0, std::ceil((u1 - u0) / aSize)), rows = std::max(1.0, std::ceil((v1 - v0) / aSize));
+        if (columns * rows > double(aMaximumTiles))
+            return false;
+        // a square clipped to each edge of the convex polygon in turn (Sutherland-Hodgman)
+        auto clip = [&polygon](std::vector<PlanePoint> aSubject)
+        {
+            for (size_t i = 0; i < polygon.size() && !aSubject.empty(); i++)
+            {
+                const PlanePoint& a = polygon[i];
+                const PlanePoint& b = polygon[(i + 1) % polygon.size()];
+                auto side = [&a, &b](const PlanePoint& p) { return (b.u - a.u) * (p.v - a.v) - (b.v - a.v) * (p.u - a.u); };
+                std::vector<PlanePoint> kept;
+                for (size_t j = 0; j < aSubject.size(); j++)
+                {
+                    const PlanePoint& p = aSubject[j];
+                    const PlanePoint& q = aSubject[(j + 1) % aSubject.size()];
+                    const double sp = side(p), sq = side(q);
+                    if (sp >= 0.0)
+                        kept.push_back(p);
+                    if ((sp >= 0.0) != (sq >= 0.0))
+                    {
+                        const double t = sp / (sp - sq);
+                        PlanePoint x;
+                        x.u = p.u + t * (q.u - p.u);
+                        x.v = p.v + t * (q.v - p.v);
+                        kept.push_back(x);
+                    }
+                }
+                aSubject.swap(kept);
+            }
+            return aSubject;
+        };
+        const double sliver = 1e-9 * aSize * aSize;
+        for (int j = 0; j < int(rows); j++)
+        {
+            for (int i = 0; i < int(columns); i++)
+            {
+                // the last column and row end on the polygon's extent
+                const double ua = u0 + i * aSize, ub = i + 1 == int(columns) ? u1 : u0 + (i + 1) * aSize;
+                const double va = v0 + j * aSize, vb = j + 1 == int(rows) ? v1 : v0 + (j + 1) * aSize;
+                std::vector<PlanePoint> square(4);
+                square[0].u = ua; square[0].v = va;
+                square[1].u = ub; square[1].v = va;
+                square[2].u = ub; square[2].v = vb;
+                square[3].u = ua; square[3].v = vb;
+                const std::vector<PlanePoint> tile = clip(square);
+                if (tile.size() < 3 || !(getArea(tile) > sliver))
+                    continue;
+                std::vector<MathVector3d> points;
+                for (const PlanePoint& p : tile)
+                    points.push_back(aNormal * offset + u * p.u + v * p.v);
+                someTiles.push_back(points);
+            }
+        }
+        return true;
     }
 
     MathVector3d DemoSceneTriangle::getAreaNormal() const
@@ -141,10 +262,10 @@ namespace visilibDemo
         mFirst.push_back(mTriangles.size());
     }
 
-    std::unique_ptr<DemoReceiverGrouping> DemoReceiverGrouping::create(Type aType)
+    std::unique_ptr<DemoReceiverGrouping> DemoReceiverGrouping::create(Type aType, double aMaximumEdge)
     {
         if (aType == PLANAR_PATCHES)
-            return std::make_unique<DemoPlanarPatchGrouping>();
+            return std::make_unique<DemoPlanarPatchGrouping>(aMaximumEdge);
         return std::make_unique<DemoPerTriangleGrouping>();
     }
 
@@ -270,6 +391,9 @@ namespace visilibDemo
                                 points.push_back(project(candidate.vertices[j]));
                             std::vector<PlanePoint> grown = getConvexHull(points, collinear);
                             if (std::fabs(getArea(grown) - (area + candidateArea)) > cTolerance * (area + candidateArea))
+                                continue;
+                            // the split scene: no receiver longer than the split
+                            if (hasLongEdge(grown, mMaximumEdge))
                                 continue;
                             hull = grown;
                             area += candidateArea;

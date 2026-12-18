@@ -383,7 +383,7 @@ void DemoDebugVisualisationGl::drawGridAndAxes(const visilib::HelperTriangleMesh
 #endif
 }
 
-size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const visilib::HelperTriangleMeshContainer & scene, const std::vector<float> & v0, const std::vector<float> & v1, VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<ShadowDiscontinuityTrace>& someTraces, bool aCullSceneBackFaces)
+size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const visilib::HelperTriangleMeshContainer & scene, const std::vector<float> & v0, const std::vector<float> & v1, VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<ShadowDiscontinuityTrace>& someTraces, bool aCullSceneBackFaces, bool aDrawReceiver)
 {
 #ifdef USE_GLUT
 
@@ -469,7 +469,9 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
         glDisable(GL_CULL_FACE);
     }
     DemoDebugVisualisationGl::drawPolygon(v0);
-    DemoDebugVisualisationGl::drawPolygon(v1);
+    // the scene rendering mode draws its receiver itself, by what the bake found (see VisilibDemoMain::drawBakeOverlay)
+    if (aDrawReceiver)
+        DemoDebugVisualisationGl::drawPolygon(v1);
 
     glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 
@@ -478,13 +480,15 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
     glColor3f(0.9f, 0.9f, 0.9f);
 
     DemoDebugVisualisationGl::drawPolygonEdges(v0);
-    DemoDebugVisualisationGl::drawPolygonEdges(v1);
+    if (aDrawReceiver)
+        DemoDebugVisualisationGl::drawPolygonEdges(v1);
 
     glColor3f(255.0f, 255.0f, 0.0f);
 
     glPointSize(3);
     DemoDebugVisualisationGl::drawPolygonPoints(v0);
-    DemoDebugVisualisationGl::drawPolygonPoints(v1);
+    if (aDrawReceiver)
+        DemoDebugVisualisationGl::drawPolygonPoints(v1);
 
     glLineWidth(1);
     if (options.stabbingLines)

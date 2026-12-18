@@ -68,13 +68,16 @@ namespace visilibDemo
         void setPatches(std::vector<DemoReceiverPatch> somePatches, size_t aTriangleCount, size_t aLightCount);
 
         const std::vector<DemoReceiverPatch>& getPatches() const { return mPatches; }
-        /* The patch of each scene triangle (-1 for none: a degenerate triangle), and the ground's (-1 without it). */
+        /* The patch of each scene triangle (-1 for none: a degenerate triangle), and the ground's: one patch, or its
+        tiles when the ground is split (none without a ground). */
         const std::vector<int>& getTrianglePatches() const { return mTrianglePatches; }
-        int getGroundPatch() const { return mGroundPatch; }
+        const std::vector<size_t>& getGroundPatches() const { return mGroundPatches; }
+        bool isGroundPatch(size_t aPatch) const { return aPatch < mPatches.size() && mPatches[aPatch].ground; }
         size_t getLightCount() const { return mEntries.size(); }
 
         /* The ground polygon as the bake of aLight lit it: the receiver of its tree (enlarged when the bake enlarged
-        it, see DemoSceneBaker), else the ground patch as given; empty without a ground. */
+        it, see DemoSceneBaker), else the ground patch as given; a split ground: the convex hull of its tiles (enlarged
+        before it was split, see DemoSceneBaker::Job::groundSplit); empty without a ground. */
         std::vector<visilib::MathVector3d> getGroundPolygon(size_t aLight) const;
 
         enum Side
@@ -106,7 +109,7 @@ namespace visilibDemo
     private:
         std::vector<DemoReceiverPatch> mPatches;
         std::vector<int> mTrianglePatches;
-        int mGroundPatch = -1;
+        std::vector<size_t> mGroundPatches;
         std::vector<std::vector<DemoBakeEntry>> mEntries;   /* [light][2 patch + side] */
         size_t mRevision = 0;
         mutable std::mutex mMutex;

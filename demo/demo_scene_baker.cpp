@@ -77,7 +77,7 @@ namespace visilibDemo
         const VisibilityExactQueryConfiguration& c = aConfiguration;
         HelperBinaryStream::write(bytes, int32_t(c.getLightType()));
         HelperBinaryStream::write(bytes, int32_t(c.solverType));
-        if (c.enlargedReceiver && aScene.getGroundPatch() >= 0)   // only when on: the bakes made before it stay valid
+        if (c.enlargedReceiver && !aScene.getGroundPatches().empty())   // only when on: the bakes made before it stay valid
             HelperBinaryStream::write(bytes, uint8_t(0xE1));
         // what is extracted, only when it is not the split tree alone: the bakes made before it stay valid
         if (c.postProcessing != VisibilityExactQueryConfiguration::LIGHTING)
@@ -312,7 +312,7 @@ namespace visilibDemo
             return !mStop;
         }
         GeometryOccluderSet* occluderSet = mOccluderSet;   // shared by the workers, only read
-        if (patch.ground && mJob.config.enlargedReceiver)
+        if (patch.ground && mJob.config.enlargedReceiver && !mJob.groundSplit)
         {
             /* The ground enlarged to hold every shadow of the occluders (of the slab), as the shadow mode traces them:
             computed here, in the worker, since it may take long. The tree keeps it as its receiver (see
@@ -396,10 +396,11 @@ namespace visilibDemo
                     work.push_back(std::make_pair(p, side));
             }
         }
-        // the ground before all: its query is the longest (the largest receiver, enlarged or not, seeing every occluder)
-        const int ground = mScene->getGroundPatch();
-        if (ground >= 0)
-            areas[size_t(ground)] = std::numeric_limits<double>::infinity();
+        // the ground before all: its query is the longest (the largest receiver, enlarged or not, seeing every occluder);
+        // the tiles of a split ground are receivers as the others, by their area
+        if (!mJob.groundSplit)
+            for (size_t ground : mScene->getGroundPatches())
+                areas[ground] = std::numeric_limits<double>::infinity();
         std::stable_sort(work.begin(), work.end(), [&areas](const std::pair<size_t, size_t>& a, const std::pair<size_t, size_t>& b) { return areas[a.first] > areas[b.first]; });
 
         if (work.empty())

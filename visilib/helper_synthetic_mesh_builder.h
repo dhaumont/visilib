@@ -25,6 +25,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <vector>
 #include <stdlib.h>
 #include <unordered_map>
+#include <cstdint>
+#include <algorithm>
 
 #include "math_vector_3.h"
 #include "helper_triangle_mesh.h"
@@ -148,11 +150,141 @@ namespace visilib
 
         /** @brief Scale the input scene such that it fits in a unit cube*/
         static void rescaleToUnitBox(HelperTriangleMeshContainer* scene);
+
+        /** @brief Split the triangles of a mesh until no edge is longer than aMaximumEdge: each pass halves every edge
+        longer than it at its midpoint, shared by the two triangles of the edge (conforming red/green refinement: the
+        mesh stays connected as it was, a closed mesh stays closed), each triangle split by the count of its halved
+        edges (3: into 4, the Regular pattern of subdivide; 1: into 2, from the midpoint to the opposite vertex; 2: into
+        3, the two midpoints joined, the quad left cut along its shorter diagonal), each child wound as its parent.
+        @return false when stopped before the end: aMaximumTriangles reached, or the passes exhausted (the mesh is then
+        valid, only less split)*/
+        static bool splitLongEdges(std::vector<int>& indices, std::vector<MathVector3f>& vertices, float aMaximumEdge, size_t aMaximumTriangles = 50000000);
+
+        /** @brief splitLongEdges on each mesh of the scene, the meshes prepared again*/
+        static bool splitLongEdges(HelperTriangleMeshContainer* scene, float aMaximumEdge, size_t aMaximumTriangles = 50000000);
     private:
 
         /** @brief Subdivide a mesh given by its vertex table and index table following a given pattern*/
         static void subdivide(std::vector<int>& indices, std::vector<MathVector3f>& vertices, SubdivisionPatternType pattern = Regular);
     };
+
+    inline bool HelperSyntheticMeshBuilder::splitLongEdges(std::vector<int>& indices, std::vector<MathVector3f>& vertices, float aMaximumEdge, size_t aMaximumTriangles)
+    {
+        if (!(aMaximumEdge > 0.0f))
+        {
+            return false;
+        }
+        const double limit2 = double(aMaximumEdge) * double(aMaximumEdge);
+        auto isLong = [&vertices, limit2](int a, int b)
+        {
+            const MathVector3f d = vertices[size_t(b)] - vertices[size_t(a)];
+            return double(d.x) * d.x + double(d.y) * d.y + double(d.z) * d.z > limit2;
+        };
+        auto length2 = [&vertices](int a, int b)
+        {
+            const MathVector3f d = vertices[size_t(b)] - vertices[size_t(a)];
+            return double(d.x) * d.x + double(d.y) * d.y + double(d.z) * d.z;
+        };
+
+        const int cMaximumPasses = 32;
+        for (int pass = 0; pass < cMaximumPasses; pass++)
+        {
+            // the midpoint of each long edge, shared by its triangles
+            const uint64_t count = vertices.size();
+            std::unordered_map<uint64_t, int> midpoints;
+            auto midpoint = [&](int a, int b)
+            {
+                const uint64_t key = a < b ? uint64_t(a) * count + uint64_t(b) : uint64_t(b) * count + uint64_t(a);
+                auto found = midpoints.find(key);
+                if (found != midpoints.end())
+                {
+                    return found->second;
+                }
+                const int m = int(vertices.size());
+                vertices.push_back((vertices[size_t(a)] + vertices[size_t(b)]) * 0.5f);
+                midpoints.emplace(key, m);
+                return m;
+            };
+
+            std::vector<int> result;
+            result.reserve(indices.size());
+            bool split = false;
+            for (size_t t = 0; t + 2 < indices.size(); t += 3)
+            {
+                const int v[3] = { indices[t], indices[t + 1], indices[t + 2] };
+                // edge k runs from v[k] to v[k + 1]
+                bool marked[3];
+                int markedCount = 0;
+                for (int k = 0; k < 3; k++)
+                {
+                    marked[k] = isLong(v[k], v[(k + 1) % 3]);
+                    markedCount += marked[k] ? 1 : 0;
+                }
+                if (markedCount == 0)
+                {
+                    result.insert(result.end(), v, v + 3);
+                    continue;
+                }
+                split = true;
+                if (markedCount == 3)
+                {
+                    const int m01 = midpoint(v[0], v[1]), m12 = midpoint(v[1], v[2]), m20 = midpoint(v[2], v[0]);
+                    const int children[12] = { v[0], m01, m20, m01, v[1], m12, m20, m12, v[2], m01, m12, m20 };
+                    result.insert(result.end(), children, children + 12);
+                }
+                else if (markedCount == 1)
+                {
+                    // rotated so that the halved edge is a-b
+                    const int k = marked[0] ? 0 : (marked[1] ? 1 : 2);
+                    const int a = v[k], b = v[(k + 1) % 3], c = v[(k + 2) % 3];
+                    const int m = midpoint(a, b);
+                    const int children[6] = { a, m, c, m, b, c };
+                    result.insert(result.end(), children, children + 6);
+                }
+                else
+                {
+                    // rotated so that the edge kept is c-a: a-b and b-c are halved
+                    const int k = !marked[0] ? 1 : (!marked[1] ? 2 : 0);
+                    const int a = v[k], b = v[(k + 1) % 3], c = v[(k + 2) % 3];
+                    const int mab = midpoint(a, b), mbc = midpoint(b, c);
+                    // the corner at b, then the quad a, mab, mbc, c cut along its shorter diagonal
+                    int children[9] = { mab, b, mbc, 0, 0, 0, 0, 0, 0 };
+                    if (length2(a, mbc) <= length2(mab, c))
+                    {
+                        const int quad[6] = { a, mab, mbc, a, mbc, c };
+                        std::copy(quad, quad + 6, children + 3);
+                    }
+                    else
+                    {
+                        const int quad[6] = { a, mab, c, mab, mbc, c };
+                        std::copy(quad, quad + 6, children + 3);
+                    }
+                    result.insert(result.end(), children, children + 9);
+                }
+            }
+            if (!split)
+            {
+                return true;
+            }
+            indices.swap(result);
+            if (indices.size() / 3 >= aMaximumTriangles)
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    inline bool HelperSyntheticMeshBuilder::splitLongEdges(HelperTriangleMeshContainer* scene, float aMaximumEdge, size_t aMaximumTriangles)
+    {
+        bool complete = true;
+        for (HelperTriangleMesh* mesh : scene->getMeshArray())
+        {
+            complete = splitLongEdges(mesh->getIndices(), mesh->getVertices(), aMaximumEdge, aMaximumTriangles) && complete;
+            mesh->prepare();
+        }
+        return complete;
+    }
 
     inline void HelperSyntheticMeshBuilder::subdivide(std::vector<int>& indices, std::vector<MathVector3f>& vertices, SubdivisionPatternType pattern)
     {

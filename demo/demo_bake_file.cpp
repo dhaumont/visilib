@@ -41,7 +41,7 @@ namespace visilibDemo
         std::lock_guard<std::mutex> lock(anOther.mMutex);
         mPatches = anOther.mPatches;
         mTrianglePatches = anOther.mTrianglePatches;
-        mGroundPatch = anOther.mGroundPatch;
+        mGroundPatches = anOther.mGroundPatches;
         mEntries = anOther.mEntries;
         mRevision = anOther.mRevision;
     }
@@ -51,11 +51,11 @@ namespace visilibDemo
         std::lock_guard<std::mutex> lock(mMutex);
         mPatches = std::move(somePatches);
         mTrianglePatches.assign(aTriangleCount, -1);
-        mGroundPatch = -1;
+        mGroundPatches.clear();
         for (size_t p = 0; p < mPatches.size(); p++)
         {
             if (mPatches[p].ground)
-                mGroundPatch = int(p);
+                mGroundPatches.push_back(p);
             for (size_t t : mPatches[p].triangles)
             {
                 if (t < aTriangleCount)
@@ -100,12 +100,21 @@ namespace visilibDemo
 
     std::vector<MathVector3d> DemoBakedScene::getGroundPolygon(size_t aLight) const
     {
-        if (mGroundPatch < 0)
+        if (mGroundPatches.empty())
             return std::vector<MathVector3d>();
-        const DemoBakeEntry entry = getEntry(aLight, size_t(mGroundPatch), FRONT);
+        if (mGroundPatches.size() > 1)
+        {
+            // the tiles: their hull, the ground they were cut from
+            std::vector<MathVector3d> points;
+            for (size_t p : mGroundPatches)
+                points.insert(points.end(), mPatches[p].polygon.begin(), mPatches[p].polygon.end());
+            return DemoReceiverGrouping::getPlanarHull(points, mPatches[mGroundPatches[0]].normal);
+        }
+        const size_t ground = mGroundPatches[0];
+        const DemoBakeEntry entry = getEntry(aLight, ground, FRONT);
         if (entry.status == DemoBakeStatus::TREE && entry.tree != nullptr && entry.tree->getLight().getReceiver().size() >= 3)
             return entry.tree->getLight().getReceiver();
-        return mPatches[size_t(mGroundPatch)].polygon;
+        return mPatches[ground].polygon;
     }
 
     DemoBakedScene::Counts DemoBakedScene::getCounts(size_t aLight, bool aFrontOnly) const

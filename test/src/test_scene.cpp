@@ -37,6 +37,7 @@ bake of their split trees, its file, and the resume of an interrupted bake. */
 #include "../demo/demo_scene_receivers.h"
 #include "../demo/demo_bake_file.h"
 #include "../demo/demo_scene_baker.h"
+#include "helper_synthetic_mesh_builder.h"
 #include "test_definition.h"
 #include "math_line_halfspace.h"
 
@@ -350,7 +351,7 @@ namespace
             std::shared_ptr<DemoBakedScene> sceneD = d.open(opened, true);
             SCENE_CHECK(d.job.hash != plainHash && opened == DemoBakeFile::CREATED);
             d.bake(sceneD, 0);
-            const DemoBakeEntry entry = sceneD->getEntry(0, size_t(sceneD->getGroundPatch()), DemoBakedScene::FRONT);
+            const DemoBakeEntry entry = sceneD->getEntry(0, sceneD->getGroundPatches()[0], DemoBakedScene::FRONT);
             SCENE_CHECK(entry.status == DemoBakeStatus::TREE);
             const std::vector<MathVector3d> polygon = sceneD->getGroundPolygon(0);
             double area = 0.0;
@@ -432,6 +433,160 @@ namespace
             }
             if (!found)
                 return false;
+        }
+        return true;
+    }
+
+    /* Split large polygons: a polygon cut into tiles covers it; the planar patches of a split scene keep under the
+    split; the tiles of a split ground light their points as the whole ground does. */
+    bool checkSplit(std::string& errorMessage)
+    {
+        // a unit square cut by thirds: 9 tiles of its area, counterclockwise about its normal
+        {
+            const MathVector3d normal(0, 0, 1);
+            std::vector<std::vector<MathVector3d>> tiles;
+            SCENE_CHECK(DemoReceiverGrouping::splitPolygon({ MathVector3d(0, 0, 2), MathVector3d(1, 0, 2), MathVector3d(1, 1, 2), MathVector3d(0, 1, 2) }, normal, 1.0 / 3.0, tiles));
+            double area = 0.0;
+            for (const std::vector<MathVector3d>& tile : tiles)
+            {
+                DemoReceiverPatch patch;
+                SCENE_CHECK(DemoReceiverGrouping::makePatch(tile, patch) && patch.normal.dot(normal) > 0.999999);
+                for (size_t i = 1; i + 1 < tile.size(); i++)
+                    area += 0.5 * MathVector3d::cross(tile[i] - tile[0], tile[i + 1] - tile[0]).dot(normal);
+                SCENE_CHECK(std::fabs(tile[0].z - 2.0) < 1e-12);
+            }
+            SCENE_CHECK(tiles.size() == 9 && std::fabs(area - 1.0) < 1e-12);
+            // a triangle: the tiles hold its area, the squares out of it left out
+            SCENE_CHECK(DemoReceiverGrouping::splitPolygon({ MathVector3d(0, 0, 0), MathVector3d(1, 0, 0), MathVector3d(0, 1, 0) }, normal, 0.25, tiles));
+            area = 0.0;
+            for (const std::vector<MathVector3d>& tile : tiles)
+                for (size_t i = 1; i + 1 < tile.size(); i++)
+                    area += 0.5 * MathVector3d::cross(tile[i] - tile[0], tile[i + 1] - tile[0]).dot(normal);
+            SCENE_CHECK(tiles.size() == 10 && std::fabs(area - 0.5) < 1e-12);
+            // too many tiles: refused
+            SCENE_CHECK(!DemoReceiverGrouping::splitPolygon({ MathVector3d(0, 0, 0), MathVector3d(1, 0, 0), MathVector3d(0, 1, 0) }, normal, 1e-4, tiles, 1000) && tiles.empty());
+        }
+
+        // a split scene: no planar patch longer than the split
+        {
+            DemoConfiguration configuration = DemoConfiguration::defaultsFor(DemoConfiguration::SCENE_RENDERING);
+            configuration.occluders = "cubes_and_grid";
+            HelperTriangleMeshContainer* container = DemoHelper::createLightingScene(configuration);
+            SCENE_CHECK(container != nullptr);
+            DemoSceneTriangles unsplit;
+            unsplit.build(*container);
+            // half the longest edge of the scene: some triangles are split, not all
+            double sceneLongest = 0.0;
+            for (const DemoSceneTriangle& t : unsplit.getTriangles())
+                for (int k = 0; k < 3; k++)
+                    sceneLongest = std::max(sceneLongest, (t.vertices[(k + 1) % 3] - t.vertices[k]).getNorm());
+            const double limit = 0.5 * sceneLongest;
+            SCENE_CHECK(HelperSyntheticMeshBuilder::splitLongEdges(container, float(limit)));
+            DemoSceneTriangles triangles;
+            triangles.build(*container);
+            std::vector<DemoReceiverPatch> patches;
+            DemoReceiverGrouping::create(DemoReceiverGrouping::PLANAR_PATCHES, limit)->build(triangles, patches);
+            delete container;
+            if (!checkPatches(triangles, patches, errorMessage))
+            {
+                errorMessage = "the split cubes_and_grid: " + errorMessage;
+                return false;
+            }
+            double longest = 0.0;
+            for (const DemoReceiverPatch& patch : patches)
+                for (size_t i = 0; i < patch.polygon.size(); i++)
+                    longest = std::max(longest, (patch.polygon[(i + 1) % patch.polygon.size()] - patch.polygon[i]).getNorm());
+            std::cout << "    cubes_and_grid split at " << limit << ": " << unsplit.size() << " -> " << triangles.size() << " triangles, " << patches.size()
+                      << " planar patches, the longest edge " << longest << std::endl;
+            SCENE_CHECK(longest <= limit * (1.0 + 1e-6) && triangles.size() > unsplit.size());
+        }
+
+        // the ground under the boxes, whole and in 16 tiles: the same light at the same points
+        {
+            const std::string folder = (std::filesystem::temp_directory_path() / "visilib_scene_bake_test").string();
+            std::filesystem::create_directories(folder);
+            const std::string wholePath = folder + "/ground_whole.vbake", tiledPath = folder + "/ground_tiled.vbake";
+            std::filesystem::remove(wholePath);
+            std::filesystem::remove(tiledPath);
+            // reaching past the shadow of the cube, its penumbra in several tiles
+            const std::vector<MathVector3d> square = { MathVector3d(-0.4, -0.4, -0.1), MathVector3d(1.4, -0.4, -0.1), MathVector3d(1.4, 1.4, -0.1), MathVector3d(-0.4, 1.4, -0.1) };
+            DemoReceiverPatch ground;
+            SCENE_CHECK(DemoReceiverGrouping::makePatch(square, ground));
+            ground.ground = true;
+            ground.oneSided = true;
+
+            /* The sequential solver without the silhouette optimization: the tiles must light as the whole ground,
+            and two query defects make them differ otherwise, both found with this check (a ray sampling of the light
+            as the reference):
+            - the aperture finder under-lights the outer corners of the corner tiles: at (-0.389, 1.389, -0.1) a ratio
+              of 0.41 where the whole ground and the sequential solver give 0.494;
+            - the silhouette optimization misses a sliver of penumbra near the edge of a receiver (in another scene, a
+              tile read fully lit where the reference gives 0.946, the whole ground 0.993: both wrong, by different
+              amounts). Off, every receiver gives 0.946. */
+            BakeScene whole(wholePath);
+            whole.job.config.solverType = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
+            whole.job.config.silhouetteOptimization = false;
+            whole.patches.push_back(ground);
+            DemoBakeFile::OpenResult opened;
+            std::shared_ptr<DemoBakedScene> sceneWhole = whole.open(opened);
+            whole.bake(sceneWhole, 0);
+            SCENE_CHECK(sceneWhole->getGroundPatches().size() == 1);
+            const DemoBakeEntry wholeEntry = sceneWhole->getEntry(0, sceneWhole->getGroundPatches()[0], DemoBakedScene::FRONT);
+            SCENE_CHECK(wholeEntry.status == DemoBakeStatus::TREE);
+
+            BakeScene tiled(tiledPath);
+            std::vector<std::vector<MathVector3d>> tiles;
+            SCENE_CHECK(DemoReceiverGrouping::splitPolygon(square, ground.normal, 0.45, tiles) && tiles.size() == 16);
+            for (const std::vector<MathVector3d>& tile : tiles)
+            {
+                DemoReceiverPatch patch;
+                SCENE_CHECK(DemoReceiverGrouping::makePatch(tile, patch));
+                patch.ground = true;
+                patch.oneSided = true;
+                tiled.patches.push_back(patch);
+            }
+            tiled.job.groundSplit = true;
+            tiled.job.config.solverType = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
+            tiled.job.config.silhouetteOptimization = false;
+            std::shared_ptr<DemoBakedScene> sceneTiled = tiled.open(opened);
+            tiled.bake(sceneTiled, 0);
+            SCENE_CHECK(sceneTiled->getGroundPatches().size() == 16);
+            // the hull of the tiles is the ground
+            const std::vector<MathVector3d> hull = sceneTiled->getGroundPolygon(0);
+            double hullArea = 0.0;
+            for (size_t i = 1; i + 1 < hull.size(); i++)
+                hullArea += 0.5 * MathVector3d::cross(hull[i] - hull[0], hull[i + 1] - hull[0]).getNorm();
+            SCENE_CHECK(hull.size() == 4 && std::fabs(hullArea - 1.8 * 1.8) < 1e-9);
+
+            double largest = 0.0;
+            size_t points = 0, penumbra = 0;
+            for (size_t p : sceneTiled->getGroundPatches())
+            {
+                const DemoBakeEntry entry = sceneTiled->getEntry(0, p, DemoBakedScene::FRONT);
+                SCENE_CHECK(entry.status == DemoBakeStatus::TREE);
+                const std::vector<MathVector3d>& tile = sceneTiled->getPatches()[p].polygon;
+                MathVector3d center(0, 0, 0);
+                for (const MathVector3d& x : tile)
+                    center += x * (1.0 / double(tile.size()));
+                for (const MathVector3d& x : tile)
+                {
+                    for (double w : { 0.0, 0.3, 0.7, 0.95 })
+                    {
+                        const MathVector3d point = center + (x - center) * w;
+                        const VisibilitySplitTree::Lighting a = entry.tree->light(point, MathVector3d(0, 0, 1));
+                        const VisibilitySplitTree::Lighting b = wholeEntry.tree->light(point, MathVector3d(0, 0, 1));
+                        largest = std::max(largest, std::fabs(a.visible - b.visible) + std::fabs(a.undecided - b.undecided));
+                        points++;
+                        if (b.visible > 1e-6 && b.visible < b.unoccluded - 1e-6)
+                            penumbra++;
+                    }
+                }
+            }
+            std::cout << "    the ground in 16 tiles against the whole ground: largest difference " << largest << " at " << points << " points, " << penumbra
+                      << " in the penumbra" << std::endl;
+            SCENE_CHECK(largest < 1e-9 && penumbra > 10);
+            std::filesystem::remove(wholePath);
+            std::filesystem::remove(tiledPath);
         }
         return true;
     }
@@ -641,5 +796,5 @@ namespace
 
 bool SceneBakeTest(std::string& errorMessage)
 {
-    return checkGroupings(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage);
+    return checkGroupings(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage);
 }

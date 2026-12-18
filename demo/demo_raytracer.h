@@ -230,7 +230,22 @@ namespace visilibDemo
         std::vector<DemoBakeEntry> mEntries;                      /* scene mode, SPLIT_TREE: the bake, per patch and side (copied: no lock) */
         std::vector<visilib::MathVector3d> mPatchNormals;         /* the normal of each patch: its FRONT side */
         std::vector<int> mTrianglePatches;                        /* the patch of each triangle */
-        int mGroundPatch = -1;
+        int mGroundPatch = -1;                                    /* scene mode: the ground patch, when it is a single one */
+        /* A split ground: its tiles in the plane of the ground (u, v), binned on a grid, to find the tile of a point. */
+        struct GroundTiles
+        {
+            visilib::MathVector3d u, v;                           /* the basis of the ground plane */
+            std::vector<int> patches;                             /* the patch of each tile */
+            std::vector<std::vector<std::pair<double, double>>> polygons;   /* each tile, counterclockwise in (u, v) */
+            double u0 = 0.0, v0 = 0.0, cell = 1.0;
+            int columns = 0, rows = 0;
+            std::vector<std::vector<int>> bins;                   /* the tiles meeting each cell, as indices of polygons */
+            double tolerance = 0.0;
+        };
+        GroundTiles mGroundTiles;
+        /* The patch of the ground at aPoint, a point of the ground plane: the single ground patch, or the tile holding
+        it (-1 in none). */
+        int findGroundPatch(const visilib::MathVector3d& aPoint) const;
         bool mShadows = true;                                     /* see setShadows */
         bool mBackfaceCulling = false;                            /* see setBackfaceCulling */
         bool mLightGeometry = true;                               /* scene mode: the triangles are lit too (else only the ground; the triangles get the flat shading) */

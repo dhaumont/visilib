@@ -72,6 +72,7 @@ namespace visilibDemo
             double maximumSeconds = 0.0;                        /* the budget per receiver, 0 for none */
             bool retryFailed = false;                           /* query again the patches TIMED_OUT or FAILED */
             bool frontOnly = false;                             /* backface culling: the FRONT sides alone, the BACK ones left PENDING */
+            bool groundSplit = false;                           /* the ground patches are tiles, enlarged before the split when asked: no query enlarges its own */
             size_t maximumRecords = 0;                          /* stop once this many records are written (0: all), as a stop would */
             size_t threads = 0;                                 /* the worker threads (0: one per core) */
         };

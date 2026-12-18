@@ -158,6 +158,23 @@ namespace visilibDemo
             meshContainer = mDemoConfiguration.isLightingLayout()
                 ? DemoHelper::createLightingScene(mDemoConfiguration)
                 : DemoHelper::createRegionScene(mDemoConfiguration);
+            // the scene rendering mode with its geometry split: every view, the occluders and the bake see the split triangles
+            if (meshContainer != nullptr && mDemoConfiguration.isSceneRendering() && mDemoConfiguration.splitsGeometry())
+            {
+                size_t before = 0, after = 0;
+                for (const HelperTriangleMesh* mesh : meshContainer->getMeshArray())
+                    before += mesh->getIndiceCount() / 3;
+                const bool complete = HelperSyntheticMeshBuilder::splitLongEdges(meshContainer, float(mDemoConfiguration.sceneSplitSize));
+                for (const HelperTriangleMesh* mesh : meshContainer->getMeshArray())
+                    after += mesh->getIndiceCount() / 3;
+                mSplitMessage = "geometry split: " + std::to_string(before) + " -> " + std::to_string(after) + " triangles"
+                    + (complete ? "" : " (stopped early: too many triangles, raise the maximum edge)");
+                std::cout << mSplitMessage << std::endl;
+            }
+            else
+                mSplitMessage.clear();
+            mSplitGeometryScene = mDemoConfiguration.isSceneRendering() && mDemoConfiguration.splitsGeometry();
+            mSplitGeometrySize = mDemoConfiguration.sceneSplitSize;
             /* No occluders read (a file naming none, as those of before the scenes became files, or a description
             gone from the folder): the scene goes on with no occluder rather than with no container. */
             const bool loaded = meshContainer != nullptr;
@@ -223,7 +240,7 @@ namespace visilibDemo
             config.detectApertureOnly = mDemoConfiguration.isDetectApertureOnly();
             config.tolerance = mDemoConfiguration.tolerance;
             config.confidenceValue = mDemoConfiguration.confidenceValue;
-            config.enlargedReceiver = mDemoConfiguration.enlargedReceiver;
+            config.enlargedReceiver = mDemoConfiguration.isReceiverEnlarged();
             config.minimumNormalizedApertureSize = mDemoConfiguration.getNormalizedMinimumApertureSize();
             // the exact solvers drop the cells smaller than the aperture when it is checked (Monte Carlo always reads it)
             config.exactMinimumAperture = mDemoConfiguration.minimumApertureEnabled && !mDemoConfiguration.monteCarlo;
@@ -465,6 +482,46 @@ namespace visilibDemo
             }
         }
 
+        /* The ground enlarged to hold every shadow of the occluders, as the baker enlarges an unsplit ground (see
+        DemoSceneBaker::bakeSide): computed once per case and kept, since prepareBake runs on every change of the
+        settings and the enlargement may take long. Counterclockwise about the ground's normal; the ground as given when
+        it cannot be enlarged. */
+        std::vector<MathVector3d> getEnlargedGround(const DemoSceneTriangles& someTriangles, const DemoReceiverPatch& aGround,
+            const VisibilityExactQueryConfiguration& aConfiguration)
+        {
+            const std::string key = mDemoConfiguration.caseFileName();
+            if (key == mEnlargedGroundKey)
+                return mEnlargedGround;
+            std::vector<float> given;
+            for (const MathVector3d& p : aGround.polygon)
+            {
+                given.push_back(float(p.x));
+                given.push_back(float(p.y));
+                given.push_back(float(p.z));
+            }
+            // the occluders of the bake, as its queries see them
+            std::unique_ptr<HelperTriangleMeshContainer> occluders(DemoSceneBaker::createOccluders(someTriangles));
+            std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(occluders.get()));
+            std::vector<float> receiver;
+            visilib::computeShadowReceiver(occluderSet.get(), &v0[0], v0.size() / 3, &given[0], given.size() / 3, receiver, aConfiguration);
+            std::vector<MathVector3d> polygon;
+            for (size_t i = 0; i + 2 < receiver.size(); i += 3)
+                polygon.push_back(MathVector3d(receiver[i], receiver[i + 1], receiver[i + 2]));
+            DemoReceiverPatch enlarged;
+            if (polygon.size() < 3 || !DemoReceiverGrouping::makePatch(polygon, enlarged))
+                polygon = aGround.polygon;
+            else if (enlarged.normal.dot(aGround.normal) < 0.0)
+                std::reverse(polygon.begin(), polygon.end());
+            mEnlargedGroundKey = key;
+            mEnlargedGround = polygon;
+            return polygon;
+        }
+        std::string mSplitMessage;          /* what the geometry split did, shown under its combo */
+        bool mSplitGeometryScene = false;   /* the scene was built with its geometry split, at mSplitGeometrySize */
+        double mSplitGeometrySize = 0.0;
+        std::string mEnlargedGroundKey;
+        std::vector<MathVector3d> mEnlargedGround;
+
         /* The receivers of the current settings (the scene triangles grouped, and the ground) and their bake file, read
         into mBake: created when missing and aCreate, or anew with aDiscard. aJob gets what the baker needs. False when
         the bake cannot be run on these settings (the message says why). */
@@ -479,9 +536,11 @@ namespace visilibDemo
             DemoSceneTriangles triangles;
             triangles.build(*meshContainer);
             std::vector<DemoReceiverPatch> patches;
-            // the receivers asked for: the scene triangles grouped, the ground, or both
+            const VisibilityExactQueryConfiguration config = DemoSceneBaker::makeConfiguration(makeQueryConfiguration(), c.extractsShadow(), c.extractsDiscontinuities());
+            // the receivers asked for: the scene triangles grouped, the ground, or both; a split scene keeps its
+            // patches under the split size
             if (c.hasSceneGeometry())
-                DemoReceiverGrouping::create(DemoReceiverGrouping::Type(c.sceneGrouping))->build(triangles, patches);
+                DemoReceiverGrouping::create(DemoReceiverGrouping::Type(c.sceneGrouping), c.splitsGeometry() ? c.sceneSplitSize : 0.0)->build(triangles, patches);
             if (c.hasSceneGround())
             {
                 std::vector<MathVector3d> ground;
@@ -492,7 +551,29 @@ namespace visilibDemo
                 {
                     patch.ground = true;
                     patch.oneSided = true;   // lit from above: the occluders stand on it
-                    patches.push_back(patch);
+                    if (!c.splitsGround())
+                        patches.push_back(patch);
+                    else
+                    {
+                        /* The ground cut into tiles, each a receiver of its own: enlarged first when asked (the baker
+                        enlarges no tile, see DemoSceneBaker::Job::groundSplit). */
+                        const std::vector<MathVector3d> polygon = config.enlargedReceiver ? getEnlargedGround(triangles, patch, config) : patch.polygon;
+                        std::vector<std::vector<MathVector3d>> tiles;
+                        if (!DemoReceiverGrouping::splitPolygon(polygon, patch.normal, c.sceneSplitSize, tiles))
+                        {
+                            mBakeMessage = "the ground split would make too many tiles: raise the maximum edge";
+                            return false;
+                        }
+                        for (const std::vector<MathVector3d>& tile : tiles)
+                        {
+                            DemoReceiverPatch tilePatch;
+                            if (!DemoReceiverGrouping::makePatch(tile, tilePatch))
+                                continue;
+                            tilePatch.ground = true;
+                            tilePatch.oneSided = true;
+                            patches.push_back(tilePatch);
+                        }
+                    }
                 }
             }
             std::shared_ptr<DemoBakedScene> bake = std::make_shared<DemoBakedScene>();
@@ -500,7 +581,8 @@ namespace visilibDemo
 
             aJob = DemoSceneBaker::Job();
             aJob.light = v0;
-            aJob.config = DemoSceneBaker::makeConfiguration(makeQueryConfiguration(), c.extractsShadow(), c.extractsDiscontinuities());
+            aJob.config = config;
+            aJob.groundSplit = c.hasSceneGround() && c.splitsGround();
             aJob.hash = DemoSceneBaker::computeHash(triangles, *bake, aJob.light, aJob.config);
             aJob.path = getBakePath();
             aJob.maximumSeconds = c.sceneMaxSeconds;
@@ -647,6 +729,42 @@ namespace visilibDemo
                 ImGui::SameLine();
                 ImGui::TextDisabled(groundLocked ? "(baked without the ground: clear the bake to add it)"
                     : "(baked without the geometry: clear the bake to add it)");
+            }
+            /* Split large polygons: the scene triangles (the scene is built again with them split), the ground (cut into
+            tiles), or both, so that no receiver query is too large. Each split has a bake of its own. */
+            {
+                const char* splits[] = { "None", "Geometry", "Ground", "Ground + geometry" };
+                const bool geometryBefore = c.splitsGeometry();
+                if (ImGui::Combo("Split large polygons", &c.sceneSplit, splits, IM_ARRAYSIZE(splits)))
+                {
+                    forceDisplay = true;
+                    if (c.splitsGeometry() != geometryBefore)
+                        initScene();
+                    DemoSceneBaker::Job job;
+                    prepareBake(false, false, job);
+                }
+                if (c.sceneSplit != DemoConfiguration::SPLIT_NONE)
+                {
+                    float size = float(c.sceneSplitSize);
+                    if (ImGui::SliderFloat("Maximum edge", &size, 0.005f, 10.0f, "%.3f", ImGuiSliderFlags_Logarithmic))
+                        c.sceneSplitSize = std::max(1e-4, double(size));
+                    // the scene is split again once the slider is let go, not at every step of the drag
+                    if (ImGui::IsItemDeactivatedAfterEdit())
+                    {
+                        forceDisplay = true;
+                        if (c.splitsGeometry())
+                            initScene();
+                        DemoSceneBaker::Job job;
+                        prepareBake(false, false, job);
+                    }
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip("The longest edge of a receiver, in scene units: the geometry's edges are halved until\n"
+                                          "none is longer, the ground is cut into tiles of this side.");
+                    if (!mSplitMessage.empty() && c.splitsGeometry())
+                        ImGui::TextDisabled("%s", mSplitMessage.c_str());
+                    if (c.splitsGround() && mBake != nullptr && mBake->getGroundPatches().size() > 1)
+                        ImGui::TextDisabled("ground split: %zu tiles", mBake->getGroundPatches().size());
+                }
             }
             /* What the query of each receiver extracts: the split tree that lights the ray-traced image (the shadow), the
             shadow discontinuities drawn in the 3D view, or both. Each choice has a bake of its own. */
@@ -1152,14 +1270,6 @@ namespace visilibDemo
                     forceDisplay = false;
                     requestRender();
                 }
-            }
-
-            // a new bake asked by a change of the settings, once the change is applied (see the enlarged receiver)
-            if (mRebakeRequested && !forceDisplay && !mBaker.isRunning())
-            {
-                mRebakeRequested = false;
-                if (mDemoConfiguration.isSceneRendering())
-                    startBake(true);
             }
 
             if (mBaker.poll())
@@ -2091,14 +2201,9 @@ namespace visilibDemo
                 }
                 forceDisplay |= ImGui::SliderFloat("Size##receiver", &c.scaling1, 0.01f, 1.0f);
                 forceDisplay |= ImGui::SliderFloat("Rotation", &c.receiverRotation, 0.0f, twoPi);
-                // the scene mode: the ground baked on it, baked again from scratch when it changes
-                ImGui::BeginDisabled(c.isSceneRendering() && mBaker.isRunning());
-                if (ImGui::Checkbox("enlarged receiver", &c.enlargedReceiver))
-                {
+                // the scene mode always enlarges its ground (see DemoConfiguration::isReceiverEnlarged): no choice there
+                if (!c.isSceneRendering() && ImGui::Checkbox("enlarged receiver", &c.enlargedReceiver))
                     forceDisplay = true;
-                    mRebakeRequested = c.isSceneRendering() && c.hasSceneGround();
-                }
-                ImGui::EndDisabled();
                 if (c.isShadowDiscontinuity())
                 {
                     // off: only the split tree of the soft shadow image, the query the scene mode bakes for a receiver
@@ -2550,7 +2655,7 @@ namespace visilibDemo
             // the worker adds to the debug data as it goes: it is read under its lock
             std::lock_guard<std::mutex> myLock(getDebugger()->getMutex());
             DemoDebugVisualisationGl::display(getDebugger(), *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces,
-                mDemoConfiguration.isSceneRendering() && mDemoConfiguration.sceneBackfaceCulling);
+                mDemoConfiguration.isSceneRendering() && mDemoConfiguration.sceneBackfaceCulling, !mDemoConfiguration.isSceneRendering());
             if (mDemoConfiguration.isSceneRendering())
                 drawBakeOverlay();
             if (mExportRequested)
@@ -2626,18 +2731,12 @@ namespace visilibDemo
         }
 
         /* The scene rendering mode: the receivers over the scene, by what the bake found (green: a tree, blue: unlit,
-        magenta: timed out or failed, none: pending), and the receivers of the queries in progress in yellow. */
+        magenta: timed out or failed, none: pending), and the receivers of the queries in progress in yellow. The ground
+        is the receiver of the 3D view (DemoDebugVisualisationGl::display does not draw it in this mode): drawn once,
+        grey while it is pending, its edges (its tiles' when it is split) in the grey of the occluders' wireframe. */
         void drawBakeOverlay()
         {
 #ifdef USE_GLUT
-            if (mBake == nullptr)
-                return;
-            std::vector<char> current(mBake->getPatches().size(), 0);
-            if (mBaker.isRunning())
-                for (const DemoSceneBaker::Query& query : mBaker.getCurrentQueries())
-                    if (query.patch < current.size())
-                        current[query.patch] = 1;
-            const std::vector<DemoReceiverPatch>& patches = mBake->getPatches();
             glPushAttrib(GL_ENABLE_BIT | GL_POLYGON_BIT | GL_DEPTH_BUFFER_BIT | GL_CURRENT_BIT | GL_LINE_BIT);
             glDisable(GL_LIGHTING);
             glDisable(GL_CULL_FACE);
@@ -2646,40 +2745,95 @@ namespace visilibDemo
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(-1.0f, -2.0f);
             glDepthMask(GL_FALSE);
-            // backface culling: the front side alone, its polygon wound counterclockwise around the patch normal
-            const bool culling = mDemoConfiguration.sceneBackfaceCulling;
-            glCullFace(GL_BACK);
-            glFrontFace(GL_CCW);
-            for (size_t p = 0; p < patches.size(); p++)
+            auto drawPolygon = [](const std::vector<MathVector3d>& aPolygon, GLenum aMode)
             {
-                // the side most baked: a tree on either side shows as a tree (with the culling, the front side alone)
-                const DemoBakeStatus front = mBake->getEntry(0, p, DemoBakedScene::FRONT).status;
-                const DemoBakeStatus back = culling ? front : mBake->getEntry(0, p, DemoBakedScene::BACK).status;
-                const DemoBakeStatus status = front == DemoBakeStatus::TREE || back == DemoBakeStatus::TREE ? DemoBakeStatus::TREE
-                    : front == DemoBakeStatus::PENDING || back == DemoBakeStatus::PENDING ? DemoBakeStatus::PENDING
-                    : front == DemoBakeStatus::UNLIT && back == DemoBakeStatus::UNLIT ? DemoBakeStatus::UNLIT : DemoBakeStatus::FAILED;
-                if (current[p])
-                    glColor4f(1.0f, 0.9f, 0.1f, 0.8f);
-                else if (status == DemoBakeStatus::TREE)
-                    glColor4f(0.2f, 0.8f, 0.3f, 0.3f);
-                else if (status == DemoBakeStatus::UNLIT)
-                    glColor4f(0.2f, 0.3f, 0.8f, 0.3f);
-                else if (status == DemoBakeStatus::TIMED_OUT || status == DemoBakeStatus::FAILED)
-                    glColor4f(0.85f, 0.2f, 0.75f, 0.6f);
-                else
-                    continue;
-                const bool ground = int(p) == mBake->getGroundPatch();
-                if (culling && !ground)
-                    glEnable(GL_CULL_FACE);
-                else
-                    glDisable(GL_CULL_FACE);
-                glBegin(GL_POLYGON);
-                // the ground as baked: enlarged when the bake enlarged it
-                for (const MathVector3d& v : ground ? mBake->getGroundPolygon(0) : patches[p].polygon)
+                glBegin(aMode);
+                for (const MathVector3d& v : aPolygon)
                     glVertex3d(v.x, v.y, v.z);
                 glEnd();
+            };
+            const float cPending[4] = { 0.5f, 0.5f, 0.5f, 0.35f };
+            const float cEdges[3] = { 0.6f, 0.6f, 0.6f };
+            // the ground of each patch drawn, to outline them once the fills are done
+            std::vector<std::vector<MathVector3d>> grounds;
+            if (mBake != nullptr)
+            {
+                std::vector<char> current(mBake->getPatches().size(), 0);
+                if (mBaker.isRunning())
+                    for (const DemoSceneBaker::Query& query : mBaker.getCurrentQueries())
+                        if (query.patch < current.size())
+                            current[query.patch] = 1;
+                const std::vector<DemoReceiverPatch>& patches = mBake->getPatches();
+                // backface culling: the front side alone, its polygon wound counterclockwise around the patch normal
+                const bool culling = mDemoConfiguration.sceneBackfaceCulling;
+                glCullFace(GL_BACK);
+                glFrontFace(GL_CCW);
+                for (size_t p = 0; p < patches.size(); p++)
+                {
+                    // the side most baked: a tree on either side shows as a tree (with the culling, the front side alone)
+                    const DemoBakeStatus front = mBake->getEntry(0, p, DemoBakedScene::FRONT).status;
+                    const DemoBakeStatus back = culling ? front : mBake->getEntry(0, p, DemoBakedScene::BACK).status;
+                    const DemoBakeStatus status = front == DemoBakeStatus::TREE || back == DemoBakeStatus::TREE ? DemoBakeStatus::TREE
+                        : front == DemoBakeStatus::PENDING || back == DemoBakeStatus::PENDING ? DemoBakeStatus::PENDING
+                        : front == DemoBakeStatus::UNLIT && back == DemoBakeStatus::UNLIT ? DemoBakeStatus::UNLIT : DemoBakeStatus::FAILED;
+                    const bool ground = mBake->isGroundPatch(p);
+                    if (current[p])
+                        glColor4f(1.0f, 0.9f, 0.1f, 0.8f);
+                    else if (status == DemoBakeStatus::TREE)
+                        glColor4f(0.2f, 0.8f, 0.3f, 0.3f);
+                    else if (status == DemoBakeStatus::UNLIT)
+                        glColor4f(0.2f, 0.3f, 0.8f, 0.3f);
+                    else if (status == DemoBakeStatus::TIMED_OUT || status == DemoBakeStatus::FAILED)
+                        glColor4f(0.85f, 0.2f, 0.75f, 0.6f);
+                    else if (ground)
+                        glColor4fv(cPending);
+                    else
+                        continue;
+                    if (culling && !ground)
+                        glEnable(GL_CULL_FACE);
+                    else
+                        glDisable(GL_CULL_FACE);
+                    /* The single ground as baked (enlarged by the bake), or, pending, as it will be (the enlarged receiver
+                    shown before the query, see computeDisplayedReceiver); a tile of a split ground as it is (cut from
+                    the enlarged ground, see prepareBake). */
+                    std::vector<MathVector3d> polygon = patches[p].polygon;
+                    if (ground && mBake->getGroundPatches().size() == 1)
+                    {
+                        polygon = mBake->getGroundPolygon(0);
+                        if (status == DemoBakeStatus::PENDING && mDisplayedReceiver.size() >= 9)
+                        {
+                            polygon.clear();
+                            for (size_t i = 0; i + 2 < mDisplayedReceiver.size(); i += 3)
+                                polygon.push_back(MathVector3d(mDisplayedReceiver[i], mDisplayedReceiver[i + 1], mDisplayedReceiver[i + 2]));
+                        }
+                    }
+                    drawPolygon(polygon, GL_POLYGON);
+                    if (ground)
+                        grounds.push_back(polygon);
+                }
             }
+            // no ground baked (no bake yet, or the geometry alone baked): the ground as the queries would take it
+            if (mBake == nullptr || mBake->getGroundPatches().empty())
+            {
+                const std::vector<float>& receiver = mDisplayedReceiver.size() >= 9 ? mDisplayedReceiver : v1;
+                std::vector<MathVector3d> polygon;
+                for (size_t i = 0; i + 2 < receiver.size(); i += 3)
+                    polygon.push_back(MathVector3d(receiver[i], receiver[i + 1], receiver[i + 2]));
+                if (polygon.size() >= 3)
+                {
+                    glDisable(GL_CULL_FACE);
+                    glColor4fv(cPending);
+                    drawPolygon(polygon, GL_POLYGON);
+                    grounds.push_back(polygon);
+                }
+            }
+            // the edges of the ground: its outline, and the edges inside it when it is split into tiles
+            glDisable(GL_CULL_FACE);
             glDepthMask(GL_TRUE);
+            glLineWidth(2);
+            glColor3fv(cEdges);
+            for (const std::vector<MathVector3d>& polygon : grounds)
+                drawPolygon(polygon, GL_LINE_LOOP);
             glPopAttrib();
 #endif
         }
@@ -2928,11 +3082,10 @@ namespace visilibDemo
         std::shared_ptr<DemoBakedScene> mBake; // the receivers and the bake of mBakeName (null when none is loaded)
         std::string mBakeName;                // the case file name of the settings mBake is of
         std::string mBakeMessage;             // what the bake file said when opened
-        bool mBakeStale = false;
+        bool mBakeStale = false;              // the bake file is of other settings (or damaged): it can be discarded
         const DemoBakedScene* mTracesBake = nullptr;   // the bake whose arcs mShadowTraces holds (scene mode), or null
         size_t mTracesRevision = 0;                    // its revision then
         std::chrono::steady_clock::time_point mLastTracesPoll;
-        bool mRebakeRequested = false;        // bake the current settings anew once the change of the settings is applied              // the bake file is of other settings (or damaged): it can be discarded
         bool mBakeRetryFailed = false;        // a resumed bake queries again the receivers timed out or failed
 
         DemoConfiguration mDemoConfiguration;
