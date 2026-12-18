@@ -48,6 +48,12 @@ namespace visilib
         /** @brief Clear the container */
         void clear();
 
+        /** @brief Copy the stored lines and triangles, and the removed edges with their ids and touch counts, into
+        aCopy, under the lock of both. A client that draws the debug data of a query running in another thread draws
+        from such a copy, taken now and then: holding the lock for as long as it draws would make the solver wait at
+        every line it records. The counters, timings, measures and progress are not copied. */
+        void copyTo(HelperVisualDebugger& aCopy) const;
+
         /** @brief Record that the solver touched the occluder edge [aBegin, anEnd] (split the cells with it). anEdgeId is the
         unique id of the edge given by the caller, the index of its hyperplane in the polyhedron of the query. The first
         time an id is given, the edge is added to getRemovedEdges with a count of 1; each further time, its count (see
@@ -158,6 +164,9 @@ namespace visilib
         std::ofstream& getDebugOutput() { return mDebugOutput; };
 #endif
     private:
+        /** @brief Point each mesh description at its array (see copyTo); the lock is held by the caller*/
+        void pointDescriptions();
+
         std::vector<MathVector3f> mSplittingEdgeArray;   /** <@brief The array of edges that have been processed, each once*/
         std::map<size_t, size_t> mSplittingEdgeSlots;    /** <@brief The place of each processed edge in the arrays, by its id*/
         std::vector<size_t> mSplittingEdgeIds;           /** <@brief The id of each processed edge, in the order of the array*/
@@ -369,6 +378,43 @@ namespace visilib
         mVisibleMeasure = -1.0;
         mVisibilityProven = false;
         mUndecidedMeasure = -1.0;
+    }
+
+    inline void HelperVisualDebugger::copyTo(HelperVisualDebugger& aCopy) const
+    {
+        if (&aCopy == this)
+            return;
+        std::scoped_lock myLock(mMutex, aCopy.mMutex);
+        aCopy.mSplittingEdgeArray = mSplittingEdgeArray;
+        aCopy.mSplittingEdgeSlots = mSplittingEdgeSlots;
+        aCopy.mSplittingEdgeIds = mSplittingEdgeIds;
+        aCopy.mSplittingEdgeTouchCounts = mSplittingEdgeTouchCounts;
+        aCopy.mSplittingEdgeMaximumTouchCount = mSplittingEdgeMaximumTouchCount;
+        aCopy.mRemovedTriangleArray = mRemovedTriangleArray;
+        aCopy.mStabbingLineArray = mStabbingLineArray;
+        aCopy.mSamplingLineArray = mSamplingLineArray;
+        aCopy.mBlockedSamplingLineArray = mBlockedSamplingLineArray;
+        aCopy.mShadowDiscontinuityArray = mShadowDiscontinuityArray;
+        aCopy.mUmbraBoundaryArray = mUmbraBoundaryArray;
+        aCopy.mExtremalStabbingLineArray = mExtremalStabbingLineArray;
+        aCopy.pointDescriptions();
+    }
+
+    inline void HelperVisualDebugger::pointDescriptions()
+    {
+        auto point = [](GeometryTriangleMeshDescription& aDescription, std::vector<MathVector3f>& anArray)
+        {
+            aDescription.vertexCount = anArray.size();
+            aDescription.vertexArray = anArray.empty() ? nullptr : &anArray[0];
+        };
+        point(mSplittingEdgeInformation, mSplittingEdgeArray);
+        point(mRemovedTriangleInformation, mRemovedTriangleArray);
+        point(mStabbingLineInformation, mStabbingLineArray);
+        point(mSamplingLineInformation, mSamplingLineArray);
+        point(mBlockedSamplingLineInformation, mBlockedSamplingLineArray);
+        point(mShadowDiscontinuityInformation, mShadowDiscontinuityArray);
+        point(mUmbraBoundaryInformation, mUmbraBoundaryArray);
+        point(mExtremalStabbingLineInformation, mExtremalStabbingLineArray);
     }
 
     inline const GeometryTriangleMeshDescription& HelperVisualDebugger::getRemovedTriangles() const

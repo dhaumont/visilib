@@ -309,6 +309,28 @@ namespace visilibDemo
         {
             mQueryResult = std::make_shared<visilib::VisibilityQueryResult>();
             mQueryResult->enableDebugger();
+            mDebugSnapshotFinal = false;   // the copy drawn is of the former result: taken again at the next frame
+            mDebugSnapshotTime = std::chrono::steady_clock::time_point();
+        }
+
+        /* The debug data the 3D view draws: a copy of the debugger of the result (HelperVisualDebugger::copyTo),
+        taken at most once per second while the query runs, and once when it is over. The solver takes the
+        debugger's lock for every line it records: drawing under that lock, a whole frame at a time and up to 60
+        times a second, made it wait at each line (40 times slower than the same query in the bake). */
+        HelperVisualDebugger* getDrawnDebugger()
+        {
+            HelperVisualDebugger* live = getDebugger();
+            if (live == nullptr)
+                return nullptr;
+            const bool running = isQueryRunning();
+            const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+            if ((running && now - mDebugSnapshotTime >= std::chrono::seconds(1)) || (!running && !mDebugSnapshotFinal))
+            {
+                live->copyTo(mDebugSnapshot);
+                mDebugSnapshotTime = now;
+                mDebugSnapshotFinal = !running;
+            }
+            return &mDebugSnapshot;
         }
 
         /* The debugger of the result shown: the debug data of the last query, or of the query in progress. */
@@ -2354,7 +2376,8 @@ namespace visilibDemo
             auto label = [](const char* aName, size_t aCount) { return std::string(aName) + " (" + std::to_string(aCount) + ")"; };
             auto count = [this](const GeometryTriangleMeshDescription& (HelperVisualDebugger::*aGetter)() const, size_t aVertices)
             {
-                return getDebugger() != nullptr ? (getDebugger()->*aGetter)().vertexCount / aVertices : size_t(0);
+                const HelperVisualDebugger* debugger = getDrawnDebugger();
+                return debugger != nullptr ? (debugger->*aGetter)().vertexCount / aVertices : size_t(0);
             };
             const size_t edges = count(&HelperVisualDebugger::getRemovedEdges, 2);
             const size_t triangles = count(&HelperVisualDebugger::getRemovedTriangles, 3);
@@ -2795,9 +2818,9 @@ namespace visilibDemo
             glGetIntegerv(GL_VIEWPORT, mCamera.viewport);
             mHasCamera = mCamera.viewport[2] > 0 && mCamera.viewport[3] > 0;
 #endif
-            // the worker adds to the debug data as it goes: it is read under its lock
-            std::lock_guard<std::mutex> myLock(getDebugger()->getMutex());
-            DemoDebugVisualisationGl::display(getDebugger(), *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces,
+            // the worker adds to the debug data as it goes: the view draws a copy of it, without its lock
+            HelperVisualDebugger* debugger = getDrawnDebugger();
+            DemoDebugVisualisationGl::display(debugger, *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces,
                 mDemoConfiguration.isSceneRendering() && mDemoConfiguration.sceneBackfaceCulling, !mDemoConfiguration.isSceneRendering());
             if (mDemoConfiguration.isSceneRendering())
                 drawBakeOverlay();
@@ -3244,6 +3267,9 @@ namespace visilibDemo
         bool animated = false;
         int active_source = 0;
         std::chrono::steady_clock::time_point mLastFrame = std::chrono::steady_clock::now();   // the walk camera's clock
+        HelperVisualDebugger mDebugSnapshot;  // the debug data drawn (see getDrawnDebugger)
+        std::chrono::steady_clock::time_point mDebugSnapshotTime;   // when it was copied
+        bool mDebugSnapshotFinal = false;     // copied once the query was over: up to date until the next result
         bool mSceneBoundsValid = false;       // mSceneMin/Max hold the box of the occluders (see updateSceneBounds)
         MathVector3d mSceneMin, mSceneMax;
     };
