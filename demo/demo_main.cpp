@@ -727,14 +727,14 @@ namespace visilibDemo
         }
 
         /* With the trace option, the calls to the library made with aConfig go to a new file of the traces folder,
-        named from the time and aKind (bake, or query: one per Compute). makeQueryConfiguration leaves the trace off:
+        named from aKind (query: one per Compute, or bake), then the time, so that the files of each kind sort together. makeQueryConfiguration leaves the trace off:
         only a Compute or a bake starts one, not the queries of the display, nor the hash of a bake. */
         void startTrace(VisibilityExactQueryConfiguration& aConfig, const char* aKind) const
         {
             if (!mDemoConfiguration.trace)
                 return;
             aConfig.trace = true;
-            aConfig.traceFile = DemoHelper::traceFolder() + "/" + DemoHelper::getTimestamp(true) + "_" + aKind + ".jsonl";
+            aConfig.traceFile = DemoHelper::traceFolder() + "/" + aKind + "_" + DemoHelper::getTimestamp(true) + ".jsonl";
             std::cout << "trace: " << aConfig.traceFile << std::endl;
         }
 
