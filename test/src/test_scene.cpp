@@ -791,10 +791,35 @@ namespace
         std::filesystem::remove_all(folder);
         return true;
     }
+
+    /* The frustum of the bake order: a camera at z = 10 looking down -z, 90 degrees, near 1, far 100. */
+    bool checkFrustum(std::string& errorMessage)
+    {
+        double modelview[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1 };
+        const double zNear = 1.0, zFar = 100.0;
+        double projection[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, (zFar + zNear) / (zNear - zFar), -1, 0, 0, 2 * zFar * zNear / (zNear - zFar), 0 };
+        DemoSceneBaker::Job job;
+        auto square = [](double aX, double aZ, double aHalf)
+        {
+            DemoReceiverPatch patch;
+            patch.polygon = { MathVector3d(aX - aHalf, -aHalf, aZ), MathVector3d(aX + aHalf, -aHalf, aZ), MathVector3d(aX + aHalf, aHalf, aZ), MathVector3d(aX - aHalf, aHalf, aZ) };
+            return patch;
+        };
+        SCENE_CHECK(DemoSceneBaker::isInFrustum(square(0, 20, 1), job));   // no frustum: all in it
+        DemoSceneBaker::computeFrustum(modelview, projection, job.frustum);
+        job.hasFrustum = true;
+        SCENE_CHECK(DemoSceneBaker::isInFrustum(square(0, 0, 1), job));     // in front
+        SCENE_CHECK(!DemoSceneBaker::isInFrustum(square(0, 20, 1), job));   // behind the camera
+        SCENE_CHECK(!DemoSceneBaker::isInFrustum(square(50, 0, 1), job));   // off to the side
+        SCENE_CHECK(!DemoSceneBaker::isInFrustum(square(0, -200, 1), job)); // past the far plane
+        SCENE_CHECK(DemoSceneBaker::isInFrustum(square(0, 0, 50), job));    // across the frustum, no vertex in it
+        SCENE_CHECK(DemoSceneBaker::isInFrustum(square(10, 0, 1), job));    // across the right plane
+        return true;
+    }
 #undef SCENE_CHECK
 }
 
 bool SceneBakeTest(std::string& errorMessage)
 {
-    return checkGroupings(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage);
+    return checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage);
 }

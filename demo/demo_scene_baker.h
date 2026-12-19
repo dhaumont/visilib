@@ -20,6 +20,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -35,7 +36,7 @@ namespace visilibDemo
 {
     /* The bake of the scene rendering mode: one exact query from the light to each receiver patch, its split tree
     written to the bake file as soon as it is found. Runs in a thread of its own, the queries in a pool of worker
-    threads (one query each at a time, the largest receivers first); stopped, it drops the queries in progress and
+    threads (one query each at a time, in the order of run: the receivers in the view first); stopped, it drops the queries in progress and
     keeps every record already written, and a new start resumes from the file. The queries of the LEDA precision run
     one at a time: LEDA is built without its thread support.
 
@@ -75,6 +76,8 @@ namespace visilibDemo
             bool groundSplit = false;                           /* the ground patches are tiles, enlarged before the split when asked: no query enlarges its own */
             size_t maximumRecords = 0;                          /* stop once this many records are written (0: all), as a stop would */
             size_t threads = 0;                                 /* the worker threads (0: one per core) */
+            bool hasFrustum = false;                            /* the view frustum below is set: the receivers in it are baked first */
+            std::array<std::array<double, 4>, 6> frustum{};     /* the planes a x + b y + c z + d >= 0 of the view, at the start of the bake (see computeFrustum) */
         };
 
         ~DemoSceneBaker() { stop(); }
@@ -104,6 +107,14 @@ namespace visilibDemo
         lights its front side only. False for a point light. A directional light (aDirectional) lights what lies past
         its plane, across its rays through its center. */
         static bool isBehindLight(const std::vector<float>& aLight, const std::vector<float>& aReceiver, double aTolerance, bool aDirectional = false);
+
+        /* The six planes of the view frustum of an OpenGL camera (column-major matrices): a point p is in the frustum
+        when a p.x + b p.y + c p.z + d >= 0 for each plane (Gribb and Hartmann, from the rows of projection x modelview). */
+        static void computeFrustum(const double aModelview[16], const double aProjection[16], std::array<std::array<double, 4>, 6>& somePlanes);
+
+        /* Whether a patch may be seen in the frustum of the job: false only when all its polygon lies behind one plane
+        (conservative: a patch near a corner of the frustum may count as in it). True without a frustum. */
+        static bool isInFrustum(const DemoReceiverPatch& aPatch, const Job& aJob);
 
         /* Bake the pending patches of aScene (and the timed out or failed ones with retryFailed) into the file, from
         another thread. aScene must have been read from the file (DemoBakeFile::open). False when a bake runs. */
@@ -136,6 +147,9 @@ namespace visilibDemo
         /* The worker threads a bake of these settings gets (see Job::threads). */
         static size_t getThreadCount(const Job& aJob);
 
+        /* The receivers of the bake that runs (or ran last) found in the view frustum, of those to bake. */
+        size_t getInsideCount() const { return mInsideCount; }
+
         /* What went wrong (the bake file could not be written), empty otherwise. */
         std::string getError() const;
 
@@ -152,6 +166,7 @@ namespace visilibDemo
         std::atomic<bool> mRunning{ false };
         std::atomic<bool> mStop{ false };
         std::atomic<size_t> mThreadCount{ 0 };
+        std::atomic<size_t> mInsideCount{ 0 };
         mutable std::mutex mMutex;                                   /* guards the three below */
         std::vector<std::shared_ptr<visilib::VisibilityQueryResult>> mCurrent;   /* per worker: its query in progress, or null */
         std::vector<size_t> mCurrentPatches;                         /* per worker: the patch of that query */

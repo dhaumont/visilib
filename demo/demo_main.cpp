@@ -744,6 +744,19 @@ namespace visilibDemo
             DemoSceneBaker::Job job;
             if (!prepareBake(true, aDiscard, job))
                 return;
+            /* The receivers in the view are baked first: the frustum of the image (else of the 3D view) as it is now. A
+            move of the camera does not reorder a bake that runs: stopped and started again, it takes the new view. */
+            DemoRayTracer::Camera camera;
+            const bool image = getImageCamera(camera);
+            if (!image && mHasCamera)
+                camera = mCamera;
+            if (image || mHasCamera)
+            {
+                DemoSceneBaker::computeFrustum(camera.modelview, camera.projection, job.frustum);
+                job.hasFrustum = true;
+            }
+            mLastBakeRender = std::chrono::steady_clock::now();
+            mBakeRenderRevision = mBake->getRevision();
             startTrace(job.config, "bake");
             mBaker.start(mBake, job);
         }
@@ -785,10 +798,10 @@ namespace visilibDemo
                     }
                 }
                 if (!queries.empty())
-                    snprintf(text, sizeof(text), "%zu / %zu receiver sides, %zu queries on %zu threads, the longest receiver %zu for %.1f s", counts.getDone(), counts.total,
-                        queries.size(), mBaker.getThreadCount(), longestPatch, longest);
+                    snprintf(text, sizeof(text), "%zu / %zu receiver sides (%zu receivers in view first), %zu queries on %zu threads, the longest receiver %zu for %.1f s",
+                        counts.getDone(), counts.total, mBaker.getInsideCount(), queries.size(), mBaker.getThreadCount(), longestPatch, longest);
                 else
-                    snprintf(text, sizeof(text), "%zu / %zu receiver sides", counts.getDone(), counts.total);
+                    snprintf(text, sizeof(text), "%zu / %zu receiver sides (%zu receivers in view first)", counts.getDone(), counts.total, mBaker.getInsideCount());
                 ImGui::ProgressBar(counts.total > 0 ? float(counts.getDone()) / float(counts.total) : 0.0f, ImVec2(-FLT_MIN, 0), text);
             }
             ImGui::Text("%zu receivers, %zu / %zu sides baked (%zu done, %zu unlit, %zu timed out, %zu failed), %.1f s of queries",
@@ -1344,6 +1357,27 @@ namespace visilibDemo
             mBake->getTraces(0, mShadowTraces);
         }
 
+        /* While a bake runs, the image traced again every cBakeRenderPeriod when the bake recorded sides since: the
+        patches fill in as they are baked. Only when the image reads the bake (shadows, not Monte Carlo), and never
+        over a render in progress (serveRenderRequest would drop it: a render longer than the period would never end),
+        a slow render delaying the next one. */
+        void pollBakeRender()
+        {
+            const DemoConfiguration& c = mDemoConfiguration;
+            if (!mBaker.isRunning() || !c.isSceneRendering() || mBake == nullptr || mBakeName != c.caseFileName()
+                || !c.display.softShadowShadows || c.display.softShadowMethod == DemoRayTracer::MONTE_CARLO)
+            {
+                return;
+            }
+            const size_t revision = mBake->getRevision();
+            const auto now = std::chrono::steady_clock::now();
+            if (revision == mBakeRenderRevision || now - mLastBakeRender < cBakeRenderPeriod || isRendering() || mRenderRequested)
+                return;
+            mLastBakeRender = now;
+            mBakeRenderRevision = revision;
+            requestRender();
+        }
+
         void animate()
         {
 #ifdef USE_GLUT
@@ -1359,6 +1393,7 @@ namespace visilibDemo
             publishQuery();
             pollShadowArcs();
             pollBakeTraces();
+            pollBakeRender();
 
             /* The animation moves the light once the query of its last position is answered, and computes the new
             position: each step is computed in full, but the interface is not frozen meanwhile. */
@@ -3260,6 +3295,9 @@ namespace visilibDemo
         const DemoBakedScene* mTracesBake = nullptr;   // the bake whose arcs mShadowTraces holds (scene mode), or null
         size_t mTracesRevision = 0;                    // its revision then
         std::chrono::steady_clock::time_point mLastTracesPoll;
+        std::chrono::steady_clock::time_point mLastBakeRender;   // when the bake last asked for the image (see pollBakeRender)
+        size_t mBakeRenderRevision = 0;                          // the revision of the bake then
+        static constexpr std::chrono::seconds cBakeRenderPeriod{ 2 };   // the image traced again this often while a bake runs
         bool mBakeRetryFailed = false;        // a resumed bake queries again the receivers timed out or failed
 
         DemoConfiguration mDemoConfiguration;

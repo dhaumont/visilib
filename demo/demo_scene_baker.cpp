@@ -365,6 +365,49 @@ namespace visilibDemo
         return true;
     }
 
+    void DemoSceneBaker::computeFrustum(const double aModelview[16], const double aProjection[16], std::array<std::array<double, 4>, 6>& somePlanes)
+    {
+        // m = projection x modelview, column-major: m[4 c + r] is row r, column c
+        double m[16];
+        for (int c = 0; c < 4; c++)
+            for (int r = 0; r < 4; r++)
+            {
+                double sum = 0.0;
+                for (int k = 0; k < 4; k++)
+                    sum += aProjection[4 * k + r] * aModelview[4 * c + k];
+                m[4 * c + r] = sum;
+            }
+        // in the frustum: -w <= x, y, z <= w in clip space, w the last row
+        for (int axis = 0; axis < 3; axis++)
+            for (int sign = 0; sign < 2; sign++)
+            {
+                std::array<double, 4>& plane = somePlanes[2 * axis + sign];
+                for (int c = 0; c < 4; c++)
+                    plane[c] = m[4 * c + 3] + (sign == 0 ? m[4 * c + axis] : -m[4 * c + axis]);
+            }
+    }
+
+    bool DemoSceneBaker::isInFrustum(const DemoReceiverPatch& aPatch, const Job& aJob)
+    {
+        if (!aJob.hasFrustum || aPatch.polygon.empty())
+            return true;
+        for (const std::array<double, 4>& plane : aJob.frustum)
+        {
+            bool behind = true;
+            for (const MathVector3d& v : aPatch.polygon)
+            {
+                if (plane[0] * v.x + plane[1] * v.y + plane[2] * v.z + plane[3] >= 0.0)
+                {
+                    behind = false;
+                    break;
+                }
+            }
+            if (behind)
+                return false;
+        }
+        return true;
+    }
+
     void DemoSceneBaker::run()
     {
         // the default precision of GMP is global, that of MPFR per thread (set again by each worker)
@@ -380,28 +423,44 @@ namespace visilibDemo
                 extent = std::max(extent, std::max(std::fabs(v.x), std::max(std::fabs(v.y), std::fabs(v.z))));
         const double tolerance = 1e-6 * std::max(extent, 1e-30);
 
-        // the sides to bake, the largest receivers first: their queries tend to be the longest, and started last they
-        // would leave the other workers idle at the end
+        /* The sides to bake, in this order: the receivers in the view frustum of the start of the bake first (the view
+        the user looks at fills in first), then the others; in each, the ground before the occluders (its query is the
+        longest: the largest receiver, enlarged or not, seeing every occluder; the tiles of a split ground are ground
+        too), then the largest receivers first (their queries tend to be the longest, and started last they would leave
+        the other workers idle at the end). A new view needs a new bake: the order is made here only. */
         std::vector<std::pair<size_t, size_t>> work;
         std::vector<double> areas(patches.size(), 0.0);
+        std::vector<bool> inside(patches.size(), true);
+        size_t insideCount = 0;
         for (size_t p = 0; p < patches.size(); p++)
         {
             const std::vector<MathVector3d>& polygon = patches[p].polygon;
             for (size_t i = 1; i + 1 < polygon.size(); i++)
                 areas[p] += 0.5 * MathVector3d::cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]).getNorm();
+            inside[p] = isInFrustum(patches[p], mJob);
+            bool pending = false;
             for (size_t side = 0; side < (mJob.frontOnly ? size_t(1) : DemoBakedScene::SIDE_COUNT); side++)
             {
                 const DemoBakeStatus status = mScene->getEntry(light, p, side).status;
                 if (status == DemoBakeStatus::PENDING || (mJob.retryFailed && (status == DemoBakeStatus::TIMED_OUT || status == DemoBakeStatus::FAILED)))
+                {
                     work.push_back(std::make_pair(p, side));
+                    pending = true;
+                }
             }
+            if (pending && inside[p])
+                insideCount++;
         }
-        // the ground before all: its query is the longest (the largest receiver, enlarged or not, seeing every occluder);
-        // the tiles of a split ground are receivers as the others, by their area
-        if (!mJob.groundSplit)
-            for (size_t ground : mScene->getGroundPatches())
-                areas[ground] = std::numeric_limits<double>::infinity();
-        std::stable_sort(work.begin(), work.end(), [&areas](const std::pair<size_t, size_t>& a, const std::pair<size_t, size_t>& b) { return areas[a.first] > areas[b.first]; });
+        mInsideCount = insideCount;
+        std::stable_sort(work.begin(), work.end(), [&](const std::pair<size_t, size_t>& a, const std::pair<size_t, size_t>& b)
+        {
+            const size_t pa = a.first, pb = b.first;
+            if (inside[pa] != inside[pb])
+                return bool(inside[pa]);
+            if (patches[pa].ground != patches[pb].ground)
+                return patches[pa].ground;
+            return areas[pa] > areas[pb];
+        });
 
         if (work.empty())
             return;
