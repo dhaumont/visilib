@@ -806,7 +806,7 @@ namespace
             return patch;
         };
         SCENE_CHECK(DemoSceneBaker::isInFrustum(square(0, 20, 1), job));   // no frustum: all in it
-        DemoSceneBaker::computeFrustum(modelview, projection, job.frustum);
+        DemoSceneBaker::computeFrustum(modelview, projection, job.frustum, job.depth);
         job.hasFrustum = true;
         SCENE_CHECK(DemoSceneBaker::isInFrustum(square(0, 0, 1), job));     // in front
         SCENE_CHECK(!DemoSceneBaker::isInFrustum(square(0, 20, 1), job));   // behind the camera
@@ -814,6 +814,10 @@ namespace
         SCENE_CHECK(!DemoSceneBaker::isInFrustum(square(0, -200, 1), job)); // past the far plane
         SCENE_CHECK(DemoSceneBaker::isInFrustum(square(0, 0, 50), job));    // across the frustum, no vertex in it
         SCENE_CHECK(DemoSceneBaker::isInFrustum(square(10, 0, 1), job));    // across the right plane
+        // front to back: the depth of the nearest vertex, 0 across the camera plane
+        SCENE_CHECK(std::fabs(DemoSceneBaker::getViewDepth(square(0, 0, 1), job) - 10.0) < 1e-12);
+        SCENE_CHECK(std::fabs(DemoSceneBaker::getViewDepth(square(0, -5, 1), job) - 15.0) < 1e-12);
+        SCENE_CHECK(DemoSceneBaker::getViewDepth(square(0, 20, 1), job) == 0.0);
         return true;
     }
 #undef SCENE_CHECK

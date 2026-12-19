@@ -365,8 +365,12 @@ namespace visilibDemo
         return true;
     }
 
-    void DemoSceneBaker::computeFrustum(const double aModelview[16], const double aProjection[16], std::array<std::array<double, 4>, 6>& somePlanes)
+    void DemoSceneBaker::computeFrustum(const double aModelview[16], const double aProjection[16], std::array<std::array<double, 4>, 6>& somePlanes,
+        std::array<double, 4>& aDepth)
     {
+        // the depth: minus the third row of the modelview (the eye looks down -z)
+        for (int c = 0; c < 4; c++)
+            aDepth[c] = -aModelview[4 * c + 2];
         // m = projection x modelview, column-major: m[4 c + r] is row r, column c
         double m[16];
         for (int c = 0; c < 4; c++)
@@ -385,6 +389,16 @@ namespace visilibDemo
                 for (int c = 0; c < 4; c++)
                     plane[c] = m[4 * c + 3] + (sign == 0 ? m[4 * c + axis] : -m[4 * c + axis]);
             }
+    }
+
+    double DemoSceneBaker::getViewDepth(const DemoReceiverPatch& aPatch, const Job& aJob)
+    {
+        if (!aJob.hasFrustum || aPatch.polygon.empty())
+            return 0.0;
+        double nearest = std::numeric_limits<double>::infinity();
+        for (const MathVector3d& v : aPatch.polygon)
+            nearest = std::min(nearest, aJob.depth[0] * v.x + aJob.depth[1] * v.y + aJob.depth[2] * v.z + aJob.depth[3]);
+        return std::max(0.0, nearest);
     }
 
     bool DemoSceneBaker::isInFrustum(const DemoReceiverPatch& aPatch, const Job& aJob)
@@ -424,13 +438,16 @@ namespace visilibDemo
         const double tolerance = 1e-6 * std::max(extent, 1e-30);
 
         /* The sides to bake, in this order: the receivers in the view frustum of the start of the bake first (the view
-        the user looks at fills in first), then the others; in each, the ground before the occluders (its query is the
-        longest: the largest receiver, enlarged or not, seeing every occluder; the tiles of a split ground are ground
-        too), then the largest receivers first (their queries tend to be the longest, and started last they would leave
-        the other workers idle at the end). A new view needs a new bake: the order is made here only. */
+        the user looks at fills in first), approximately front to back (by the depth of their nearest vertex, those
+        reaching the camera plane first, the largest first among equals); then the others, the ground before the
+        occluders (its query is the longest: the largest receiver, enlarged or not, seeing every occluder; the tiles of
+        a split ground are ground too), then the largest receivers first (their queries tend to be the longest, and
+        started last they would leave the other workers idle at the end). A new view needs a new bake: the order is made
+        here only. */
         std::vector<std::pair<size_t, size_t>> work;
         std::vector<double> areas(patches.size(), 0.0);
         std::vector<bool> inside(patches.size(), true);
+        std::vector<double> depths(patches.size(), 0.0);
         size_t insideCount = 0;
         for (size_t p = 0; p < patches.size(); p++)
         {
@@ -438,6 +455,7 @@ namespace visilibDemo
             for (size_t i = 1; i + 1 < polygon.size(); i++)
                 areas[p] += 0.5 * MathVector3d::cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]).getNorm();
             inside[p] = isInFrustum(patches[p], mJob);
+            depths[p] = getViewDepth(patches[p], mJob);
             bool pending = false;
             for (size_t side = 0; side < (mJob.frontOnly ? size_t(1) : DemoBakedScene::SIDE_COUNT); side++)
             {
@@ -457,6 +475,12 @@ namespace visilibDemo
             const size_t pa = a.first, pb = b.first;
             if (inside[pa] != inside[pb])
                 return bool(inside[pa]);
+            if (inside[pa])
+            {
+                if (depths[pa] != depths[pb])
+                    return depths[pa] < depths[pb];
+                return areas[pa] > areas[pb];
+            }
             if (patches[pa].ground != patches[pb].ground)
                 return patches[pa].ground;
             return areas[pa] > areas[pb];

@@ -744,7 +744,7 @@ namespace visilibDemo
             DemoSceneBaker::Job job;
             if (!prepareBake(true, aDiscard, job))
                 return;
-            /* The receivers in the view are baked first: the frustum of the image (else of the 3D view) as it is now. A
+            /* The receivers in the view are baked first, front to back: the frustum of the image (else of the 3D view) as it is now. A
             move of the camera does not reorder a bake that runs: stopped and started again, it takes the new view. */
             DemoRayTracer::Camera camera;
             const bool image = getImageCamera(camera);
@@ -752,7 +752,7 @@ namespace visilibDemo
                 camera = mCamera;
             if (image || mHasCamera)
             {
-                DemoSceneBaker::computeFrustum(camera.modelview, camera.projection, job.frustum);
+                DemoSceneBaker::computeFrustum(camera.modelview, camera.projection, job.frustum, job.depth);
                 job.hasFrustum = true;
             }
             mLastBakeRender = std::chrono::steady_clock::now();
@@ -3297,7 +3297,7 @@ namespace visilibDemo
         std::chrono::steady_clock::time_point mLastTracesPoll;
         std::chrono::steady_clock::time_point mLastBakeRender;   // when the bake last asked for the image (see pollBakeRender)
         size_t mBakeRenderRevision = 0;                          // the revision of the bake then
-        static constexpr std::chrono::seconds cBakeRenderPeriod{ 2 };   // the image traced again this often while a bake runs
+        static constexpr std::chrono::seconds cBakeRenderPeriod{ 5 };   // the image traced again this often while a bake runs
         bool mBakeRetryFailed = false;        // a resumed bake queries again the receivers timed out or failed
 
         DemoConfiguration mDemoConfiguration;

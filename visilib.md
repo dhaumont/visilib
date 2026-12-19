@@ -482,9 +482,10 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
 - **Bake** (`demo/demo_scene_baker.*`): LIGHTING post-processing only, exact solver, no early stop, optional budget
   per receiver (TIMED_OUT). A pool of worker threads ("Threads", default one per core), one query each at a time, in
   this order: the receivers in the view frustum first (that of the image, else of the 3D view, taken when Bake is
-  pressed: `DemoSceneBaker::computeFrustum` / `isInFrustum`, out only when the whole patch is behind one plane), then
-  the others; in each, the ground (its tiles too) before the occluders, then the largest receivers first (the longest
-  queries, so that none starts last on its own). A move of the camera does not reorder a bake that runs: stop and Bake
+  pressed: `DemoSceneBaker::computeFrustum` / `isInFrustum`, out only when the whole patch is behind one plane),
+  approximately front to back (`getViewDepth`: the view depth of the nearest vertex, 0 across the camera plane, the
+  largest first among equals); then the others, the ground (its tiles too) before the occluders, then the largest
+  receivers first (the longest queries, so that none starts last on its own). A move of the camera does not reorder a bake that runs: stop and Bake
   again. The records are written one at a time, in any order (each holds its patch, light and side). Stop drops the queries in progress. The occluders are the whole scene in one prepared set
   (`DemoSceneBaker::createOccluders`, made at the start of the run, shared and only read by the workers; the clip is
   in each query's face table), each query its own result; the library keeps no shared state but the lazy-rational
@@ -511,7 +512,7 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   cut off on open; a hash mismatch is STALE (the UI offers to discard). Resume = open + bake the pending sides.
 - **Render** (`DemoRayTracer::setScene`): every triangle and the ground; the side the view ray meets picks the tree;
   the light is clipped to the front of that side (the polygon form factor has no horizon). Pending: flat shading;
-  timed out / failed: magenta. While a bake runs, the image is traced again every 2 s when sides were recorded since
+  timed out / failed: magenta. While a bake runs, the image is traced again every 5 s when sides were recorded since
   (`pollBakeRender`; not with Monte Carlo, and never over a render in progress: a slow render delays the next). Monte Carlo (no bake) lights every surface the same way and is the reference. A
   triangle in no patch (ground only, or `setScene(..., aLightGeometry = false)` for Monte Carlo) gets flat shading.
 - Checks: `SceneBakeTest` (groupings; bake; the top of a cube equals a free quad to 0; resume after 4 stops, a cut
