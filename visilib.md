@@ -1,4 +1,4 @@
-# Visilib: algorithms and code map
+c# Visilib: algorithms and code map
 
 A working reference for investigating visilib: what each algorithm does, where it lives, and the traps found while
 debugging it. Paths are relative to the repository root; the library is header only, under `visilib/`.
@@ -306,6 +306,16 @@ fixed in d1d6314, which was another loss of arcs the rejection exposed).
   symbolic perturbation `h + εu`; ties of signs are broken by the ε-polynomial; `MathSignFilter` filters in double.
 - `math_predicates.h`, `MathGeometry` (`math_geometry.h`, the largest file): incidence, side tests, watertight
   ray–triangle, beam capsule, back to 3D (`getBackTo3D`), cell measures.
+- Mutual clipping of the two query polygons (`createInitialPolygons`, `visibility_exact_query.h`): each polygon is
+  clipped to the front of the other's plane.
+  - The guard band is `GuardBandClipping` (1e-12 in double). When a polygon actually crosses the other's plane, the
+    band is 1e-4 of that polygon's size instead.
+  - Before 2026-12-18, a light crossing a receiver's plane kept an edge 1e-12 above it. Lines through that edge lie
+    in the receiver plane to about 1e-11, and their crossing points with it (the arc endpoints, from
+    `ShadowDiscontinuityArc::getPoint`) were lost.
+  - The symptom was VE arcs running from the receiver to the light: 146 of the 1108 arcs of the `degenerate_spike`
+    scene bake (`test/test_cases/bugs/scene__degenerate_spike__ext1__gnd0.json`).
+  - The sliver left out sees the other polygon at grazing angles, so its share of the light is negligible.
 
 ## 7. Shadow discontinuities
 

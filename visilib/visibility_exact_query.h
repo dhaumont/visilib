@@ -773,7 +773,30 @@ namespace visilib
             myQuery0.setPlane(myLightPlane);
         }
 
-        if (!MathGeometry::clipWithGardBand(myQuery0, myQuery1.getPlane(), MathArithmetic<double>::GuardBandClipping()))
+        /* The guard band of the mutual clipping: GuardBandClipping, or, when the polygon crosses the plane of the other
+        (vertices on both sides of it), cRelativeClipMargin of its size. Clipped at 1e-12, a light crossing the plane of
+        the receiver keeps an edge on that plane: the lines through it lie in the plane of the receiver to about 1e-11,
+        and where they cross it, the receiver points of the shadow discontinuities, is lost (arcs running from the
+        receiver to the light). The sliver left out sees the other polygon at grazing angles: its share is negligible. */
+        auto getClipMargin = [](const GeometryConvexPolygon& aPolygon, const MathPlane3d& aPlane)
+        {
+            const double cRelativeClipMargin = 1e-4;
+            const double length = aPlane.mNormal.getNorm();
+            bool front = false, back = false;
+            double size = 0.0;
+            const size_t count = aPolygon.getVertexCount();
+            for (size_t i = 0; i < count; i++)
+            {
+                const double distance = length > 0.0 ? aPlane.dot(aPolygon.getVertex(i)) / length : 0.0;
+                front = front || distance > MathArithmetic<double>::Tolerance();
+                back = back || distance < -MathArithmetic<double>::Tolerance();
+                size = std::max(size, (aPolygon.getVertex((i + 1) % count) - aPolygon.getVertex(i)).getNorm());
+            }
+            const double margin = front && back ? cRelativeClipMargin * size * length : 0.0;
+            return std::max(margin, MathArithmetic<double>::GuardBandClipping());
+        };
+
+        if (!MathGeometry::clipWithGardBand(myQuery0, myQuery1.getPlane(), getClipMargin(myQuery0, myQuery1.getPlane())))
         {
             std::cout << "Clipping failure" << std::endl;
             return false;
@@ -784,7 +807,7 @@ namespace visilib
             myQuery0.setPlane(myLightPlane);   // a clip computes the plane again
         }
 
-        if (!MathGeometry::clipWithGardBand(myQuery1, myQuery0.getPlane(), MathArithmetic<double>::GuardBandClipping()))
+        if (!MathGeometry::clipWithGardBand(myQuery1, myQuery0.getPlane(), getClipMargin(myQuery1, myQuery0.getPlane())))
         {
             std::cout << "Clipping failure" << std::endl;
             return false;

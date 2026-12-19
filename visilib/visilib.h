@@ -97,7 +97,7 @@ namespace visilib
             normalization = NO_NORMALIZATION;
             optimisedRepresentativeLine = true;
             precision = DOUBLE;
-            detectApertureOnly = true;
+            detectApertureOnly = false;
             useEmbree = false;
             tolerance = -1.0;
             solverType = EXACT_APERTURE_FINDER;
@@ -203,7 +203,7 @@ namespace visilib
         NormalizationType normalization;              /**< @brief How the Plucker points are brought to a common scale: none, the unit hypersphere, or the chart of the source and the receiver (see MathPluckerNormalization)*/
         bool optimisedRepresentativeLine;
         PrecisionType precision;                      /**< @brief Arithmetic model precision t*/
-        bool detectApertureOnly;                      /**< @brief Stop the query as soon as a visible line has been found (always off for computeShadowDiscontinuities)*/
+        bool detectApertureOnly;                      /**< @brief Stop the query as soon as a visible line has been found (off by default; always off for computeShadowDiscontinuities)*/
         bool useEmbree;
         double tolerance;                                 /**< @brief The tolerance of the predicates (-1: the default of the arithmetic); ignored by the exact arithmetics (GMP_RATIONAL, LAZY_RATIONAL), whose tolerance is 0*/
         SolverType solverType;                            /**< @brief The solver of computeShadowDiscontinuities: the aperture finder or the sequential solver (Monte Carlo traces no arc: the aperture finder runs in its place). areVisible always runs the aperture finder, or Monte Carlo*/
