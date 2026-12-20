@@ -339,6 +339,7 @@ namespace visilibDemo
             config.precision = mDemoConfiguration.precisionType;
             config.solverType = mDemoConfiguration.getSolverType();
             config.occluderOrdering = mDemoConfiguration.occluderOrdering;
+            config.silent = mDemoConfiguration.silent;
             config.orderingRayCount = size_t(std::max(0, mDemoConfiguration.orderingRayCount));
             config.largeOccluders = mDemoConfiguration.largeOccluders;
             config.detectApertureOnly = mDemoConfiguration.isDetectApertureOnly();
@@ -2688,6 +2689,10 @@ namespace visilibDemo
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Each Compute and each Bake logs every call to visilib, with its settings, to a new file of %s",
                     DemoHelper::traceFolder().c_str());
+            ImGui::SameLine();
+            ImGui::Checkbox("Silent", &c.silent);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("The library prints nothing to the console (split counts, notes, statistics)");
             ImGui::Unindent();
         }
 

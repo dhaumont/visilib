@@ -124,6 +124,7 @@ namespace visilib
                 << ",\"minimumNormalizedApertureSize\":" << writeDouble(c.minimumNormalizedApertureSize)
                 << ",\"confidenceValue\":" << writeDouble(c.confidenceValue)
                 << ",\"displaySplitOccurence\":" << c.displaySplitOccurence
+                << ",\"silent\":" << writeBool(c.silent)
                 << ",\"directionalLight\":" << writeBool(c.directionalLight)
                 << ",\"lightType\":" << quote(getName(c.lightType))
                 << ",\"effectiveLightType\":" << quote(getName(c.getLightType()))

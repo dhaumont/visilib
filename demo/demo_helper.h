@@ -261,6 +261,9 @@ namespace visilibDemo
         /* Debug: the calls to the library of each Compute, and of each bake, logged to a new file of the traces
         folder (VisibilityExactQueryConfiguration::trace, see DemoHelper::traceFolder). */
         bool trace = false;
+        /* The library prints nothing to the console (VisibilityExactQueryConfiguration::silent): no split counts, notes or
+        statistics from the queries, the bake's many workers included. On by default. */
+        bool silent = true;
         /* What the mode and the settings make of the query. */
         bool isLightingLayout() const { return mode == SHADOW_DISCONTINUITY || mode == SCENE_RENDERING; }
         bool isSceneRendering() const { return mode == SCENE_RENDERING; }

@@ -118,7 +118,8 @@ inline VisibilityResult runExactQuery(GeometryOccluderSet* scene, const float* v
     HelperVisualDebugger* debugger = result.getDebugger();
     if (vertices0 == 0 || vertices1 == 0)
     {
-        std::cerr << "Error: invalid number of vertices" << std::endl;
+        if (!configuration.silent)
+            std::cerr << "Error: invalid number of vertices" << std::endl;
         result.clear();
         result.setVisibility(FAILURE, false);
         return FAILURE;
@@ -126,14 +127,16 @@ inline VisibilityResult runExactQuery(GeometryOccluderSet* scene, const float* v
 
     if (scene == nullptr || dynamic_cast<GeometryOccluderSet*>(scene) == nullptr)
     {
-        std::cerr << "Error: invalid scene" << std::endl;
+        if (!configuration.silent)
+            std::cerr << "Error: invalid scene" << std::endl;
         result.clear();
         result.setVisibility(FAILURE, false);
         return FAILURE;
     }
     if (vertices0 == nullptr || vertices1 == nullptr)
     {
-        std::cerr << "Error: invalid vertex array" << std::endl;
+        if (!configuration.silent)
+            std::cerr << "Error: invalid vertex array" << std::endl;
         result.clear();
         result.setVisibility(FAILURE, false);
         return FAILURE;
@@ -193,7 +196,7 @@ inline VisibilityResult runExactQuery(GeometryOccluderSet* scene, const float* v
         query->getCounts(debugger->getCounters());
         query->getMeasures(debugger->getMeasures());
 
-        if (debugger->getDisplayStatistics())
+        if (debugger->getDisplayStatistics() && !configuration.silent)
         {
             query->displayStatistic();
 

@@ -509,7 +509,8 @@ namespace visilib
             mLightCenter = myCenter;
             if (mLightDirection.isZero(0.0) || myReceiver.size() < 3)
             {
-                std::cerr << "Directional light: " << (myReceiver.size() < 3 ? "the receiver must be a polygon" : "the center of the light must not be the origin") << std::endl;
+                if (!mConfiguration.silent)
+                    std::cerr << "Directional light: " << (myReceiver.size() < 3 ? "the receiver must be a polygon" : "the center of the light must not be the origin") << std::endl;
                 mResult.setVisibility(FAILURE, false);
                 return FAILURE;
             }
@@ -798,7 +799,8 @@ namespace visilib
 
         if (!MathGeometry::clipWithGardBand(myQuery0, myQuery1.getPlane(), getClipMargin(myQuery0, myQuery1.getPlane())))
         {
-            std::cout << "Clipping failure" << std::endl;
+            if (!mConfiguration.silent)
+                std::cout << "Clipping failure" << std::endl;
             return false;
         }
         V_ASSERT(myQuery0.isValid());
@@ -809,7 +811,8 @@ namespace visilib
 
         if (!MathGeometry::clipWithGardBand(myQuery1, myQuery0.getPlane(), getClipMargin(myQuery1, myQuery0.getPlane())))
         {
-            std::cout << "Clipping failure" << std::endl;
+            if (!mConfiguration.silent)
+                std::cout << "Clipping failure" << std::endl;
             return false;
         }
         V_ASSERT(myQuery1.isValid());
@@ -909,7 +912,8 @@ namespace visilib
             HelperScopedTimer timerBuild(&mStatistic, POLYTOPE_BUILD);
             if (!createInitialPolygons(vertices0, numVertices0, vertices1, numVertices1, mConfiguration.normalization != NO_NORMALIZATION))
             {
-                std::cout << "Polygon initialization error" << std::endl;
+                if (!mConfiguration.silent)
+                    std::cout << "Polygon initialization error" << std::endl;
                 mResult.setVisibility(FAILURE, false);
                 return FAILURE;
             }
@@ -938,7 +942,8 @@ namespace visilib
             const bool myExact = MathIsExact<S>::value;
             if (myExact && myType == HYPERSPHERE_NORMALIZATION)
             {
-                std::cerr << "Exact arithmetic: the hypersphere normalization needs a square root, the chart is used instead" << std::endl;
+                if (!mConfiguration.silent)
+                    std::cerr << "Exact arithmetic: the hypersphere normalization needs a square root, the chart is used instead" << std::endl;
                 myType = CHART_NORMALIZATION;
             }
             MathVector3_<S> myChartNormal = MathVector3_<S>::Zero();
@@ -951,8 +956,9 @@ namespace visilib
                 {
                     // the hypersphere, or nothing in an exact arithmetic
                     myType = myExact ? NO_NORMALIZATION : HYPERSPHERE_NORMALIZATION;
-                    std::cerr << "Chart normalization: the source and the receiver are too close to their planes (margin " << myMargin
-                              << "), falling back to " << (myExact ? "no normalization" : "the hypersphere") << std::endl;
+                    if (!mConfiguration.silent)
+                        std::cerr << "Chart normalization: the source and the receiver are too close to their planes (margin " << myMargin
+                                  << "), falling back to " << (myExact ? "no normalization" : "the hypersphere") << std::endl;
                 }
             }
             mNormalization = MathPluckerNormalization<P, S>(myType, myChartNormal);
@@ -980,11 +986,13 @@ namespace visilib
             as it certifies each cell, the sequential solver with the cells it keeps at its end. */
             if (mQueryPolygon[1]->getVertexCount() < 3)
             {
-                std::cerr << "Shadow discontinuities: the receiver (query polygon 1) must be a polygon" << std::endl;
+                if (!mConfiguration.silent)
+                    std::cerr << "Shadow discontinuities: the receiver (query polygon 1) must be a polygon" << std::endl;
             }
             else if (mConfiguration.solverType == VisibilityExactQueryConfiguration::MONTE_CARLO || mConfiguration.detectApertureOnly)
             {
-                std::cerr << "Shadow discontinuities: an exact solver with detectApertureOnly off is required" << std::endl;
+                if (!mConfiguration.silent)
+                    std::cerr << "Shadow discontinuities: an exact solver with detectApertureOnly off is required" << std::endl;
             }
             else
             {

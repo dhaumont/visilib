@@ -535,6 +535,10 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   - The worker runs `computeVisibility`; in shadow mode it also runs Phase 2 (the arcs, `addToDebugger`, the form
     factor). `publishQuery` takes the arcs, the tree and the final form factor; the running measure is shown only
     while the query runs.
+  - `VisibilityExactQueryConfiguration::silent` (library default off) drops every console print of a query: the
+    solvers' split counts every `displaySplitOccurence` splits, the query's notes and warnings, the end-of-query
+    statistics. The demo's "Silent" checkbox (Advanced, beside "Trace library calls", every mode) sets it, on by
+    default, so the bake's workers stay quiet. It is not part of the bake hash or the case name.
   - Camera (`demo/demo_viewer_glut.h`, math in `demo/demo_camera.h`, checked by `DemoCameraTest`): the Display
     section's "Camera" combo, or the key `c`, selects orbit ortho, orbit perspective or walk.
     - The perspective orbit keeps the orbit modelview. It sets the eye back by D on the projection stack, where D is

@@ -561,6 +561,7 @@ void DemoConfiguration::resetSection(Section section)
         embree = d.embree;
 #endif
         trace = d.trace;
+        silent = d.silent;
         break;
     }
 }
@@ -603,7 +604,7 @@ namespace
         "lightKind", "areaLightVertexCount", "pencilCoordinates",
         "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "occluderHeight",
         "occluderRotationX", "occluderRotationY", "occluderRotationZ", "occluderScaling",
-        "enlargedReceiver", "shadowArcs", "formFactor", "sceneRendering", "view", "trace",
+        "enlargedReceiver", "shadowArcs", "formFactor", "sceneRendering", "view", "trace", "silent",
         /* The keys of the case files of before the two modes, still in the test case folder until the tests are
         refactored: "scaling" and "normalization" are read, the others are known and ignored. */
         "scaling", "normalization", "phi", "eta", "detectApertureOnly", "directionalLight", "lightType", "lightingLayout",
@@ -884,6 +885,7 @@ std::string DemoConfiguration::jsonString() const
     root["embree"] = embree;
 #endif
     root["trace"] = trace;
+    root["silent"] = silent;
 
     /* Only written when set: a file exported straight from the interface carries no
     expectation, and its absence must not show up as an empty key. */
@@ -1267,6 +1269,7 @@ mode, it opens in ortho. */
     readBool(root, "embree", embree);
 #endif
     readBool(root, "trace", trace);
+    readBool(root, "silent", silent);
 
     /* Unknown keys are reported and skipped rather than rejected: a file written by a
     newer build must still load in an older one, and vice versa. */

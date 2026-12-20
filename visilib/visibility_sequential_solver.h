@@ -709,7 +709,7 @@ namespace visilib
 
                     myResult = PluckerPolytopeSplitter<P, S>::split(myPolyhedron, myHyperplane, myPolytopeToSplit, myPolytopeLeft, myPolytopeRight, myPolyhedronFace, mNormalization, mTolerance, VisibilitySolver<P, S>::mQuery->getStatistic());
 
-                    if (VisibilitySolver<P, S>::mQuery->getStatistic()->hasToDisplaySplitCount())
+                    if (!VisibilitySolver<P, S>::mQuery->getConfiguration().silent && VisibilitySolver<P, S>::mQuery->getStatistic()->hasToDisplaySplitCount())
                     {
                         VisibilitySolver<P, S>::mQuery->getStatistic()->displayCounts();
                         V_TRACE("");
