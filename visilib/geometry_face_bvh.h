@@ -26,7 +26,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <limits>
 #include <vector>
 #include "geometry_aabbox.h"
-#include "geometry_shaft.h"
+#include "geometry_convex_hull.h"
 #include "math_plane_3.h"
 #include "math_vector_3.h"
 #include "silhouette_mesh_face.h"
@@ -152,7 +152,7 @@ namespace visilib
             }
             bool mayMeetShaft(const std::vector<MathPlane3d>& somePlanes) const
             {
-                return GeometryShaft::isBoxPotentiallyInside(somePlanes, bounds.getMin(), bounds.getMax(), radius);
+                return GeometryConvexHull::isBoxPotentiallyInside(somePlanes, bounds.getMin(), bounds.getMax(), radius);
             }
             bool meets(const Box& b) const
             {

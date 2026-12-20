@@ -20,13 +20,17 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 #include "math_vector_3.h"
 #include "math_plane_3.h"
-#include "visilib_core.h"
+
 namespace visilib
 {
-    /** @brief Store a convex hull  under the form of a list of 3D plane equations*/
+    /** @brief Store a convex hull  under the form of a list of 3D plane equations (inside: a plane's dot >= 0), such
+    as the shaft of a query (GeometryConvexHullBuilder) or the view frustum of the demo. Depends on the planes and
+    vectors only, so that the face hierarchy can use it.*/
 
     class GeometryConvexHull
     {
@@ -40,90 +44,39 @@ namespace visilib
         {
             return mFaces;
         }
+
+        /** @brief Test if a box may hold a point inside the hull of somePlanes, the box grown by aRadius: false when, for
+        some plane, the whole box lies farther behind it than aRadius. The test is conservative by a relative epsilon.
+        Used by the shaft culling of the face hierarchy (GeometryFaceBvh::collectInShaft, aRadius the largest half-length
+        of an edge in the box) and by the view frustum culling of the demo (DemoCamera::isInFrustum, aRadius 0). */
+        static bool isBoxPotentiallyInside(const std::vector<MathPlane3d>& somePlanes, const MathVector3f& aLower, const MathVector3f& aUpper, float aRadius)
+        {
+            for (const MathPlane3d& plane : somePlanes)
+            {
+                // the largest distance to the plane of a point of the box
+                double farthest = plane.d;
+                double scale = std::fabs(plane.d);
+                for (int c = 0; c < 3; c++)
+                {
+                    const double n = plane.getNormal()[c];
+                    farthest += n * (n > 0 ? aUpper[c] : aLower[c]);
+                    scale += std::fabs(n) * std::max(std::fabs(double(aLower[c])), std::fabs(double(aUpper[c])));
+                }
+                if (farthest + aRadius * (1.0 + 1e-6) + 1e-6 * (scale + 1.0) < 0.0)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** @brief Test if a box may hold a point inside this hull, the box grown by aRadius (see the static version).*/
+        bool isBoxPotentiallyInside(const MathVector3f& aLower, const MathVector3f& aUpper, float aRadius) const
+        {
+            return isBoxPotentiallyInside(mFaces, aLower, aUpper, aRadius);
+        }
+
     private:
         std::vector<MathPlane3d> mFaces;
     };
-
-    /** @brief Compute the convex hull of a set of point in 3D space*/
-    class GeometryConvexHullBuilder
-    {
-    public:
-        static GeometryConvexHull* build(const std::vector<MathVector3d>& inputVertices0, const std::vector<MathVector3d>& inputVertices1);
-    private:
-
-
-        static bool compute(const std::vector<MathVector3d>& inputVertices0, const std::vector<MathVector3d>& inputVertices1, std::vector<MathPlane3d>& outputFaces);
-    };
-
-    inline GeometryConvexHull* GeometryConvexHullBuilder::build(const std::vector<MathVector3d>& inputVertices0, const std::vector<MathVector3d>& inputVertices1)
-    {
-        std::vector<MathPlane3d> myFaces;
-        GeometryConvexHull* convexHull = nullptr;
-
-        if (compute(inputVertices0, inputVertices1, myFaces)&&
-            compute(inputVertices1, inputVertices0, myFaces))
-        {
-            /* The faces join a vertex of one source to an edge of the other: two points (a point to point query) have
-            none. Their shaft is the segment joining them, bounded by the four planes containing its line along two
-            directions across it: an edge is kept when its bounding sphere reaches the square tube of its radius around
-            the line, a superset of the edges near the segment. Two points at the same place have no shaft, and no
-            edge is culled (see MathGeometry::isEdgePotentiallyInsideShaft). */
-            if (myFaces.empty() && inputVertices0.size() == 1 && inputVertices1.size() == 1)
-            {
-                MathVector3d myDirection = inputVertices1[0] - inputVertices0[0];
-                if (myDirection.getSquaredNorm() > 0.0)
-                {
-                    myDirection.normalize();
-                    MathVector3d u, v;
-                    MathGeometry::getTangentBasis(myDirection, u, v);
-                    for (const MathVector3d& n : { u, v, u * -1.0, v * -1.0 })
-                    {
-                        const MathVector3d myNormal = n * (1.0 / n.getNorm());
-                        myFaces.push_back(MathPlane3d(myNormal, -myNormal.dot(inputVertices0[0])));
-                    }
-                }
-            }
-            convexHull = new GeometryConvexHull();
-            for (size_t i = 0; i < myFaces.size(); i++)
-            {
-                convexHull->addFace(myFaces[i]);
-            }
-        }
-
-        return convexHull;
-
-    }
-
-    inline bool GeometryConvexHullBuilder::compute(const std::vector<MathVector3d>& inputVertices0, const std::vector<MathVector3d>& inputVertices1, std::vector<MathPlane3d>& outputFaces)
-    {
-        const size_t n0 = inputVertices0.size();
-        const size_t n1 = inputVertices1.size();
-
-        for (size_t i = 0; i < n0; i++)
-        {
-            if (n1>1)
-            {
-                for (size_t j = 0; j < n1; j++)
-                {
-                    {
-                        outputFaces.push_back(MathGeometry::computePlane(inputVertices0[i], inputVertices1[(j+1)%n1], inputVertices1[j]));
-                        const MathPlane3d & myFace = outputFaces[outputFaces.size() - 1];
-                        for (size_t k = 0; k < n0; k++)
-                        {
-                            if (k != i)
-                            {
-                                double d = myFace.dot(inputVertices0[k]);
-                                if (d < 0)
-                                {
-                                    outputFaces.pop_back();
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return true;
-    }
 }

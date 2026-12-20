@@ -31,7 +31,6 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "math_matrix_4.h"
 #include "math_plane_3.h"
 #include "geometry_convex_hull.h"
-#include "geometry_shaft.h"
 
 namespace visilib
 {
@@ -104,7 +103,7 @@ namespace visilib
         }
 
         /** @brief Whether a polygon may be seen in a frustum (see getFrustum): its bounding box tested as the face
-        hierarchy tests its boxes against the shaft (GeometryShaft::isBoxPotentiallyInside, no radius). False only
+        hierarchy tests its boxes against the shaft (GeometryConvexHull::isBoxPotentiallyInside, no radius). False only
         when the whole box lies behind one plane: conservative, a polygon near an edge of the frustum may count as in. */
         static bool isInFrustum(const GeometryConvexHull& aFrustum, const std::vector<MathVector3d>& aPolygon)
         {
@@ -126,7 +125,7 @@ namespace visilib
             const float inf = std::numeric_limits<float>::infinity();
             const MathVector3f lowerF(std::nextafter(float(lower[0]), -inf), std::nextafter(float(lower[1]), -inf), std::nextafter(float(lower[2]), -inf));
             const MathVector3f upperF(std::nextafter(float(upper[0]), inf), std::nextafter(float(upper[1]), inf), std::nextafter(float(upper[2]), inf));
-            return GeometryShaft::isBoxPotentiallyInside(aFrustum.getFaces(), lowerF, upperF, 0.0f);
+            return aFrustum.isBoxPotentiallyInside(lowerF, upperF, 0.0f);
         }
 
         /** @brief The depth of the nearest vertex of a polygon along the view (see getDepthPlane), 0 when the polygon

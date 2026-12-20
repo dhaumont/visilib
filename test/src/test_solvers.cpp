@@ -42,7 +42,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include "geometry_convex_polygon.h"
 #include "geometry_occluder_set.h"
-#include "geometry_convex_hull.h"
+#include "geometry_convex_hull_builder.h"
 #include "math_arithmetic.h"
 #include "math_geometry.h"
 #include "silhouette_mesh_face.h"

@@ -482,7 +482,7 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   per receiver (TIMED_OUT). A pool of worker threads ("Threads", default one per core), one query each at a time, in
   this order: the receivers in the view frustum first (that of the image, else of the 3D view, taken when Bake is
   pressed: `DemoCamera::getFrustum`, a `GeometryConvexHull` of six planes; `DemoCamera::isInFrustum` culls the patch's
-  bounding box with `GeometryShaft::isBoxPotentiallyInside` (`visilib/geometry_shaft.h`), the box test the face hierarchy culls against the
+  bounding box with `GeometryConvexHull::isBoxPotentiallyInside` (`visilib/geometry_convex_hull.h`), the box test the face hierarchy culls against the
   shaft with: out only when the whole box is behind one plane), approximately front to back
   (`DemoCamera::getViewDepth`: the view depth of the nearest vertex, 0 across the camera plane, the
   largest first among equals); then the others, the ground (its tiles too) before the occluders, then the largest

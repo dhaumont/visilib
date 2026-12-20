@@ -25,7 +25,7 @@ set(GeometrySrc
    geometry_mesh_description.h
    geometry_occluder_set.h
    geometry_face_bvh.h
-   geometry_shaft.h
+   geometry_convex_hull_builder.h
    geometry_face_embree.h
    )
 

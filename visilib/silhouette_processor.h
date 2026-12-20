@@ -35,7 +35,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "math_predicates.h"
 #include "geometry_convex_polygon.h"
 #include "silhouette_mesh_face.h"
-#include "geometry_convex_hull.h"
+#include "geometry_convex_hull_builder.h"
 #include "helper_statistic_collector.h"
 #include "silhouette.h"
 #include "visilib_core.h"
