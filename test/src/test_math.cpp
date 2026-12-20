@@ -2098,7 +2098,7 @@ bool MathLineMeasureTest(std::string&)
 	for (size_t samples : { size_t(256), size_t(4096) })
 	{
 		Measure measure;
-		measure.init(Measure::AREA, source, receiver, MathVector3d(0, 0, -1), samples);
+		measure.init(VisibilityLightType::AREA, source, receiver, MathVector3d(0, 0, -1), samples);
 		MEASURE_CHECK(measure.isValid());
 		// the quadrature sums the form factors from its points: the area of the square times its form factor
 		const double formFactor = measure.getTotal() / 1.0;
@@ -2118,7 +2118,7 @@ bool MathLineMeasureTest(std::string&)
 	};
 	{
 		Measure measure;
-		measure.init(Measure::AREA, source, receiver, MathVector3d(0, 0, -1), 256);
+		measure.init(VisibilityLightType::AREA, source, receiver, MathVector3d(0, 0, -1), 256);
 		const MathVector3d a(-0.2, -1.0, 0.5), b(0.3, 1.0, 0.5), c(-1.0, 0.1, 0.4), d(1.0, -0.3, 0.6);
 		double sides = 0.0;
 		double quarters = 0.0;
@@ -2146,7 +2146,7 @@ bool MathLineMeasureTest(std::string&)
 	{
 		const GeometryConvexPolygon point(std::vector<MathVector3d>{ MathVector3d(0, 0, 1) });
 		Measure measure;
-		measure.init(Measure::POINT, point, receiver, MathVector3d(0, 0, -1), 0);
+		measure.init(VisibilityLightType::POINT, point, receiver, MathVector3d(0, 0, -1), 0);
 		MEASURE_CHECK(measure.isValid());
 		MEASURE_CHECK(std::fabs(measure.getTotal() - 4.0 * std::asin(1.0 / 5.0)) < 1e-12);
 		const MathVector3d a(-0.2, -1.0, 0.5), b(0.3, 1.0, 0.5);
@@ -2157,7 +2157,7 @@ bool MathLineMeasureTest(std::string&)
 	{
 		const GeometryConvexPolygon point(std::vector<MathVector3d>{ MathVector3d(0, 0, 1) });
 		Measure measure;
-		measure.init(Measure::DIRECTIONAL, point, receiver, MathVector3d(0, 0, -1), 0);
+		measure.init(VisibilityLightType::DIRECTIONAL, point, receiver, MathVector3d(0, 0, -1), 0);
 		MEASURE_CHECK(std::fabs(measure.getTotal() - 1.0) < 1e-12);
 		const double half = measure.measure({ facetOf(MathVector3d(0, -1, 0.5), MathVector3d(0, 1, 0.5), 1.0) });
 		MEASURE_CHECK(std::fabs(half - 0.5) < 1e-12);
@@ -2167,7 +2167,7 @@ bool MathLineMeasureTest(std::string&)
 	{
 		const GeometryConvexPolygon segment(std::vector<MathVector3d>{ MathVector3d(-0.5, 0, 1), MathVector3d(0.5, 0, 1) });
 		Measure measure;
-		measure.init(Measure::AREA, segment, receiver, MathVector3d(0, 0, -1), 256);
+		measure.init(VisibilityLightType::AREA, segment, receiver, MathVector3d(0, 0, -1), 256);
 		MEASURE_CHECK(!measure.isValid());
 		MEASURE_CHECK(measure.getVisiblePercentage() < 0.0);
 	}
@@ -2216,7 +2216,7 @@ bool MathSplitTreeTest(std::string&)
 	}
 
 	Tree tree;
-	tree.reset(Tree::AREA, source, receiver, MathVector3d(0, 0, -1));
+	tree.reset(VisibilityLightType::AREA, source, receiver, MathVector3d(0, 0, -1));
 	std::vector<std::pair<int, int>> level{ std::make_pair(0, 0) };   // node, the sides taken so far (bits)
 	for (int e = 0; e < 3; e++)
 	{
@@ -2232,7 +2232,7 @@ bool MathSplitTreeTest(std::string&)
 	const int blockedBits = blocked[0] | (blocked[1] << 1) | (blocked[2] << 2);
 	for (const auto& leaf : level)
 	{
-		tree.setStatus(leaf.first, leaf.second == blockedBits ? Tree::HIDDEN : Tree::VISIBLE);
+		tree.setStatus(leaf.first, leaf.second == blockedBits ? VisibilityCellStatus::HIDDEN : VisibilityCellStatus::VISIBLE);
 	}
 	tree.finish(true);
 	TREE_CHECK(tree.isValid());
@@ -2296,7 +2296,7 @@ bool MathSplitTreeTest(std::string&)
 	TREE_CHECK(penumbra > 20);
 
 	// written and read back: the same lighting everywhere, for every kind of light; a truncated stream is refused
-	for (Tree::Kind kind : { Tree::AREA, Tree::POINT, Tree::DIRECTIONAL })
+	for (VisibilityLightType kind : { VisibilityLightType::AREA, VisibilityLightType::POINT, VisibilityLightType::DIRECTIONAL })
 	{
 		Tree original;
 		original.reset(kind, source, receiver, MathVector3d(0.1, 0.2, -1));
@@ -2314,7 +2314,7 @@ bool MathSplitTreeTest(std::string&)
 		}
 		for (const auto& leaf : leaves)
 		{
-			original.setStatus(leaf.first, leaf.second == blockedBits ? Tree::HIDDEN : (leaf.second == 0 ? Tree::UNDECIDED : Tree::VISIBLE));
+			original.setStatus(leaf.first, leaf.second == blockedBits ? VisibilityCellStatus::HIDDEN : (leaf.second == 0 ? VisibilityCellStatus::UNDECIDED : VisibilityCellStatus::VISIBLE));
 		}
 		original.finish(true);
 		std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
@@ -2345,11 +2345,11 @@ bool MathSplitTreeTest(std::string&)
 
 	// a pruned split makes a leaf again
 	Tree small;
-	small.reset(Tree::AREA, source, receiver, MathVector3d(0, 0, -1));
+	small.reset(VisibilityLightType::AREA, source, receiver, MathVector3d(0, 0, -1));
 	const std::pair<int, int> children = small.split(0, D[0], L[0], triangle[0], triangle[1], 1);
 	small.split(children.first, D[1], L[1], triangle[1], triangle[2], 2);
 	small.prune(0);
-	small.setStatus(0, Tree::VISIBLE);
+	small.setStatus(0, VisibilityCellStatus::VISIBLE);
 	small.finish(true);
 	TREE_CHECK(small.getStatistics().nodes == 1 && small.getStatistics().visible == 1);
 	Tree::Fragments whole;

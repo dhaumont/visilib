@@ -372,7 +372,6 @@ namespace visilib
 
         static const char* getName(VisibilityLightType aType)
         {
-            typedef VisibilityExactQueryConfiguration C;
             switch (aType)
             {
             case VisibilityLightType::AREA: return "AREA_LIGHT";
