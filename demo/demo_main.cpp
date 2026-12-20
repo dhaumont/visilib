@@ -746,13 +746,14 @@ namespace visilibDemo
                 return;
             /* The receivers in the view are baked first, front to back: the frustum of the image (else of the 3D view) as it is now. A
             move of the camera does not reorder a bake that runs: stopped and started again, it takes the new view. */
-            DemoRayTracer::Camera camera;
+            DemoCamera camera;
             const bool image = getImageCamera(camera);
             if (!image && mHasCamera)
                 camera = mCamera;
             if (image || mHasCamera)
             {
-                DemoSceneBaker::computeFrustum(camera.modelview, camera.projection, job.frustum, job.depth);
+                camera.getFrustum(job.frustum);
+                job.depth = camera.getDepthPlane();
                 job.hasFrustum = true;
             }
             mLastBakeRender = std::chrono::steady_clock::now();
@@ -982,7 +983,7 @@ namespace visilibDemo
             }
             else if (isRendering() || !mHasCamera || meshContainer == nullptr || (monteCarlo ? !getLightGeometry(light) : mSplitTree == nullptr))
                 return false;
-            DemoRayTracer::Camera camera;
+            DemoCamera camera;
             if (!getImageCamera(camera))
                 return false;
             std::vector<MathVector3d> triangles;
@@ -1045,7 +1046,7 @@ namespace visilibDemo
         /* The camera of the image: that of the interactive view (its modelview), at the same scale and center,
         framing the right view: the projection of the camera mode rebuilt for the size of the right view, one pixel of
         the image per pixel of the view (zprGetProjection, the one the view is drawn with). */
-        bool getImageCamera(DemoRayTracer::Camera& aCamera) const
+        bool getImageCamera(DemoCamera& aCamera) const
         {
             int x0, x1, height;
             getImageRect(x0, x1, height);
@@ -1710,7 +1711,7 @@ namespace visilibDemo
             mDemoConfiguration.editMode = active_source;
 #ifdef USE_GLUT
             mDemoConfiguration.hasViewMatrix = true;
-            std::copy(_matrix, _matrix + 16, mDemoConfiguration.viewMatrix.begin());
+            std::copy(_matrix.data(), _matrix.data() + 16, mDemoConfiguration.viewMatrix.begin());
             mDemoConfiguration.cameraMode = zprGetCameraMode();
             mDemoConfiguration.cameraFov = zprGetFov();
             mDemoConfiguration.walkSpeed = zprGetWalkSpeed();
@@ -1728,7 +1729,7 @@ namespace visilibDemo
             zprSetWalkSpeed(mDemoConfiguration.walkSpeed);
             if (mDemoConfiguration.hasViewMatrix)
             {
-                zprLoadView(mDemoConfiguration.viewMatrix.data());
+                zprLoadView(MathMatrix4d(mDemoConfiguration.viewMatrix.data()));
             }
             else
             {
@@ -2848,8 +2849,8 @@ namespace visilibDemo
             updateSceneBounds(source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver);
             zprSetViewport(0, 0, isSplitView() ? std::max(1, getSplitX() - cBorderHalfWidth) : windowWidth, windowHeight);
             // the view the soft shadow image is traced from: that of the last frame
-            glGetDoublev(GL_MODELVIEW_MATRIX, mCamera.modelview);
-            glGetDoublev(GL_PROJECTION_MATRIX, mCamera.projection);
+            glGetDoublev(GL_MODELVIEW_MATRIX, mCamera.modelview.data());
+            glGetDoublev(GL_PROJECTION_MATRIX, mCamera.projection.data());
             glGetIntegerv(GL_VIEWPORT, mCamera.viewport);
             mHasCamera = mCamera.viewport[2] > 0 && mCamera.viewport[3] > 0;
 #endif
@@ -3266,7 +3267,7 @@ namespace visilibDemo
         std::shared_ptr<const visilib::VisibilitySplitTree> mSplitTree; // the split tree of the last complete exact shadow query
         double mFormFactor = -1.0;            // the form factor of the last exact shadow query, from the cells of its result (negative when none)
         double mFormFactorUndecided = -1.0;   // the share of its undecided cells
-        DemoRayTracer::Camera mCamera;        // the view of the last frame (see display)
+        DemoCamera mCamera;        // the view of the last frame (see display)
         bool mHasCamera = false;
         std::unique_ptr<DemoRayTracer> mRenderer; // the soft shadow image: in progress, or the last one
         std::thread mRenderThread;            // the thread of the render in progress, joinable until updateRenderImage

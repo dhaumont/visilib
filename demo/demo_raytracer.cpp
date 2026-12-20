@@ -559,7 +559,7 @@ namespace visilibDemo
         }
     }
 
-    void DemoRayTracer::traceTile(const Camera& aCamera, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays)
+    void DemoRayTracer::traceTile(const visilib::DemoCamera& aCamera, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays)
     {
         aTile.viewRays.clear();
         aTile.groundEnds.clear();
@@ -593,8 +593,8 @@ namespace visilibDemo
                         aTile.samples.push_back(Sample());
                         aTile.estimates.push_back(LightEstimate());
                         double nx, ny, nz, fx, fy, fz;
-                        if (gluUnProject(wx, wy, 0.0, aCamera.modelview, aCamera.projection, aCamera.viewport, &nx, &ny, &nz) != GL_TRUE
-                            || gluUnProject(wx, wy, 1.0, aCamera.modelview, aCamera.projection, aCamera.viewport, &fx, &fy, &fz) != GL_TRUE)
+                        if (gluUnProject(wx, wy, 0.0, aCamera.modelview.data(), aCamera.projection.data(), aCamera.viewport, &nx, &ny, &nz) != GL_TRUE
+                            || gluUnProject(wx, wy, 1.0, aCamera.modelview.data(), aCamera.projection.data(), aCamera.viewport, &fx, &fy, &fz) != GL_TRUE)
                         {
                             rays.push_back(-1);
                             continue;
@@ -671,7 +671,7 @@ namespace visilibDemo
         }
     }
 
-    void DemoRayTracer::render(const Camera& aCamera, int aWidth, std::atomic<float>& aProgress, const std::atomic<bool>& aStop)
+    void DemoRayTracer::render(const visilib::DemoCamera& aCamera, int aWidth, std::atomic<float>& aProgress, const std::atomic<bool>& aStop)
     {
         const auto start = std::chrono::steady_clock::now();
         mWidth = std::max(1, aWidth);

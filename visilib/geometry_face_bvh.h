@@ -25,6 +25,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <cstdint>
 #include <limits>
 #include <vector>
+#include "geometry_shaft.h"
 #include "math_plane_3.h"
 #include "math_vector_3.h"
 #include "silhouette_mesh_face.h"
@@ -162,23 +163,7 @@ namespace visilib
             }
             bool mayMeetShaft(const std::vector<MathPlane3d>& somePlanes) const
             {
-                for (const MathPlane3d& plane : somePlanes)
-                {
-                    // the largest distance to the plane of a point of the box
-                    double farthest = plane.d;
-                    double scale = std::fabs(plane.d);
-                    for (int c = 0; c < 3; c++)
-                    {
-                        const double n = plane.getNormal()[c];
-                        farthest += n * (n > 0 ? upper[c] : lower[c]);
-                        scale += std::fabs(n) * std::max(std::fabs(double(lower[c])), std::fabs(double(upper[c])));
-                    }
-                    if (farthest + radius * (1.0 + 1e-6) + 1e-6 * (scale + 1.0) < 0.0)
-                    {
-                        return false;
-                    }
-                }
-                return true;
+                return GeometryShaft::isBoxPotentiallyInside(somePlanes, lower, upper, radius);
             }
             bool meets(const Box& b) const
             {

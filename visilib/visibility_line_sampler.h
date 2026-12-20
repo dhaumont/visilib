@@ -144,7 +144,7 @@ namespace visilib
             std::vector<int> mCumulativeProbabilityTable;
             const GeometryConvexPolygon* mPolygon;
             float mCumulativeProbabilityTableSize;
-            MathMatrixd mLocalToWorldMatrix;
+            MathMatrix4d mLocalToWorldMatrix;
             double mPolygonArea;
     };
 

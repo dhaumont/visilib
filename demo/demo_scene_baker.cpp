@@ -365,63 +365,6 @@ namespace visilibDemo
         return true;
     }
 
-    void DemoSceneBaker::computeFrustum(const double aModelview[16], const double aProjection[16], std::array<std::array<double, 4>, 6>& somePlanes,
-        std::array<double, 4>& aDepth)
-    {
-        // the depth: minus the third row of the modelview (the eye looks down -z)
-        for (int c = 0; c < 4; c++)
-            aDepth[c] = -aModelview[4 * c + 2];
-        // m = projection x modelview, column-major: m[4 c + r] is row r, column c
-        double m[16];
-        for (int c = 0; c < 4; c++)
-            for (int r = 0; r < 4; r++)
-            {
-                double sum = 0.0;
-                for (int k = 0; k < 4; k++)
-                    sum += aProjection[4 * k + r] * aModelview[4 * c + k];
-                m[4 * c + r] = sum;
-            }
-        // in the frustum: -w <= x, y, z <= w in clip space, w the last row
-        for (int axis = 0; axis < 3; axis++)
-            for (int sign = 0; sign < 2; sign++)
-            {
-                std::array<double, 4>& plane = somePlanes[2 * axis + sign];
-                for (int c = 0; c < 4; c++)
-                    plane[c] = m[4 * c + 3] + (sign == 0 ? m[4 * c + axis] : -m[4 * c + axis]);
-            }
-    }
-
-    double DemoSceneBaker::getViewDepth(const DemoReceiverPatch& aPatch, const Job& aJob)
-    {
-        if (!aJob.hasFrustum || aPatch.polygon.empty())
-            return 0.0;
-        double nearest = std::numeric_limits<double>::infinity();
-        for (const MathVector3d& v : aPatch.polygon)
-            nearest = std::min(nearest, MathVector3d(aJob.depth.data()).dot(v) + aJob.depth[3]);
-        return std::max(0.0, nearest);
-    }
-
-    bool DemoSceneBaker::isInFrustum(const DemoReceiverPatch& aPatch, const Job& aJob)
-    {
-        if (!aJob.hasFrustum || aPatch.polygon.empty())
-            return true;
-        for (const std::array<double, 4>& plane : aJob.frustum)
-        {
-            bool behind = true;
-            for (const MathVector3d& v : aPatch.polygon)
-            {
-                if (MathVector3d(plane.data()).dot(v) + plane[3] >= 0.0)
-                {
-                    behind = false;
-                    break;
-                }
-            }
-            if (behind)
-                return false;
-        }
-        return true;
-    }
-
     void DemoSceneBaker::run()
     {
         // the default precision of GMP is global, that of MPFR per thread (set again by each worker)
@@ -454,8 +397,8 @@ namespace visilibDemo
             const std::vector<MathVector3d>& polygon = patches[p].polygon;
             for (size_t i = 1; i + 1 < polygon.size(); i++)
                 areas[p] += 0.5 * MathVector3d::cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]).getNorm();
-            inside[p] = isInFrustum(patches[p], mJob);
-            depths[p] = getViewDepth(patches[p], mJob);
+            inside[p] = !mJob.hasFrustum || DemoCamera::isInFrustum(mJob.frustum, polygon);
+            depths[p] = mJob.hasFrustum ? DemoCamera::getViewDepth(mJob.depth, polygon) : 0.0;
             bool pending = false;
             for (size_t side = 0; side < (mJob.frontOnly ? size_t(1) : DemoBakedScene::SIDE_COUNT); side++)
             {

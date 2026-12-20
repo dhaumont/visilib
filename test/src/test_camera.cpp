@@ -41,17 +41,17 @@ namespace
     }
 
     /* The normalized device coordinates (x, y) of a point. */
-    void project(const double aProjection[16], const double aModelview[16], const double aPoint[3], double& anX, double& anY)
+    void project(const MathMatrix4d& aProjection, const MathMatrix4d& aModelview, const double aPoint[3], double& anX, double& anY)
     {
         const double p[4] = { aPoint[0], aPoint[1], aPoint[2], 1.0 };
         double e[4], c[4];
-        DemoCamera::transform(aModelview, p, e);
-        DemoCamera::transform(aProjection, e, c);
+        aModelview.transform(p, e);
+        aProjection.transform(e, c);
         anX = c[0] / c[3];
         anY = c[1] / c[3];
     }
 
-    void lookAt(const double anEye[3], const double aCenter[3], double anOut[16])
+    void lookAt(const double anEye[3], const double aCenter[3], MathMatrix4d& anOut)
     {
         // the gluLookAt matrix, up +z
         MathVector3d f = MathVector3d(aCenter) - MathVector3d(anEye);
@@ -59,7 +59,7 @@ namespace
         MathVector3d s(f.y, -f.x, 0.0);   // f x (0, 0, 1)
         s /= s.getNorm();
         const MathVector3d u = MathVector3d::cross(s, f);
-        DemoCamera::identity(anOut);
+        anOut.setIdentity();
         for (int k = 0; k < 3; k++)
         {
             anOut[k * 4 + 0] = s[k];
@@ -78,10 +78,10 @@ namespace
         const int sizes[2][2] = { { 800, 600 }, { 513, 600 } };
         for (const auto& size : sizes)
         {
-            double ortho[16], perspective[16], identity[16];
+            MathMatrix4d ortho, perspective, identity;
             DemoCamera::getProjection(DemoCamera::ORTHO, fov, scaling, 800, 600, size[0], size[1], ortho);
             DemoCamera::getProjection(DemoCamera::PERSPECTIVE, fov, scaling, 800, 600, size[0], size[1], perspective);
-            DemoCamera::identity(identity);
+            identity.setIdentity();
             for (double x = -2.0; x <= 2.0; x += 0.5)
                 for (double y = -1.5; y <= 1.5; y += 0.5)
                 {
@@ -100,9 +100,9 @@ namespace
                 }
         }
         // the view's own projection spans 2 x scaling across its width at z = 0
-        double ortho[16], identity[16];
+        MathMatrix4d ortho, identity;
         DemoCamera::getProjection(DemoCamera::PERSPECTIVE, fov, scaling, 800, 600, 800, 600, ortho);
-        DemoCamera::identity(identity);
+        identity.setIdentity();
         const double edge[3] = { scaling, 0.0, 0.0 };
         double ex, ey;
         project(ortho, identity, edge, ex, ey);
@@ -112,7 +112,7 @@ namespace
             return false;
         }
         // the walk projection has the vertical field of view: a point at 45/2 degrees up is on the top edge
-        double walk[16];
+        MathMatrix4d walk;
         DemoCamera::getProjection(DemoCamera::WALK, fov, scaling, 800, 600, 800, 600, walk);
         const double t = std::tan(fov * DemoCamera::cPi / 360.0);
         const double top[3] = { 0.0, 3.0 * t, -3.0 };
@@ -132,16 +132,17 @@ namespace
         for (double yaw = -3.0; yaw <= 3.0; yaw += 0.7)
             for (double pitch = -1.5; pitch <= 1.5; pitch += 0.5)
             {
-                double m[16], f[3];
+                MathMatrix4d m;
+                double f[3];
                 DemoCamera::getWalkModelview(eye, yaw, pitch, m);
                 DemoCamera::getWalkForward(yaw, pitch, f);
                 const double p[4] = { eye[0], eye[1], eye[2], 1.0 };
                 const double q[4] = { eye[0] + f[0], eye[1] + f[1], eye[2] + f[2], 1.0 };
                 const double up[4] = { 0.0, 0.0, 1.0, 0.0 };
                 double e[4], g[4], u[4];
-                DemoCamera::transform(m, p, e);
-                DemoCamera::transform(m, q, g);
-                DemoCamera::transform(m, up, u);
+                m.transform(p, e);
+                m.transform(q, g);
+                m.transform(up, u);
                 if (std::fabs(e[0]) + std::fabs(e[1]) + std::fabs(e[2]) > 1e-12
                     || std::fabs(g[0]) + std::fabs(g[1]) + std::fabs(g[2] + 1.0) > 1e-12
                     || std::fabs(u[0]) > 1e-12 || u[1] < 0.0)
@@ -175,17 +176,17 @@ namespace
         const double scaling = 1.0, fov = 50.0;
         const int width = 900, height = 700;
         const double eye[3] = { 1.0, -1.0, 0.5 }, center[3] = { 0.0, 0.0, 0.0 };
-        double perspective[16], walkProjection[16];
+        MathMatrix4d perspective, walkProjection;
         DemoCamera::getProjection(DemoCamera::PERSPECTIVE, fov, scaling, width, height, width, height, perspective);
         DemoCamera::getProjection(DemoCamera::WALK, fov, scaling, width, height, width, height, walkProjection);
         const double distance = DemoCamera::getEyeDistance(scaling, fov, width, height);
         for (double zoom : { 1.0, 2.5, 0.3 })
         {
-            double orbit[16], scale[16];
+            MathMatrix4d orbit, scale;
             lookAt(eye, center, orbit);
-            DemoCamera::identity(scale);
+            scale.setIdentity();
             scale[0] = scale[5] = scale[10] = zoom;
-            DemoCamera::multiply(orbit, scale, orbit);   // glScaled about the pivot, the world origin
+            orbit = orbit * scale;   // glScaled about the pivot, the world origin
 
             double walkEye[3], yaw, pitch;
             if (!DemoCamera::toWalk(orbit, distance, walkEye, yaw, pitch))
@@ -193,7 +194,7 @@ namespace
                 aReason = "toWalk failed";
                 return false;
             }
-            double walk[16];
+            MathMatrix4d walk;
             DemoCamera::getWalkModelview(walkEye, yaw, pitch, walk);
             for (double x = -0.5; x <= 0.5; x += 0.25)
                 for (double y = -0.5; y <= 0.5; y += 0.25)
@@ -213,7 +214,8 @@ namespace
                         }
                     }
             // back to the orbit: the same eye and direction, the scale dropped
-            double back[16], eye2[3], yaw2, pitch2;
+            MathMatrix4d back;
+            double eye2[3], yaw2, pitch2;
             DemoCamera::toOrbit(walkEye, yaw, pitch, distance, back);
             if (!DemoCamera::toWalk(back, distance, eye2, yaw2, pitch2) || !near(eye2[0], walkEye[0], 1e-12) || !near(eye2[1], walkEye[1], 1e-12)
                 || !near(eye2[2], walkEye[2], 1e-12) || !near(yaw2, yaw, 1e-12) || !near(pitch2, pitch, 1e-12))
@@ -250,11 +252,11 @@ namespace
         for (int mode : { int(DemoCamera::PERSPECTIVE), int(DemoCamera::WALK) })
             for (double zoom : { 1.0, 3.0, 0.2 })
             {
-                double modelview[16], scale[16];
+                MathMatrix4d modelview, scale;
                 lookAt(eye, center, modelview);
-                DemoCamera::identity(scale);
+                scale.setIdentity();
                 scale[0] = scale[5] = scale[10] = zoom;
-                DemoCamera::multiply(modelview, scale, modelview);
+                modelview = modelview * scale;
                 if (mode == DemoCamera::WALK)
                 {
                     // the walk eye 4 units back along the view direction
@@ -264,7 +266,8 @@ namespace
                     DemoCamera::getWalkModelview(walkEye, 0.6, -0.3, modelview);
                 }
                 const double distance = mode == DemoCamera::PERSPECTIVE ? DemoCamera::getEyeDistance(scaling, fov, width, height) : 0.0;
-                double zNear = 0.0, zFar = 0.0, projection[16];
+                double zNear = 0.0, zFar = 0.0;
+                MathMatrix4d projection;
                 if (!DemoCamera::getDepthRange(modelview, distance, minimum, maximum, zNear, zFar))
                 {
                     aReason = "no depth range for a box in front of the eye";
@@ -276,8 +279,8 @@ namespace
                 {
                     const double p[4] = { (corner & 1) ? maximum[0] : minimum[0], (corner & 2) ? maximum[1] : minimum[1], (corner & 4) ? maximum[2] : minimum[2], 1.0 };
                     double e[4], c[4];
-                    DemoCamera::transform(modelview, p, e);
-                    DemoCamera::transform(projection, e, c);
+                    modelview.transform(p, e);
+                    projection.transform(e, c);
                     lowest = std::min(lowest, c[2] / c[3]);
                     highest = std::max(highest, c[2] / c[3]);
                     nearest = std::min(nearest, distance - e[2]);
@@ -296,7 +299,8 @@ namespace
             }
         // the eye inside the box: the near plane at its floor
         const double inside[3] = { 0.0, 0.2, 0.5 };
-        double walk[16], zNear = 0.0, zFar = 0.0;
+        MathMatrix4d walk;
+        double zNear = 0.0, zFar = 0.0;
         DemoCamera::getWalkModelview(inside, 0.3, 0.1, walk);
         if (!DemoCamera::getDepthRange(walk, 0.0, minimum, maximum, zNear, zFar) || !near(zNear, DemoCamera::cNearFraction * zFar, 1e-12))
         {

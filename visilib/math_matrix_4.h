@@ -22,26 +22,149 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <string.h> //for memset
 #include <math.h>
+#include <cmath>
+#include <ostream>
 
 #include "math_vector_3.h"
+#include "math_plane_3.h"
 
 namespace visilib
 {
     template<class S>
-    class MathMatrix_;
-    typedef MathMatrix_<float> MathMatrixf;
-    typedef MathMatrix_<double> MathMatrixd;
+    class MathMatrix4_;
+    typedef MathMatrix4_<float> MathMatrix4f;
+    typedef MathMatrix4_<double> MathMatrix4d;
 
-    /** @brief Represents a 4x4 transformation matrix in 3D space.
+    /** @brief Represents a 4x4 transformation matrix in 3D space, column major as OpenGL keeps them: element i of
+       data() is row i % 4, column i / 4.
        @param S the coordinates representation (float, double, exact)
     */
     template<class S>
-    class MathMatrix_
+    class MathMatrix4_
     {
     public:
-        MathMatrix_()
+        /** @brief The zero matrix. */
+        MathMatrix4_()
         {
             memset(&f[0], 0, 16 * sizeof(S));
+        }
+
+        /** @brief The matrix of 16 values, column major. */
+        explicit MathMatrix4_(const S someValues[16])
+        {
+            for (int i = 0; i < 16; i++)
+            {
+                f[i] = someValues[i];
+            }
+        }
+
+        /** @brief The identity matrix. */
+        static MathMatrix4_ identity()
+        {
+            MathMatrix4_ m;
+            m.setIdentity();
+            return m;
+        }
+
+        /** @brief Set to the identity matrix. */
+        void setIdentity()
+        {
+            for (int i = 0; i < 16; i++)
+            {
+                f[i] = (i % 5 == 0) ? S(1) : S(0);
+            }
+        }
+
+        /** @brief The 16 values, column major (for glLoadMatrix, glGetDoublev, gluUnProject). */
+        S* data() { return &f[0]; }
+        const S* data() const { return &f[0]; }
+
+        /** @brief Element i of the column-major values: row i % 4, column i / 4. */
+        S& operator[](int i) { return f[i]; }
+        S operator[](int i) const { return f[i]; }
+
+        /** @brief The element of row aRow and column aColumn. */
+        S& at(int aRow, int aColumn) { return v[aColumn][aRow]; }
+        S at(int aRow, int aColumn) const { return v[aColumn][aRow]; }
+
+        /** @brief The row aRow, its four elements. */
+        void getRow(int aRow, S anOut[4]) const
+        {
+            for (int c = 0; c < 4; c++)
+            {
+                anOut[c] = v[c][aRow];
+            }
+        }
+
+        /** @brief aLeft x aRight. */
+        static MathMatrix4_ multiply(const MathMatrix4_& aLeft, const MathMatrix4_& aRight)
+        {
+            MathMatrix4_ result;
+            for (int c = 0; c < 4; c++)
+            {
+                for (int r = 0; r < 4; r++)
+                {
+                    S sum = S(0);
+                    for (int k = 0; k < 4; k++)
+                    {
+                        sum += aLeft.f[k * 4 + r] * aRight.f[c * 4 + k];
+                    }
+                    result.f[c * 4 + r] = sum;
+                }
+            }
+            return result;
+        }
+
+        MathMatrix4_ operator*(const MathMatrix4_& aRight) const
+        {
+            return multiply(*this, aRight);
+        }
+
+        /** @brief This matrix x aPoint, the point homogeneous (w = 1 for a point, 0 for a direction); anOut may be aPoint. */
+        void transform(const S aPoint[4], S anOut[4]) const
+        {
+            S result[4];
+            for (int r = 0; r < 4; r++)
+            {
+                result[r] = f[r] * aPoint[0] + f[4 + r] * aPoint[1] + f[8 + r] * aPoint[2] + f[12 + r] * aPoint[3];
+            }
+            for (int r = 0; r < 4; r++)
+            {
+                anOut[r] = result[r];
+            }
+        }
+
+        /** @brief The inverse by cofactors; false (anOut untouched) when the matrix is singular. anOut may be this matrix. */
+        bool invert(MathMatrix4_& anOut) const
+        {
+            const S* m = f;
+            S inv[16];
+            inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+            inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+            inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+            inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+            inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+            inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+            inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+            inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+            inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+            inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+            inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+            inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+            inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+            inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+            inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+            inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+            const S det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+            if (det == S(0) || !std::isfinite(double(det)))
+            {
+                return false;
+            }
+            for (int i = 0; i < 16; i++)
+            {
+                anOut.f[i] = inv[i] / det;
+            }
+            return true;
         }
 
         MathVector3_<S>  multiply(const MathVector3_<S>& aVector) const
@@ -113,7 +236,7 @@ namespace visilib
             v[3][3] = 1;  
         }
 
-        friend std::ostream& operator<<(std::ostream & os, const MathMatrix_ & m)
+        friend std::ostream& operator<<(std::ostream & os, const MathMatrix4_ & m)
         {
             os << "[" << m.v[0][0] << "," << m.v[1][0] << "," << m.v[2][0] <<  "," << m.v[3][0] << "]" << std::endl;
             os << "[" << m.v[0][1] << "," << m.v[1][1] << "," << m.v[2][1] <<  "," << m.v[3][1] << "]" << std::endl;

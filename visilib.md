@@ -482,8 +482,10 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
 - **Bake** (`demo/demo_scene_baker.*`): LIGHTING post-processing only, exact solver, no early stop, optional budget
   per receiver (TIMED_OUT). A pool of worker threads ("Threads", default one per core), one query each at a time, in
   this order: the receivers in the view frustum first (that of the image, else of the 3D view, taken when Bake is
-  pressed: `DemoSceneBaker::computeFrustum` / `isInFrustum`, out only when the whole patch is behind one plane),
-  approximately front to back (`getViewDepth`: the view depth of the nearest vertex, 0 across the camera plane, the
+  pressed: `DemoCamera::getFrustum`, a `GeometryConvexHull` of six planes; `DemoCamera::isInFrustum` culls the patch's
+  bounding box with `GeometryShaft::isBoxPotentiallyInside` (`visilib/geometry_shaft.h`), the box test the face hierarchy culls against the
+  shaft with: out only when the whole box is behind one plane), approximately front to back
+  (`DemoCamera::getViewDepth`: the view depth of the nearest vertex, 0 across the camera plane, the
   largest first among equals); then the others, the ground (its tiles too) before the occluders, then the largest
   receivers first (the longest queries, so that none starts last on its own). A move of the camera does not reorder a bake that runs: stop and Bake
   again. The records are written one at a time, in any order (each holds its patch, light and side). Stop drops the queries in progress. The occluders are the whole scene in one prepared set

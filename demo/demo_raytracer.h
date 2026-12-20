@@ -25,6 +25,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <vector>
 
 #include "math_vector_3.h"
+#include "demo_camera.h"
 #include "visibility_light_geometry.h"
 #include "visibility_split_tree.h"
 #include "demo_bake_file.h"
@@ -63,14 +64,6 @@ namespace visilibDemo
         {
             SPLIT_TREE,
             MONTE_CARLO
-        };
-
-        /* The view the image is traced from: the matrices and the viewport of the 3D view (OpenGL conventions). */
-        struct Camera
-        {
-            double modelview[16];
-            double projection[16];
-            int viewport[4];
         };
 
         struct Statistics
@@ -127,7 +120,7 @@ namespace visilibDemo
 
         /* Trace a width x height image of aCamera (height from the aspect of the viewport); progress goes from 0 to 1,
         and stop ends the work early (the image is then incomplete). Several threads share the rows. */
-        void render(const Camera& aCamera, int aWidth, std::atomic<float>& aProgress, const std::atomic<bool>& aStop);
+        void render(const visilib::DemoCamera& aCamera, int aWidth, std::atomic<float>& aProgress, const std::atomic<bool>& aStop);
 
         /* The image in RGBA, composed in aShading from the last render. */
         void compose(Shading aShading, std::vector<unsigned char>& someRGBA) const;
@@ -197,7 +190,7 @@ namespace visilibDemo
         };
 
         /* The tile of pixels [x0, x1) x [y0, y1): the view rays, cast, their shadow rays, cast, then the pixels. */
-        void traceTile(const Camera& aCamera, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays);
+        void traceTile(const visilib::DemoCamera& aCamera, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays);
         /* The view rays of the tile cast: the closest triangle of each in its hits (-1 for none) and its t in its ends
         (the end given, for none), checked in double; with backface culling, the first front face. */
         void castViewRays(Tile& aTile) const;

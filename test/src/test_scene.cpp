@@ -792,32 +792,43 @@ namespace
         return true;
     }
 
-    /* The frustum of the bake order: a camera at z = 10 looking down -z, 90 degrees, near 1, far 100. */
+    /* The frustum of the bake order (DemoCamera): a camera at z = 10 looking down -z, 90 degrees, near 1, far 100. And
+    the matrix it is made of (MathMatrix4d): its product and inverse. */
     bool checkFrustum(std::string& errorMessage)
     {
-        double modelview[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1 };
         const double zNear = 1.0, zFar = 100.0;
-        double projection[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, (zFar + zNear) / (zNear - zFar), -1, 0, 0, 2 * zFar * zNear / (zNear - zFar), 0 };
-        DemoSceneBaker::Job job;
+        const double modelview[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1 };
+        const double projection[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, (zFar + zNear) / (zNear - zFar), -1, 0, 0, 2 * zFar * zNear / (zNear - zFar), 0 };
+        DemoCamera camera;
+        camera.modelview = MathMatrix4d(modelview);
+        camera.projection = MathMatrix4d(projection);
+
+        // the matrix: inverse, product, singular
+        MathMatrix4d inverse;
+        SCENE_CHECK(camera.projection.invert(inverse));
+        const MathMatrix4d product = camera.projection * inverse;
+        for (int i = 0; i < 16; i++)
+            SCENE_CHECK(std::fabs(product[i] - MathMatrix4d::identity()[i]) < 1e-12);
+        SCENE_CHECK(!MathMatrix4d().invert(inverse));
+
         auto square = [](double aX, double aZ, double aHalf)
         {
-            DemoReceiverPatch patch;
-            patch.polygon = { MathVector3d(aX - aHalf, -aHalf, aZ), MathVector3d(aX + aHalf, -aHalf, aZ), MathVector3d(aX + aHalf, aHalf, aZ), MathVector3d(aX - aHalf, aHalf, aZ) };
-            return patch;
+            return std::vector<MathVector3d>{ MathVector3d(aX - aHalf, -aHalf, aZ), MathVector3d(aX + aHalf, -aHalf, aZ), MathVector3d(aX + aHalf, aHalf, aZ), MathVector3d(aX - aHalf, aHalf, aZ) };
         };
-        SCENE_CHECK(DemoSceneBaker::isInFrustum(square(0, 20, 1), job));   // no frustum: all in it
-        DemoSceneBaker::computeFrustum(modelview, projection, job.frustum, job.depth);
-        job.hasFrustum = true;
-        SCENE_CHECK(DemoSceneBaker::isInFrustum(square(0, 0, 1), job));     // in front
-        SCENE_CHECK(!DemoSceneBaker::isInFrustum(square(0, 20, 1), job));   // behind the camera
-        SCENE_CHECK(!DemoSceneBaker::isInFrustum(square(50, 0, 1), job));   // off to the side
-        SCENE_CHECK(!DemoSceneBaker::isInFrustum(square(0, -200, 1), job)); // past the far plane
-        SCENE_CHECK(DemoSceneBaker::isInFrustum(square(0, 0, 50), job));    // across the frustum, no vertex in it
-        SCENE_CHECK(DemoSceneBaker::isInFrustum(square(10, 0, 1), job));    // across the right plane
+        GeometryConvexHull frustum;
+        camera.getFrustum(frustum);
+        SCENE_CHECK(frustum.getFaces().size() == 6);
+        SCENE_CHECK(DemoCamera::isInFrustum(frustum, square(0, 0, 1)));      // in front
+        SCENE_CHECK(!DemoCamera::isInFrustum(frustum, square(0, 20, 1)));    // behind the camera
+        SCENE_CHECK(!DemoCamera::isInFrustum(frustum, square(50, 0, 1)));    // off to the side
+        SCENE_CHECK(!DemoCamera::isInFrustum(frustum, square(0, -200, 1)));  // past the far plane
+        SCENE_CHECK(DemoCamera::isInFrustum(frustum, square(0, 0, 50)));     // across the frustum, no vertex in it
+        SCENE_CHECK(DemoCamera::isInFrustum(frustum, square(10, 0, 1)));     // across the right plane
         // front to back: the depth of the nearest vertex, 0 across the camera plane
-        SCENE_CHECK(std::fabs(DemoSceneBaker::getViewDepth(square(0, 0, 1), job) - 10.0) < 1e-12);
-        SCENE_CHECK(std::fabs(DemoSceneBaker::getViewDepth(square(0, -5, 1), job) - 15.0) < 1e-12);
-        SCENE_CHECK(DemoSceneBaker::getViewDepth(square(0, 20, 1), job) == 0.0);
+        const MathPlane3d depth = camera.getDepthPlane();
+        SCENE_CHECK(std::fabs(DemoCamera::getViewDepth(depth, square(0, 0, 1)) - 10.0) < 1e-12);
+        SCENE_CHECK(std::fabs(DemoCamera::getViewDepth(depth, square(0, -5, 1)) - 15.0) < 1e-12);
+        SCENE_CHECK(DemoCamera::getViewDepth(depth, square(0, 20, 1)) == 0.0);
         return true;
     }
 #undef SCENE_CHECK

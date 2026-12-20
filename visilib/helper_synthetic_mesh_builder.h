@@ -769,13 +769,13 @@ namespace visilib
 
     inline void HelperSyntheticMeshBuilder::rotate(std::vector<MathVector3f> & vertices, float pitch, float yaw, float roll)
     {
-        MathMatrixf pitchMatrix;
+        MathMatrix4f pitchMatrix;
         pitchMatrix.setRotateX(pitch);
 
-        MathMatrixf yawMatrix;
+        MathMatrix4f yawMatrix;
         yawMatrix.setRotateY(yaw);
 
-        MathMatrixf rollMatrix;
+        MathMatrix4f rollMatrix;
         rollMatrix.setRotateZ(roll);
 
         for (size_t i = 0; i < vertices.size(); i++)

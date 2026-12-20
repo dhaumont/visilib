@@ -20,7 +20,6 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
-#include <array>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -31,6 +30,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include "visilib.h"
 #include "demo_bake_file.h"
+#include "demo_camera.h"
 
 namespace visilibDemo
 {
@@ -77,8 +77,8 @@ namespace visilibDemo
             size_t maximumRecords = 0;                          /* stop once this many records are written (0: all), as a stop would */
             size_t threads = 0;                                 /* the worker threads (0: one per core) */
             bool hasFrustum = false;                            /* the view frustum below is set: the receivers in it are baked first */
-            std::array<std::array<double, 4>, 6> frustum{};     /* the planes a x + b y + c z + d >= 0 of the view, at the start of the bake (see computeFrustum) */
-            std::array<double, 4> depth{};                      /* the depth a x + b y + c z + d along the view (see computeFrustum): the receivers in the frustum are baked front to back */
+            visilib::GeometryConvexHull frustum;                /* the view frustum at the start of the bake (DemoCamera::getFrustum) */
+            visilib::MathPlane3d depth;                         /* the depth along that view (DemoCamera::getDepthPlane): the receivers in the frustum are baked front to back */
         };
 
         ~DemoSceneBaker() { stop(); }
@@ -108,21 +108,6 @@ namespace visilibDemo
         lights its front side only. False for a point light. A directional light (aDirectional) lights what lies past
         its plane, across its rays through its center. */
         static bool isBehindLight(const std::vector<float>& aLight, const std::vector<float>& aReceiver, double aTolerance, bool aDirectional = false);
-
-        /* The six planes of the view frustum of an OpenGL camera (column-major matrices): a point p is in the frustum
-        when a p.x + b p.y + c p.z + d >= 0 for each plane (Gribb and Hartmann, from the rows of projection x modelview);
-        and its depth along the view, a p.x + b p.y + c p.z + d (minus the z of the eye coordinates: growing away from
-        the camera, perspective or orthographic). */
-        static void computeFrustum(const double aModelview[16], const double aProjection[16], std::array<std::array<double, 4>, 6>& somePlanes,
-            std::array<double, 4>& aDepth);
-
-        /* The depth of the nearest vertex of a patch along the view of the job, 0 when the patch reaches the plane of the
-        camera or behind (the approximate front to back order of the bake). 0 without a frustum. */
-        static double getViewDepth(const DemoReceiverPatch& aPatch, const Job& aJob);
-
-        /* Whether a patch may be seen in the frustum of the job: false only when all its polygon lies behind one plane
-        (conservative: a patch near a corner of the frustum may count as in it). True without a frustum. */
-        static bool isInFrustum(const DemoReceiverPatch& aPatch, const Job& aJob);
 
         /* Bake the pending patches of aScene (and the timed out or failed ones with retryFailed) into the file, from
         another thread. aScene must have been read from the file (DemoBakeFile::open). False when a bake runs. */
