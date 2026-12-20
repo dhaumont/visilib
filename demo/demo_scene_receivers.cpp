@@ -317,20 +317,19 @@ namespace visilibDemo
             if (begin == end)
                 continue;
             // the size of the mesh, for the tolerances; the triangles sharing each edge
-            MathVector3d lower = someTriangles[begin].vertices[0], upper = lower;
+            GeometryAABBd box(someTriangles[begin].vertices[0]);
             std::map<std::pair<int, int>, std::vector<size_t>> edges;
             for (size_t t = begin; t < end; t++)
             {
                 for (int k = 0; k < 3; k++)
                 {
                     const MathVector3d& p = someTriangles[t].vertices[k];
-                    lower = MathVector3d(std::min(lower.x, p.x), std::min(lower.y, p.y), std::min(lower.z, p.z));
-                    upper = MathVector3d(std::max(upper.x, p.x), std::max(upper.y, p.y), std::max(upper.z, p.z));
+                    box.grow(p);
                     const int a = someTriangles[t].indices[k], b = someTriangles[t].indices[(k + 1) % 3];
                     edges[std::make_pair(std::min(a, b), std::max(a, b))].push_back(t);
                 }
             }
-            const double scale = std::max(1e-30, (upper - lower).getNorm());
+            const double scale = std::max(1e-30, box.getDiagonal());
             const bool oneSided = someTriangles.isClosedOutward(mesh);
 
             std::vector<char> taken(end - begin, 0);

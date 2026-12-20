@@ -101,19 +101,17 @@ namespace
     dense model (the 5 million of model.glb are each smaller than 1e-6 in its units). */
     void removeFlatTriangles(HelperTriangleMeshContainer* aContainer)
     {
-        MathVector3f lower(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
-        MathVector3f upper(-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max());
+        GeometryAABBf box;
         for (const HelperTriangleMesh* mesh : aContainer->getMeshArray())
         {
             for (const MathVector3f& v : mesh->getVertices())
             {
-                lower = MathVector3f(std::min(lower.x, v.x), std::min(lower.y, v.y), std::min(lower.z, v.z));
-                upper = MathVector3f(std::max(upper.x, v.x), std::max(upper.y, v.y), std::max(upper.z, v.z));
+                box.grow(v);
             }
         }
-        if (lower.x > upper.x)
+        if (box.isEmpty())
             return;
-        const float diagonal = (upper - lower).getSquaredNorm();
+        const float diagonal = box.getExtent().getSquaredNorm();
         aContainer->removeDegeneratedTriangles(1e-12f * diagonal);
     }
 }

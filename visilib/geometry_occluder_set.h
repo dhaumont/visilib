@@ -171,7 +171,7 @@ namespace visilib
         std::vector<std::vector<SilhouetteMeshFace>*> mConnectedFacesCache;
         std::unordered_map<size_t, size_t> mLastHit;
         std::vector<GeometryDiscreteMeshDescription*> mOccluders;
-        std::vector<GeometryAABB> mBoundingBoxes;
+        std::vector<GeometryAABBf> mBoundingBoxes;
 
         /** @brief The vertex array the faces of an occluder read: the snapped copy when there is a grid*/
         const float* getVertexArray(size_t geometryId) const
@@ -353,7 +353,7 @@ namespace visilib
             GeometryDiscreteMeshDescription* myTriangleMesh = mOccluders[i];
             MathVector3f myMin, myMax;
             MathArithmetic<float>::getMinMax(myTriangleMesh->vertexArray, myTriangleMesh->vertexCount, myMin, myMax);
-            mBoundingBoxes.push_back(GeometryAABB(myMin, myMax));
+            mBoundingBoxes.push_back(GeometryAABBf(myMin, myMax));
         }
         // what the queries read, computed here once: they then never write the set
         std::vector<const std::vector<SilhouetteMeshFace>*> faces;

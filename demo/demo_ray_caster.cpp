@@ -33,12 +33,11 @@ namespace visilibDemo
         /* The BVH: the ends of a ray kept out by this share of it. */
         const double cEpsilon = 1e-9;
 
-        MathVector3d minimum(const MathVector3d& a, const MathVector3d& b) { return MathVector3d(std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)); }
-        MathVector3d maximum(const MathVector3d& a, const MathVector3d& b) { return MathVector3d(std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)); }
-
         // the slab test: whether the ray meets the box before aMaximum
-        bool hitBox(const MathVector3d& o, const MathVector3d& inverse, const MathVector3d& lower, const MathVector3d& upper, double aMaximum)
+        bool hitBox(const MathVector3d& o, const MathVector3d& inverse, const GeometryAABBd& aBox, double aMaximum)
         {
+            const MathVector3d& lower = aBox.getMin();
+            const MathVector3d& upper = aBox.getMax();
             double t0 = 0.0, t1 = aMaximum;
             const double origins[3] = { o.x, o.y, o.z }, inverses[3] = { inverse.x, inverse.y, inverse.z };
             const double lowers[3] = { lower.x, lower.y, lower.z }, uppers[3] = { upper.x, upper.y, upper.z };
@@ -221,13 +220,10 @@ namespace visilibDemo
         const size_t count = someTriangles.size() / 3;
         if (count == 0)
             return;
-        Box box{ someTriangles[0], someTriangles[0] };
+        GeometryAABBd box(someTriangles[0]);
         for (size_t i = 0; i < 3 * count; i++)
-        {
-            box.lower = minimum(box.lower, someTriangles[i]);
-            box.upper = maximum(box.upper, someTriangles[i]);
-        }
-        mDiagonal = (box.upper - box.lower).getNorm();
+            box.grow(someTriangles[i]);
+        mDiagonal = box.getDiagonal();
 #ifdef EMBREE
         if (anEmbree)
         {
@@ -276,21 +272,19 @@ namespace visilibDemo
         const std::vector<MathVector3d>& triangles = *mTriangles;
         const int index = int(mNodes.size());
         mNodes.push_back(BvhNode());
-        Box box{ triangles[3 * mOrder[aFirst]], triangles[3 * mOrder[aFirst]] };
-        Box centers{ box.lower, box.lower };
+        GeometryAABBd box(triangles[3 * mOrder[aFirst]]);
+        GeometryAABBd centers(box.getMin());   // seeded with a vertex, not a center: it sets the split axis
         for (int i = aFirst; i < aFirst + aCount; i++)
         {
             MathVector3d center(0, 0, 0);
             for (int k = 0; k < 3; k++)
             {
                 const MathVector3d& v = triangles[3 * mOrder[i] + k];
-                box.lower = minimum(box.lower, v);
-                box.upper = maximum(box.upper, v);
+                box.grow(v);
                 center += v;
             }
             center *= 1.0 / 3.0;
-            centers.lower = minimum(centers.lower, center);
-            centers.upper = maximum(centers.upper, center);
+            centers.grow(center);
         }
         mNodes[index].box = box;
         if (aCount <= 4 || aDepth > 40)
@@ -300,7 +294,7 @@ namespace visilibDemo
             return index;
         }
         // the median of the triangle centers along the longest side of their box
-        const MathVector3d extent = centers.upper - centers.lower;
+        const MathVector3d extent = centers.getExtent();
         const int axis = extent.x >= extent.y && extent.x >= extent.z ? 0 : (extent.y >= extent.z ? 1 : 2);
         auto key = [&](int t)
         {
@@ -330,7 +324,7 @@ namespace visilibDemo
         while (top > 0)
         {
             const BvhNode& node = mNodes[stack[--top]];
-            if (!hitBox(o, inverse, node.box.lower, node.box.upper, t))
+            if (!hitBox(o, inverse, node.box, t))
                 continue;
             if (node.left < 0)
             {
@@ -367,7 +361,7 @@ namespace visilibDemo
         while (top > 0)
         {
             const BvhNode& node = mNodes[stack[--top]];
-            if (!hitBox(o, inverse, node.box.lower, node.box.upper, anEnd))
+            if (!hitBox(o, inverse, node.box, anEnd))
                 continue;
             if (node.left < 0)
             {

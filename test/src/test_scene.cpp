@@ -62,16 +62,15 @@ namespace
     {
         std::vector<int> owner(someTriangles.size(), -1);
         // the grouping joins faces in a plane to a share of the scene size (float input): the checks use that scale
-        MathVector3d lower(1e30, 1e30, 1e30), upper(-1e30, -1e30, -1e30);
+        GeometryAABBd box;
         for (const DemoSceneTriangle& t : someTriangles.getTriangles())
         {
             for (const MathVector3d& v : t.vertices)
             {
-                lower = MathVector3d(std::min(lower.x, v.x), std::min(lower.y, v.y), std::min(lower.z, v.z));
-                upper = MathVector3d(std::max(upper.x, v.x), std::max(upper.y, v.y), std::max(upper.z, v.z));
+                box.grow(v);
             }
         }
-        const double sceneSize = (upper - lower).getNorm();
+        const double sceneSize = box.getDiagonal();
         for (size_t p = 0; p < somePatches.size(); p++)
         {
             const DemoReceiverPatch& patch = somePatches[p];

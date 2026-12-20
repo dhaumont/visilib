@@ -524,15 +524,15 @@ namespace
 
         /* The box: from the light's plane x = -1 to a quarter of the sequence's length past its last vertex in x;
         in y and z, the bounding box of the light and the portals widened by half about its center. */
-        MathVector3d low = contours[0][0], high = contours[0][0];
+        GeometryAABBd box(contours[0][0]);
         for (const Polygon3d& contour : contours)
         {
             for (const MathVector3d& v : contour)
             {
-                low = MathVector3d(std::min(low.x, v.x), std::min(low.y, v.y), std::min(low.z, v.z));
-                high = MathVector3d(std::max(high.x, v.x), std::max(high.y, v.y), std::max(high.z, v.z));
+                box.grow(v);
             }
         }
+        MathVector3d low = box.getMin(), high = box.getMax();
         const MathVector3d middle = (low + high) * 0.5;
         const MathVector3d half = (high - low) * 0.75;
         low = MathVector3d(-1.0, middle.y - half.y, middle.z - half.z);

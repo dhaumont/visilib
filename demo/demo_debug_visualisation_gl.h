@@ -31,7 +31,7 @@ namespace visilibDemo
     {
     public:
         static size_t drawAperture(const float size, const visilib::MathVector3f& position );
-        static size_t draw(const visilib::GeometryAABB& aabb);
+        static size_t draw(const visilib::GeometryAABBf& aabb);
         static size_t drawPolygonEdges(const std::vector<float>& vertices);
         static size_t drawPolygonPoints(const std::vector<float>& vertices);
         static size_t drawPolygon(const std::vector<float>& vertices);

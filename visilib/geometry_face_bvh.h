@@ -25,6 +25,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <cstdint>
 #include <limits>
 #include <vector>
+#include "geometry_aabbox.h"
 #include "geometry_shaft.h"
 #include "math_plane_3.h"
 #include "math_vector_3.h"
@@ -107,8 +108,7 @@ namespace visilib
         void collect(const MathVector3f& aMin, const MathVector3f& aMax, Visitor&& aVisitor) const
         {
             Box query;
-            query.lower = aMin;
-            query.upper = aMax;
+            query.bounds = GeometryAABBf(aMin, aMax);
             traverse([&query](const Box& aBox) { return aBox.meets(query); }, aVisitor);
         }
 
@@ -138,38 +138,29 @@ namespace visilib
         /** @brief An axis-aligned box of float coordinates, with the largest half-length of an edge of the faces in it*/
         struct Box
         {
-            MathVector3f lower = MathVector3f(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
-            MathVector3f upper = MathVector3f(-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max());
+            GeometryAABBf bounds;   /**< @brief The box, empty by default*/
+            float radius = 0.0f;    /**< @brief The largest half-length of an edge of the faces in the box*/
 
-            static float& at(MathVector3f& v, int c)
-            {
-                return c == 0 ? v.x : (c == 1 ? v.y : v.z);
-            }
             void grow(const MathVector3f& p)
             {
-                for (int c = 0; c < 3; c++)
-                {
-                    at(lower, c) = std::min(lower[c], p[c]);
-                    at(upper, c) = std::max(upper[c], p[c]);
-                }
+                bounds.grow(p);
             }
-            float radius = 0.0f;   /**< @brief The largest half-length of an edge of the faces in the box*/
-
             void grow(const Box& b)
             {
-                grow(b.lower);
-                grow(b.upper);
+                bounds.grow(b.bounds);
                 radius = std::max(radius, b.radius);
             }
             bool mayMeetShaft(const std::vector<MathPlane3d>& somePlanes) const
             {
-                return GeometryShaft::isBoxPotentiallyInside(somePlanes, lower, upper, radius);
+                return GeometryShaft::isBoxPotentiallyInside(somePlanes, bounds.getMin(), bounds.getMax(), radius);
             }
             bool meets(const Box& b) const
             {
+                const MathVector3f& lower = bounds.getMin();
+                const MathVector3f& upper = bounds.getMax();
                 for (int c = 0; c < 3; c++)
                 {
-                    if (b.upper[c] < lower[c] || upper[c] < b.lower[c])
+                    if (b.bounds.getMax()[c] < lower[c] || upper[c] < b.bounds.getMin()[c])
                     {
                         return false;
                     }
@@ -180,6 +171,8 @@ namespace visilib
             of the test never drops a box the exact segment meets.*/
             bool meetsSegment(const MathVector3f& o, const MathVector3f& d, const float* inverse, float aLength, float aMargin) const
             {
+                const MathVector3f& lower = bounds.getMin();
+                const MathVector3f& upper = bounds.getMax();
                 float t0 = 0.0f, t1 = aLength;
                 for (int c = 0; c < 3; c++)
                 {
@@ -230,7 +223,7 @@ namespace visilib
             {
                 box.grow(boxes[order[i]]);
                 const Box& b = boxes[order[i]];
-                centers.grow((b.lower + b.upper) * 0.5f);
+                centers.grow(b.bounds.getCenter());
             }
             mNodes[index].box = box;
             if (end - begin <= cLeafSize)
@@ -242,7 +235,7 @@ namespace visilib
             int axis = 0;
             for (int c = 1; c < 3; c++)
             {
-                if (centers.upper[c] - centers.lower[c] > centers.upper[axis] - centers.lower[axis])
+                if (centers.bounds.getExtent()[c] > centers.bounds.getExtent()[axis])
                 {
                     axis = c;
                 }
@@ -250,7 +243,7 @@ namespace visilib
             const size_t middle = (begin + end) / 2;
             std::nth_element(order.begin() + begin, order.begin() + middle, order.begin() + end, [&](uint32_t a, uint32_t b)
             {
-                return boxes[a].lower[axis] + boxes[a].upper[axis] < boxes[b].lower[axis] + boxes[b].upper[axis];
+                return boxes[a].bounds.getMin()[axis] + boxes[a].bounds.getMax()[axis] < boxes[b].bounds.getMin()[axis] + boxes[b].bounds.getMax()[axis];
             });
             const uint32_t left = buildNode(order, boxes, begin, middle);
             const uint32_t right = buildNode(order, boxes, middle, end);

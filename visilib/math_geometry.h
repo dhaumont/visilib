@@ -38,7 +38,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 namespace visilib
 {
     class GeometryRay;
-    class GeometryAABB;
+    template<class S>
+    class GeometryAABB_;
+    typedef GeometryAABB_<float> GeometryAABBf;
     template<class S>
     class PluckerPolytope;
     template<class S>
@@ -119,7 +121,7 @@ namespace visilib
         Plane/axis aligned box intersection code from David Eberly
         http://www.geometrictools.com/LibMathematics/Intersection/Intersection.html
         */
-        static bool hitsBoundingBox(const GeometryRay& aRay, const GeometryAABB& boundingBox);
+        static bool hitsBoundingBox(const GeometryRay& aRay, const GeometryAABBf& boundingBox);
 
         /** @brief Compute the ray parameters for watertight ray-triangle intersection */
         static void computeRayParameters(const GeometryRay& aRay, double& Sx, double& Sy, double& Sz, int& kx, int& ky, int& kz);
@@ -1975,7 +1977,7 @@ namespace visilib
         Sz = 1.0f / myDirection[kz];
     }
 
-    inline bool MathGeometry::hitsBoundingBox(const GeometryRay & aRay, const GeometryAABB & boundingBox)
+    inline bool MathGeometry::hitsBoundingBox(const GeometryRay & aRay, const GeometryAABBf & boundingBox)
     {
         MathVector3f myBoxHalfSize = (boundingBox.getMax() - boundingBox.getMin()) * 0.5f;
         MathVector3f myBoxCenter = boundingBox.getMin() + myBoxHalfSize;

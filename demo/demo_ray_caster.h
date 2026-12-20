@@ -22,6 +22,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <vector>
 #include "math_vector_3.h"
+#include "geometry_aabbox.h"
 
 #ifdef EMBREE
 #include "embree4/rtcore.h"
@@ -99,13 +100,9 @@ namespace visilibDemo
             const visilib::MathVector3d& b, const visilib::MathVector3d& c);
 
     private:
-        struct Box
-        {
-            visilib::MathVector3d lower, upper;
-        };
         struct BvhNode
         {
-            Box box;
+            visilib::GeometryAABBd box;
             int left = -1, right = -1;    /* children, -1 for a leaf */
             int first = 0, count = 0;     /* triangles of a leaf */
         };

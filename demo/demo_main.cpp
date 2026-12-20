@@ -181,26 +181,17 @@ namespace visilibDemo
 #ifdef USE_GLUT
             if (!mSceneBoundsValid)
             {
-                mSceneMin = MathVector3d(std::numeric_limits<double>::max(), std::numeric_limits<double>::max(), std::numeric_limits<double>::max());
-                mSceneMax = MathVector3d(-mSceneMin.x, -mSceneMin.y, -mSceneMin.z);
+                mSceneBox = GeometryAABBd();
                 if (meshContainer != nullptr)
                     for (const HelperTriangleMesh* mesh : meshContainer->getMeshArray())
                         for (const MathVector3f& p : mesh->getVertices())
-                        {
-                            mSceneMin = MathVector3d(std::min(mSceneMin.x, double(p.x)), std::min(mSceneMin.y, double(p.y)), std::min(mSceneMin.z, double(p.z)));
-                            mSceneMax = MathVector3d(std::max(mSceneMax.x, double(p.x)), std::max(mSceneMax.y, double(p.y)), std::max(mSceneMax.z, double(p.z)));
-                        }
+                            mSceneBox.grow(convert<MathVector3d>(p));
                 mSceneBoundsValid = true;
             }
-            double minimum[3] = { mSceneMin.x, mSceneMin.y, mSceneMin.z }, maximum[3] = { mSceneMax.x, mSceneMax.y, mSceneMax.z };
-            auto add = [&minimum, &maximum](double x, double y, double z)
+            GeometryAABBd bounds = mSceneBox;
+            auto add = [&bounds](double x, double y, double z)
             {
-                const double p[3] = { x, y, z };
-                for (int k = 0; k < 3; k++)
-                {
-                    minimum[k] = std::min(minimum[k], p[k]);
-                    maximum[k] = std::max(maximum[k], p[k]);
-                }
+                bounds.grow(MathVector3d(x, y, z));
             };
             const std::vector<float>* polygons[] = { &aSource, &aReceiver, &v0, &v1 };
             for (const std::vector<float>* polygon : polygons)
@@ -213,7 +204,7 @@ namespace visilibDemo
             if (d.grid || d.axes)
             {
                 float floor = 0.0f, cell = 1.0f;
-                DemoDebugVisualisationGl::getGrid(mSceneBoundsValid && mSceneMin.z <= mSceneMax.z ? float(mSceneMin.z) : std::numeric_limits<float>::max(), aSource, aReceiver, floor, cell);
+                DemoDebugVisualisationGl::getGrid(mSceneBoundsValid && !mSceneBox.isEmpty() ? float(mSceneBox.getMin().z) : std::numeric_limits<float>::max(), aSource, aReceiver, floor, cell);
                 const double side = DemoDebugVisualisationGl::cGridHalfCells * double(cell);
                 if (d.grid)
                 {
@@ -226,7 +217,7 @@ namespace visilibDemo
                     add(side, side, side);
                 }
             }
-            zprSetSceneBounds(minimum, maximum);
+            zprSetSceneBounds(&bounds.getMin(), &bounds.getMax());
 #endif
         }
 
@@ -3309,8 +3300,8 @@ namespace visilibDemo
         HelperVisualDebugger mDebugSnapshot;  // the debug data drawn (see getDrawnDebugger)
         std::chrono::steady_clock::time_point mDebugSnapshotTime;   // when it was copied
         bool mDebugSnapshotFinal = false;     // copied once the query was over: up to date until the next result
-        bool mSceneBoundsValid = false;       // mSceneMin/Max hold the box of the occluders (see updateSceneBounds)
-        MathVector3d mSceneMin, mSceneMax;
+        bool mSceneBoundsValid = false;       // mSceneBox holds the box of the occluders (see updateSceneBounds)
+        GeometryAABBd mSceneBox;
     };
 }
 

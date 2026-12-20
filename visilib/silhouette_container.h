@@ -239,8 +239,8 @@ private:
         aT1 = std::numeric_limits<double>::infinity();
         for (int c = 0; c < 3; c++)
         {
-            const double slack = 1e-4 * (std::fabs(double(aBox.lower[c])) + std::fabs(double(aBox.upper[c])) + 1.0);
-            const double lo = aBox.lower[c] - slack, hi = aBox.upper[c] + slack;
+            const double slack = 1e-4 * (std::fabs(double(aBox.bounds.getMin()[c])) + std::fabs(double(aBox.bounds.getMax()[c])) + 1.0);
+            const double lo = aBox.bounds.getMin()[c] - slack, hi = aBox.bounds.getMax()[c] + slack;
             const double o = anOrigin[c], d = aDirection[c];
             if (d == 0.0)
             {

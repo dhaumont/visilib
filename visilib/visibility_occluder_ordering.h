@@ -31,6 +31,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <utility>
 #include <vector>
 
+#include "geometry_aabbox.h"
 #include "geometry_convex_polygon.h"
 #include "helper_statistic_collector.h"
 #include "math_vector_3.h"
@@ -716,7 +717,7 @@ namespace visilib
             }
             std::vector<Silhouette*>& group = someGroups[key];
             group.push_back(patch);
-            MathVector3d minimum(1e300, 1e300, 1e300), maximum(-1e300, -1e300, -1e300);
+            GeometryAABBd box;
             const SilhouetteFaceTable& faces = patch->getMeshFaces();
             for (size_t faceIndex : patch->getSilhouetteFaces())
             {
@@ -724,13 +725,12 @@ namespace visilib
                 for (size_t i = 0; i < face.getVertexCount(); i++)
                 {
                     const MathVector3f& v = face.getVertex(i);
-                    minimum = MathVector3d(std::min(minimum.x, double(v.x)), std::min(minimum.y, double(v.y)), std::min(minimum.z, double(v.z)));
-                    maximum = MathVector3d(std::max(maximum.x, double(v.x)), std::max(maximum.y, double(v.y)), std::max(maximum.z, double(v.z)));
+                    box.grow(convert<MathVector3d>(v));
                 }
             }
-            const bool empty = minimum.x > maximum.x;
-            const MathVector3d center = empty ? MathVector3d::Zero() : (minimum + maximum) * 0.5;
-            const double radius = empty ? 0.0 : (maximum - minimum).getNorm() * 0.5;
+            const bool empty = box.isEmpty();
+            const MathVector3d center = empty ? MathVector3d::Zero() : box.getCenter();
+            const double radius = empty ? 0.0 : box.getDiagonal() * 0.5;
             VisibilityOccluderCandidate candidate{ patch->getGeometryId(), &group, center, radius };
             candidate.key = key;
             someCandidates.push_back(candidate);

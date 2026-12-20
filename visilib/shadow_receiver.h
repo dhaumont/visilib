@@ -26,6 +26,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <utility>
 #include <vector>
 
+#include "geometry_aabbox.h"
 #include "geometry_convex_polygon.h"
 #include "geometry_occluder_set.h"
 #include "math_frame_3.h"
@@ -161,9 +162,7 @@ namespace visilib
             std::vector<MathVector3d> polygon;
 
             // the bounding box of the occluders
-            MathVector3d boxMin(std::numeric_limits<double>::max(), std::numeric_limits<double>::max(), std::numeric_limits<double>::max());
-            MathVector3d boxMax = boxMin * -1.0;
-            bool hasOccluder = false;
+            GeometryAABBd box;
             for (size_t i = 0; i < aScene->getOccluderCount(); i++)
             {
                 for (const SilhouetteMeshFace& face : *aScene->getOccluderConnectedFaces(i))
@@ -183,19 +182,19 @@ namespace visilib
                     }
                     for (const MathVector3d& v : polygon)
                     {
-                        boxMin = MathVector3d(std::min(boxMin.x, v.x), std::min(boxMin.y, v.y), std::min(boxMin.z, v.z));
-                        boxMax = MathVector3d(std::max(boxMax.x, v.x), std::max(boxMax.y, v.y), std::max(boxMax.z, v.z));
-                        hasOccluder = true;
+                        box.grow(v);
                     }
                 }
             }
-            if (!hasOccluder)
+            if (box.isEmpty())
             {
                 return false;
             }
+            const MathVector3d& boxMin = box.getMin();
+            const MathVector3d& boxMax = box.getMax();
 
             // the size of the scene: the occluders, the light and the receiver
-            double size = (boxMax - boxMin).getNorm();
+            double size = box.getDiagonal();
             for (int i = 0; i < light.getVertexCount(); i++)
             {
                 size = std::max(size, (light.getVertex(i) - receiverCenter).getNorm());

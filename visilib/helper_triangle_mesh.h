@@ -93,7 +93,7 @@ namespace visilib
         void swapLastIndice(size_t i);
 
         std::vector<int>   mIndices;         /** < @brief The index table of the mesh */
-        GeometryAABB mBox;                   /** < @brief The axis aligned bounding box of the mesh*/
+        GeometryAABBf mBox;                  /** < @brief The axis aligned bounding box of the mesh*/
         std::vector<MathVector3f> mVertices; /** < @brief The list of vertices of the mesh in 3D space */
         std::vector<MathVector3f> mNormals;  /** < @brief The list of vertex normal in 3D space */
     };

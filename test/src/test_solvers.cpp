@@ -1435,7 +1435,7 @@ bool MathFaceBvhTest(std::string& errorMessage)
         GeometryOccluderSet* set = DemoHelper::createOccluderSet(container);
         const GeometryFaceBvh& bvh = set->getFaceBvh();
 
-        MathVector3d lower(1e30, 1e30, 1e30), upper(-1e30, -1e30, -1e30);
+        GeometryAABBd box;
         size_t faceCount = 0;
         for (size_t g = 0; g < set->getOccluderCount(); g++)
         {
@@ -1444,9 +1444,7 @@ bool MathFaceBvhTest(std::string& errorMessage)
                 faceCount++;
                 for (size_t i = 0; i < face.getVertexCount(); i++)
                 {
-                    const MathVector3d v = convert<MathVector3d>(face.getVertex(i));
-                    lower = MathVector3d(std::min(lower.x, v.x), std::min(lower.y, v.y), std::min(lower.z, v.z));
-                    upper = MathVector3d(std::max(upper.x, v.x), std::max(upper.y, v.y), std::max(upper.z, v.z));
+                    box.grow(convert<MathVector3d>(face.getVertex(i)));
                 }
             }
         }
@@ -1455,6 +1453,8 @@ bool MathFaceBvhTest(std::string& errorMessage)
             errorMessage = "face hierarchy: it must hold every face";
             return false;
         }
+        const MathVector3d& lower = box.getMin();
+        const MathVector3d& upper = box.getMax();
         std::mt19937 random(7);
         std::uniform_real_distribution<double> unit(0.0, 1.0);
         auto point = [&]()
@@ -1462,7 +1462,7 @@ bool MathFaceBvhTest(std::string& errorMessage)
             return MathVector3d(lower.x + (upper.x - lower.x) * (1.4 * unit(random) - 0.2), lower.y + (upper.y - lower.y) * (1.4 * unit(random) - 0.2),
                                 lower.z + (upper.z - lower.z) * (1.4 * unit(random) - 0.2));
         };
-        const double size = (upper - lower).getNorm();
+        const double size = box.getDiagonal();
 
         auto check = [&](const std::set<std::pair<uint32_t, uint32_t>>& someFound, uint32_t g, uint32_t f, size_t& aCount)
         {
