@@ -1,0 +1,10 @@
+{
+  "name": "MODEL_BENCH",
+  "filename": "../bench.glb",
+  "format": "glb",
+  "size": 1.0,
+  "rotationX": 0.0,
+  "rotationY": 0.0,
+  "rotationZ": 0.0,
+  "fitToUnitBox": true
+}
