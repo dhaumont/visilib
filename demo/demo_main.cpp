@@ -629,9 +629,9 @@ namespace visilibDemo
         std::vector<MathVector3d> mEnlargedGround;
 
         /* The receivers of the current settings (the scene triangles grouped, and the ground) and their bake file, read
-        into mBake: created when missing and aCreate, or anew with aDiscard. aJob gets what the baker needs. False when
+        into mBake: created when missing and aCreate. aJob gets what the baker needs. False when
         the bake cannot be run on these settings (the message says why). */
-        bool prepareBake(bool aCreate, bool aDiscard, DemoSceneBaker::Job& aJob)
+        bool prepareBake(bool aCreate, DemoSceneBaker::Job& aJob)
         {
             const DemoConfiguration& c = mDemoConfiguration;
             mBake = nullptr;
@@ -705,7 +705,7 @@ namespace visilibDemo
                 mBakeName = c.caseFileName();
                 return true;
             }
-            const DemoBakeFile::OpenResult opened = DemoBakeFile::open(aJob.path, aJob.hash, *bake, aDiscard, mBakeMessage);
+            const DemoBakeFile::OpenResult opened = DemoBakeFile::open(aJob.path, aJob.hash, *bake, false, mBakeMessage);
             if (opened == DemoBakeFile::STALE || opened == DemoBakeFile::DAMAGED)
             {
                 mBakeStale = true;
@@ -716,24 +716,47 @@ namespace visilibDemo
             return true;
         }
 
-        /* Delete the bake of the current settings, its file included: nothing is baked again until Bake. */
+        /* Delete the bake of the current settings, its file included: nothing is baked again until Bake. Refused while a
+        bake runs: Stop bake first. */
         void clearBake()
         {
+            // a bake in progress is stopped first (its workers append to the file)
+            if (mBaker.isRunning())
+                return;
             std::error_code error;
             std::filesystem::remove(getBakePath(), error);
             mBake = nullptr;
             mBakeName.clear();
             mBakeStale = false;
             mBakeMessage = error ? "the bake file could not be deleted: " + error.message() : "bake cleared";
+            refreshBakeOnDisk();
+        }
+
+        /* Whether the current settings have a bake file (scene rendering mode): read once per frame (see refreshBakeOnDisk). */
+        void refreshBakeOnDisk()
+        {
+            std::error_code error;
+            mBakeOnDisk = mDemoConfiguration.isSceneRendering() && std::filesystem::exists(getBakePath(), error);
+        }
+
+        /* A bake on disk freezes every setting of its name and hash (DemoConfiguration::caseFileName,
+        DemoSceneBaker::computeHash): the scene, the light, the aperture and Monte Carlo, the receivers, split and
+        extract, the solver and its arithmetic. Clear bake deletes it and frees them. What only shapes a run (threads,
+        budget, retry, backface culling), the display, the ray tracing and the mode stay free. */
+        bool isBakeLocked() const
+        {
+            return mDemoConfiguration.isSceneRendering() && mBakeOnDisk;
         }
 
         /* Bake the receivers of the current settings, resuming from their file. */
-        void startBake(bool aDiscard)
+        void startBake()
         {
             if (mBaker.isRunning())
                 return;
             DemoSceneBaker::Job job;
-            if (!prepareBake(true, aDiscard, job))
+            const bool prepared = prepareBake(true, job);
+            refreshBakeOnDisk();
+            if (!prepared)
                 return;
             /* The receivers in the view are baked first, front to back: the frustum of the image (else of the 3D view) as it is now. A
             move of the camera does not reorder a bake that runs: stopped and started again, it takes the new view. */
@@ -772,6 +795,8 @@ namespace visilibDemo
             if (mBake == nullptr)
             {
                 ImGui::TextDisabled("%s", mBakeMessage.empty() ? "bake: not loaded (Bake to start or resume, Compute to render)" : mBakeMessage.c_str());
+                if (mBakeStale)
+                    ImGui::TextDisabled("Clear bake to bake again");
                 return;
             }
             const DemoBakedScene::Counts counts = mBake->getCounts(0, mDemoConfiguration.sceneBackfaceCulling);
@@ -815,40 +840,28 @@ namespace visilibDemo
             ImGui::TextDisabled("one exact query per receiver, baked to disk, then ray traced (see complete_scene.md)");
             const bool baking = mBaker.isRunning();
             ImGui::BeginDisabled(baking);
+            // the choices that make the bake: frozen while it is on disk (see isBakeLocked)
+            ImGui::BeginDisabled(isBakeLocked());
             const char* groupings[] = { DemoReceiverGrouping::typeName(DemoReceiverGrouping::PER_TRIANGLE), DemoReceiverGrouping::typeName(DemoReceiverGrouping::PLANAR_PATCHES) };
             if (ImGui::Combo("Receivers", &c.sceneGrouping, groupings, IM_ARRAYSIZE(groupings)))
                 forceDisplay = true;
             /* The receivers baked: the geometry and the ground, the geometry, or the ground only (the geometry then gets
-            the flat shading, as in the shadow mode). A bake made without the ground, or without the geometry, has no
-            such receivers: they are added by a new bake, once that one is cleared. */
-            std::error_code error;
-            const bool baked = std::filesystem::exists(getBakePath(), error);
-            const bool groundLocked = baked && !c.hasSceneGround();
-            const bool geometryLocked = baked && !c.hasSceneGeometry();
+            the flat shading, as in the shadow mode). */
             const char* receivers[] = { "Geometry + ground", "Geometry", "Ground only" };
             if (ImGui::BeginCombo("Receivers baked", receivers[std::max(0, std::min(2, c.sceneReceivers))]))
             {
                 for (int i = 0; i < DemoConfiguration::SCENE_RECEIVERS_COUNT; i++)
                 {
-                    const bool ground = i != DemoConfiguration::SCENE_GEOMETRY, geometry = i != DemoConfiguration::SCENE_GROUND_ONLY;
-                    ImGui::BeginDisabled((groundLocked && ground) || (geometryLocked && geometry));
                     if (ImGui::Selectable(receivers[i], c.sceneReceivers == i) && c.sceneReceivers != i)
                     {
                         c.sceneReceivers = i;
                         forceDisplay = true;
                         // the bake of the new settings, when there is one
                         DemoSceneBaker::Job job;
-                        prepareBake(false, false, job);
+                        prepareBake(false, job);
                     }
-                    ImGui::EndDisabled();
                 }
                 ImGui::EndCombo();
-            }
-            if (groundLocked || geometryLocked)
-            {
-                ImGui::SameLine();
-                ImGui::TextDisabled(groundLocked ? "(baked without the ground: clear the bake to add it)"
-                    : "(baked without the geometry: clear the bake to add it)");
             }
             /* Split large polygons: the scene triangles (the scene is built again with them split), the ground (cut into
             tiles), or both, so that no receiver query is too large. Each split has a bake of its own. */
@@ -861,7 +874,7 @@ namespace visilibDemo
                     if (c.splitsGeometry() != geometryBefore)
                         initScene();
                     DemoSceneBaker::Job job;
-                    prepareBake(false, false, job);
+                    prepareBake(false, job);
                 }
                 if (c.sceneSplit != DemoConfiguration::SPLIT_NONE)
                 {
@@ -875,7 +888,7 @@ namespace visilibDemo
                         if (c.splitsGeometry())
                             initScene();
                         DemoSceneBaker::Job job;
-                        prepareBake(false, false, job);
+                        prepareBake(false, job);
                     }
                     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                         ImGui::SetTooltip("The longest edge of a receiver, in scene units: the geometry's edges are halved until\n"
@@ -894,8 +907,9 @@ namespace visilibDemo
                 forceDisplay = true;
                 // the bake of the new settings, when there is one
                 DemoSceneBaker::Job job;
-                prepareBake(false, false, job);
+                prepareBake(false, job);
             }
+            ImGui::EndDisabled();
             /* Backface culling: the FRONT side of each receiver alone is baked and shown. The bake file is the same: once
             the culling is off, a bake resumes it with the BACK sides. */
             if (ImGui::Checkbox("Backface culling", &c.sceneBackfaceCulling))
@@ -918,23 +932,6 @@ namespace visilibDemo
             ImGui::SameLine();
             ImGui::TextDisabled("(queries at once; LEDA: one)");
             ImGui::EndDisabled();
-            if (mBakeStale && !baking)
-            {
-                ImGui::TextWrapped("%s", mBakeMessage.c_str());
-                if (ImGui::Button("Discard the bake file and bake again"))
-                    startBake(true);
-            }
-            else if (!baking && mBake != nullptr && ImGui::Button("Discard bake"))
-            {
-                startBake(true);
-            }
-            if (!baking && std::filesystem::exists(getBakePath(), error))
-            {
-                if (mBake != nullptr)
-                    ImGui::SameLine();
-                if (ImGui::Button("Clear bake"))
-                    clearBake();
-            }
         }
 
         /* The soft shadow image: traced in a thread of its own from the split tree of the last complete exact shadow
@@ -965,7 +962,7 @@ namespace visilibDemo
                     if (mBake == nullptr || mBakeName != mDemoConfiguration.caseFileName())
                     {
                         DemoSceneBaker::Job job;
-                        prepareBake(false, false, job);
+                        prepareBake(false, job);
                     }
                     if (mBake == nullptr)
                         return false;
@@ -1389,7 +1386,7 @@ namespace visilibDemo
 
             /* The animation moves the light once the query of its last position is answered, and computes the new
             position: each step is computed in full, but the interface is not frozen meanwhile. */
-            if (animated && !isQueryRunning() && !mComputeRequested)
+            if (animated && !isQueryRunning() && !mComputeRequested && !isBakeLocked())
             {
                 stepAnimation();
                 mComputeRequested = true;
@@ -2079,9 +2076,14 @@ namespace visilibDemo
             /* The main button: Bake (or Stop bake) in the scene rendering mode, else Compute (or Interrupt while a query
             runs). With the split view, the Ray tracing menu beside it: the image is traced again on its own. */
             const bool split = isSplitView();
-            const float half = 0.5f * (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x);
-            const ImVec2 buttonSize(split ? half : -FLT_MIN, 0);
-            if (mDemoConfiguration.isSceneRendering())
+            const bool scene = mDemoConfiguration.isSceneRendering();
+            refreshBakeOnDisk();
+            // the row: the main button, Clear bake in the scene mode, the Ray tracing menu with the split view
+            const int columns = 1 + (scene ? 1 : 0) + (split ? 1 : 0);
+            const float spacing = ImGui::GetStyle().ItemSpacing.x;
+            const float column = (ImGui::GetContentRegionAvail().x - float(columns - 1) * spacing) / float(columns);
+            const ImVec2 buttonSize(columns > 1 ? column : -FLT_MIN, 0);
+            if (scene)
             {
                 if (mBaker.isRunning())
                 {
@@ -2090,8 +2092,16 @@ namespace visilibDemo
                 }
                 else if (ImGui::Button("Bake##bake", buttonSize))
                 {
-                    startBake(false);
+                    startBake();
                 }
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!mBakeOnDisk || mBaker.isRunning());
+                if (ImGui::Button("Clear bake##bake", ImVec2(split ? column : -FLT_MIN, 0)))
+                    clearBake();
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip(mBaker.isRunning() ? "Stop the bake first: a bake in progress cannot be deleted."
+                        : "Deletes the bake file of these settings: the settings it froze become editable.");
             }
             else if (isQueryRunning())
             {
@@ -2112,6 +2122,8 @@ namespace visilibDemo
                 drawRayTracingMenu();
             }
             drawModeChoice();
+            if (isBakeLocked() && !mBaker.isRunning())
+                ImGui::TextDisabled("settings frozen by the bake on disk: Clear bake to change them");
             if (mDemoConfiguration.isSceneRendering())
                 drawBakeStatus();
             else
@@ -2172,6 +2184,8 @@ namespace visilibDemo
         void drawMode()
         {
             DemoConfiguration& c = mDemoConfiguration;
+            // in the name of the bake: frozen while it is on disk
+            ImGui::BeginDisabled(isBakeLocked());
             // Monte Carlo cannot run without an aperture: the checkbox is ticked and locked meanwhile
             ImGui::BeginDisabled(c.monteCarlo);
             bool apertureEnabled = c.minimumApertureEnabled || c.monteCarlo;
@@ -2212,6 +2226,7 @@ namespace visilibDemo
                 ImGui::TextDisabled("%zu rays will be cast", c.getMonteCarloRayCount());
                 ImGui::Unindent();
             }
+            ImGui::EndDisabled();
         }
 
         /* The geometry and the occluder transform, the same in both modes. A change rebuilds the occluders. */
@@ -2220,6 +2235,9 @@ namespace visilibDemo
             DemoConfiguration& c = mDemoConfiguration;
             if (!sectionHeader("Scene", DemoConfiguration::SECTION_SCENE, true, true))
                 return;
+            // the scene of the bake: frozen while it is on disk (the headers still fold)
+            const bool locked = isBakeLocked();
+            ImGui::BeginDisabled(locked);
 
             /* The descriptions of the occluder folder, listed once and again on demand: a scene written to the
             folder while the demo runs shows up on Rescan. */
@@ -2251,10 +2269,12 @@ namespace visilibDemo
             ImGui::SameLine();
             if (ImGui::SmallButton("Rescan"))
                 mOccluderScenesListed = false;
+            ImGui::EndDisabled();
 
             ImGui::Indent();
             if (sectionHeader("Occluders", DemoConfiguration::SECTION_OCCLUDERS, true, true))
             {
+                ImGui::BeginDisabled(locked);
                 bool changed = false;
                 changed |= ImGui::SliderFloat("Size##occluders", &c.occluderScaling, 0.1f, 3.0f);
                 // the rotations go by steps of 45 degrees (pi/4), from -180 to 180
@@ -2278,6 +2298,7 @@ namespace visilibDemo
                     initScene();
                     forceDisplay = true;
                 }
+                ImGui::EndDisabled();
             }
             ImGui::Unindent();
         }
@@ -2341,6 +2362,8 @@ namespace visilibDemo
                 active_source = 0;
             ImGui::RadioButton("Light", &active_source, 0); ImGui::SameLine();
             ImGui::RadioButton("Receiver", &active_source, 1);
+            // the light and the receiver of the bake: frozen while it is on disk
+            ImGui::BeginDisabled(isBakeLocked());
 
             if (active_source == 0)
             {
@@ -2393,6 +2416,7 @@ namespace visilibDemo
                     ImGui::EndDisabled();
                 }
             }
+            ImGui::EndDisabled();
         }
 
         /* The traces the solver leaves in the debugger. */
@@ -2534,6 +2558,8 @@ namespace visilibDemo
             DemoConfiguration& c = mDemoConfiguration;
             if (!sectionHeader("Advanced", DemoConfiguration::SECTION_ADVANCED, false, true))
                 return;
+            // the solver and its arithmetic are in the name and the hash of the bake: frozen while it is on disk
+            ImGui::BeginDisabled(isBakeLocked());
 
             // the solver choice belongs to the lighting layout; the region mode runs the aperture finder
             if (c.isLightingLayout())
@@ -2657,6 +2683,7 @@ namespace visilibDemo
                 forceDisplay = true;
             }
 #endif
+            ImGui::EndDisabled();
             ImGui::Checkbox("Trace library calls", &c.trace);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Each Compute and each Bake logs every call to visilib, with its settings, to a new file of %s",
@@ -2745,7 +2772,8 @@ namespace visilibDemo
                 drawAdvancedSection();
 
                 ImGui::Separator();
-                ImGui::BeginDisabled(isQueryRunning());
+                // they move the light: not while a bake on disk freezes it
+                ImGui::BeginDisabled(isQueryRunning() || isBakeLocked());
                 if (ImGui::Button("step")) {
                     // one step of the animation, computed
                     animated = false;
@@ -2754,7 +2782,9 @@ namespace visilibDemo
                 }
                 ImGui::EndDisabled();
                 ImGui::SameLine();
+                ImGui::BeginDisabled(isBakeLocked());
                 ImGui::Checkbox("animate", &animated);
+                ImGui::EndDisabled();
 
                 ImGui::Separator();
                 if (ImGui::Button("Save case...")) {
@@ -3283,7 +3313,8 @@ namespace visilibDemo
         std::shared_ptr<DemoBakedScene> mBake; // the receivers and the bake of mBakeName (null when none is loaded)
         std::string mBakeName;                // the case file name of the settings mBake is of
         std::string mBakeMessage;             // what the bake file said when opened
-        bool mBakeStale = false;              // the bake file is of other settings (or damaged): it can be discarded
+        bool mBakeStale = false;              // the bake file is of other settings (or damaged): Clear bake, then Bake
+        bool mBakeOnDisk = false;             // the current settings have a bake file (see refreshBakeOnDisk, isBakeLocked)
         const DemoBakedScene* mTracesBake = nullptr;   // the bake whose arcs mShadowTraces holds (scene mode), or null
         size_t mTracesRevision = 0;                    // its revision then
         std::chrono::steady_clock::time_point mLastTracesPoll;

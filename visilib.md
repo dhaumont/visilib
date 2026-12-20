@@ -454,8 +454,7 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   relative 1e-6 since the scene is turned in floats, grown greedily while the 2D hull keeps the summed area). A
   query's receiver must be one convex planar polygon holding its triangles: the hull. The ground (the receiver
   polygon of the layout) is one more patch. "Receivers baked" (`DemoConfiguration::sceneReceivers`: geometry +
-  ground, geometry, ground only; case name `gnd0` / `gndonly`) picks the patches; a bake file of the current choice
-  locks the choices adding a kind it lacks until it is cleared. `DemoReceiverPatch::kind` (EXACT only) is where a proxy plane
+  ground, geometry, ground only; case name `gnd0` / `gndonly`) picks the patches; a bake on disk freezes it with every other setting of the bake (below). `DemoReceiverPatch::kind` (EXACT only) is where a proxy plane
   for silhouettes would plug in.
 - **Two sides**: the query clips the light and the receiver to the front of each other, so the receiver polygon must
   face the light, and a light the patch plane cuts lights each side by its own part. Each side is its own query
@@ -511,7 +510,13 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   triangles, patches, light and query settings, the patch table; then appended records (patch, light, side, status,
   seconds; for a TREE a byte of flags, the tree via `VisibilitySplitTree::write`, the arcs), flushed one by one. A
   version-2 file (no flags, a tree only) is read and written again in version 3 on open. A truncated last record is
-  cut off on open; a hash mismatch is STALE (the UI offers to discard). Resume = open + bake the pending sides.
+  cut off on open; a hash mismatch is STALE (Clear bake, then Bake). Resume = open + bake the pending sides.
+- **GUI**: the top pane holds Bake (Stop bake while it runs) and Clear bake. Clear bake is enabled only when the
+  current settings have a bake file and no bake runs (stop it first). While the file exists, every setting of its name
+  and hash is frozen (`isBakeLocked`): the scene and occluders, the light and receiver, the aperture and Monte Carlo, the
+  receivers, split and extract, the solver and its arithmetic in Advanced, and step/animate. Threads, the budget,
+  retry, backface culling, the display, the ray tracing and the mode stay free. Clear bake deletes the file and
+  frees them. No discard: a STALE file is cleared, then baked again.
 - **Render** (`DemoRayTracer::setScene`): every triangle and the ground; the side the view ray meets picks the tree;
   the light is clipped to the front of that side (the polygon form factor has no horizon). Pending: flat shading;
   timed out / failed: magenta. While a bake runs, the image is traced again every 5 s when sides were recorded since
