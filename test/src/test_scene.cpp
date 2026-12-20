@@ -657,7 +657,7 @@ namespace
 
     /* The scene mode extracting the shadow discontinuities (see DemoConfiguration::SceneExtract): the ground under the
     boxes of checkBake, baked with its arcs, and the arcs of the shadow mode's query on that ground; the arcs kept by the
-    bake file; the bake of the arcs alone, without a tree; a file of version 2 read and converted. */
+    bake file; the bake of the arcs alone, without a tree; a file of an older version refused. */
     bool checkBakeArcs(std::string& errorMessage)
     {
         const std::string folder = (std::filesystem::temp_directory_path() / "visilib_scene_arcs_test").string();
@@ -736,55 +736,35 @@ namespace
                 && sameTraces(reread->getEntry(0, 0, DemoBakedScene::FRONT).traces, arcs.traces, 0.0));
         }
 
-        /* A file of version 2 (the shadow of the boxes of checkBake, written in this version, then taken back: the
-        version 2 in its header, the byte of flags out of each TREE record): read, and written again in version 3. */
+        /* A file of an older version (the shadow of the boxes of checkBake, its header's version taken back by one):
+        only the current version is read, so it opens as DAMAGED and is left as it is; a discarding open makes a new one. */
         {
             const std::string old = folder + "/old.vbake";
             std::filesystem::remove(old);
             BakeScene c(old);
             std::shared_ptr<DemoBakedScene> fresh = c.open(opened);
-            const uintmax_t header = std::filesystem::file_size(old);
             c.bake(fresh, 0);
-            const std::vector<double> expected = sampleLighting(*fresh, c.triangles);
             std::string bytes;
             {
                 std::ifstream input(old, std::ios::binary);
                 bytes.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
             }
-            const uint32_t two = 2;
-            bytes.replace(4, 4, reinterpret_cast<const char*>(&two), 4);
-            std::string records = bytes.substr(size_t(header)), converted = bytes.substr(0, size_t(header));
-            size_t trees = 0;
-            for (size_t at = 0; at + 4 <= records.size();)
-            {
-                uint32_t length = 0;
-                std::memcpy(&length, &records[at], 4);
-                std::string record = records.substr(at + 4, length);
-                if (uint8_t(record[9]) == uint8_t(DemoBakeStatus::TREE))
-                {
-                    record.erase(14, 1);   // after the patch, light, side, status and seconds
-                    trees++;
-                }
-                const uint32_t shorter = uint32_t(record.size());
-                converted.append(reinterpret_cast<const char*>(&shorter), 4);
-                converted += record;
-                at += 4 + length;
-            }
+            const uint32_t older = DemoBakeFile::cVersion - 1;
+            bytes.replace(4, 4, reinterpret_cast<const char*>(&older), 4);
             {
                 std::ofstream output(old, std::ios::binary | std::ios::trunc);
-                output << converted;
+                output << bytes;
             }
-            std::shared_ptr<DemoBakedScene> reread = c.open(opened);
-            SCENE_CHECK(trees >= 2 && opened == DemoBakeFile::RESUMED && sampleLighting(*reread, c.triangles) == expected);
-            std::ifstream input(old, std::ios::binary);
-            char head[8] = {};
-            input.read(head, 8);
-            uint32_t version = 0;
-            std::memcpy(&version, head + 4, 4);
-            SCENE_CHECK(version == DemoBakeFile::cVersion);
-            std::shared_ptr<DemoBakedScene> again = c.open(opened);
-            SCENE_CHECK(opened == DemoBakeFile::RESUMED && sampleLighting(*again, c.triangles) == expected);
-            std::cout << "    a bake file of version 2: " << trees << " trees read, written again in version " << version << std::endl;
+            c.open(opened);
+            std::string after;
+            {
+                std::ifstream input(old, std::ios::binary);
+                after.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+            }
+            SCENE_CHECK(opened == DemoBakeFile::DAMAGED && after == bytes);
+            std::shared_ptr<DemoBakedScene> rebuilt = c.open(opened, true);
+            SCENE_CHECK(opened == DemoBakeFile::CREATED && rebuilt->getCounts(0).getDone() == 0);
+            std::cout << "    a bake file of version " << older << ": refused (DAMAGED), left as it is, then made anew" << std::endl;
         }
 
         std::filesystem::remove_all(folder);
