@@ -156,11 +156,11 @@ namespace visilib
         void addVisibleCell(PluckerPolyhedron<P>* aPolyhedron, PluckerPolytope<P>* aPolytope)
         {
             onVisibilityProven();
-            setHistoryStatus(aPolytope, VisibilitySplitTree::VISIBLE);
+            setHistoryStatus(aPolytope, VisibilityCellStatus::VISIBLE);
             if (mKeepingCells)
             {
                 // one of the cells of the result
-                getComplex()->keepCell(aPolytope, PluckerPolytope<P>::VISIBLE);
+                getComplex()->keepCell(aPolytope, VisibilityCellStatus::VISIBLE);
                 mCellComplex->keepMeasuredFacets(aPolytope);
             }
             if (!mExtractingShadows || aPolytope->hasShadowTraces())
@@ -336,7 +336,7 @@ namespace visilib
         void onCellHidden(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron)
         {
             subtractCellMeasure(polytope, polyhedron, false);
-            setHistoryStatus(polytope, VisibilitySplitTree::HIDDEN);
+            setHistoryStatus(polytope, VisibilityCellStatus::HIDDEN);
         }
 
         /**@brief A cell split in two by the hyperplane aPlane of the polyhedron, the hyperplane of the occluder edge from
@@ -376,10 +376,10 @@ namespace visilib
         void onCellUndecided(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron)
         {
             subtractCellMeasure(polytope, polyhedron, true);
-            setHistoryStatus(polytope, VisibilitySplitTree::UNDECIDED);
+            setHistoryStatus(polytope, VisibilityCellStatus::UNDECIDED);
             if (mKeepingCells)
             {
-                getComplex()->keepCell(polytope, PluckerPolytope<P>::UNDECIDED);
+                getComplex()->keepCell(polytope, VisibilityCellStatus::UNDECIDED);
                 mCellComplex->keepMeasuredFacets(polytope);
             }
         }
@@ -482,7 +482,7 @@ namespace visilib
         else the axis between the centers of the two polygons.*/
         const MathVector3d& getRayAxis() const
         {
-            return mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT ? mLightDirection : mSourceAxis;
+            return mConfiguration.getLightType() == VisibilityLightType::DIRECTIONAL ? mLightDirection : mSourceAxis;
         }
 
         /**@brief Directional light: its direction (mLightDirection) from the center of vertices0, and its polygon,
@@ -524,14 +524,14 @@ namespace visilib
             {
                 // no ray reaches the receiver: hidden, the split tree a single hidden leaf
                 VisibilityLightGeometry myLight;
-                myLight.reset(VisibilityLightGeometry::DIRECTIONAL, mySource, myReceiver, mLightDirection);
+                myLight.reset(VisibilityLightType::DIRECTIONAL, mySource, myReceiver, mLightDirection);
                 mResult.setLight(myLight);
                 if (mConfiguration.isRequested(VisibilityExactQueryConfiguration::LIGHTING)
                     && mConfiguration.solverType != VisibilityExactQueryConfiguration::MONTE_CARLO && !mConfiguration.detectApertureOnly)
                 {
                     VisibilitySplitTree* myTree = mResult.createSplitTree();
-                    myTree->reset(VisibilityLightGeometry::DIRECTIONAL, mySource, myReceiver, mLightDirection);
-                    myTree->setStatus(0, VisibilitySplitTree::HIDDEN);
+                    myTree->reset(VisibilityLightType::DIRECTIONAL, mySource, myReceiver, mLightDirection);
+                    myTree->setStatus(0, VisibilityCellStatus::HIDDEN);
                     myTree->finish(true);
                     if (mConfiguration.splitTree != nullptr)
                     {
@@ -556,6 +556,18 @@ namespace visilib
             return UNKNOWN;
         }
 
+        /**@brief The light of the configuration; with aSegmentIsNone, NONE for an area light of fewer than three vertices
+        (a segment light: no light geometry, no split tree). Polygon 0 must be set.*/
+        VisibilityLightType getQueryLightType(bool aSegmentIsNone) const
+        {
+            const VisibilityLightType type = mConfiguration.getLightType();
+            if (aSegmentIsNone && type == VisibilityLightType::AREA && mQueryPolygon[0]->getVertexCount() < 3)
+            {
+                return VisibilityLightType::NONE;
+            }
+            return type;
+        }
+
         /**@brief The light and the receiver of the query, as it uses them (the polygons clipped against each other; NONE
         for a light of fewer than three vertices that is not a point light)*/
         VisibilityLightGeometry makeLightGeometry() const
@@ -565,19 +577,7 @@ namespace visilib
             {
                 return light;
             }
-            VisibilityLightGeometry::Kind kind = VisibilityLightGeometry::AREA;
-            if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT)
-            {
-                kind = VisibilityLightGeometry::POINT;
-            }
-            else if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
-            {
-                kind = VisibilityLightGeometry::DIRECTIONAL;
-            }
-            else if (mQueryPolygon[0]->getVertexCount() < 3)
-            {
-                kind = VisibilityLightGeometry::NONE;
-            }
+            const VisibilityLightType kind = getQueryLightType(true);
             std::vector<MathVector3d> source, receiver;
             for (size_t i = 0; i < mQueryPolygon[0]->getVertexCount(); i++)
             {
@@ -622,7 +622,7 @@ namespace visilib
         bool mKeepingCells = false;                                      /**< @brief Whether the visible and undecided cells stay in the result (a post-processing reads them)*/
 
         /**@brief The verdict on a cell, written on its leaf of the split tree when one is recorded.*/
-        void setHistoryStatus(PluckerPolytope<P>* aPolytope, VisibilitySplitTree::Status aStatus)
+        void setHistoryStatus(PluckerPolytope<P>* aPolytope, VisibilityCellStatus aStatus)
         {
             if (mRecording && aPolytope != nullptr)
             {
@@ -766,7 +766,7 @@ namespace visilib
 
         /* A directional light lies on its plane, across its rays (see prepareDirectionalLight): its plane is that one, not
         the one its vertices give, which is lost for a receiver the rays nearly graze, the light then a sliver. */
-        const bool myDirectional = mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT && !mLightDirection.isZero(0.0);
+        const bool myDirectional = mConfiguration.getLightType() == VisibilityLightType::DIRECTIONAL && !mLightDirection.isZero(0.0);
         const MathPlane3d myLightPlane(mLightDirection.x, mLightDirection.y, mLightDirection.z, -mLightDirection.dot(mLightCenter));
         if (myDirectional)
         {
@@ -869,7 +869,7 @@ namespace visilib
         its ray. A receiver the rays graze, or wholly behind the light plane, gets none of them: hidden, at once. */
         std::vector<float> myProjected0;
         mLightDirection = MathVector3d(0, 0, 0);
-        if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
+        if (mConfiguration.getLightType() == VisibilityLightType::DIRECTIONAL)
         {
             const VisibilityResult myDirectional = prepareDirectionalLight(vertices0, numVertices0, vertices1, numVertices1, myProjected0);
             if (myDirectional != UNKNOWN)
@@ -959,7 +959,7 @@ namespace visilib
         }
 
         getEventRegistry().clear();
-        if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
+        if (mConfiguration.getLightType() == VisibilityLightType::DIRECTIONAL)
         {
             // the rays run along the axis of the query: the edges are grouped by their trace on the screen across them (see
             // VisibilityEventRegistry::setProjection)
@@ -1026,16 +1026,8 @@ namespace visilib
         if (mConfiguration.isRequested(VisibilityExactQueryConfiguration::FORM_FACTOR) && mConfiguration.solverType != VisibilityExactQueryConfiguration::MONTE_CARLO
             && !mConfiguration.detectApertureOnly)
         {
-            VisibilityLineMeasure::Kind kind = VisibilityLineMeasure::AREA;
-            if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT)
-            {
-                kind = VisibilityLineMeasure::POINT;
-            }
-            else if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
-            {
-                kind = VisibilityLineMeasure::DIRECTIONAL;
-            }
-            mCellComplex->initMeasure(kind, *mQueryPolygon[0], *mQueryPolygon[1], getRayAxis(), mConfiguration.visibilityMeasureSamples, mTolerance);
+            // the measure tells a segment light itself (see VisibilityLineMeasure::init)
+            mCellComplex->initMeasure(getQueryLightType(false), *mQueryPolygon[0], *mQueryPolygon[1], getRayAxis(), mConfiguration.visibilityMeasureSamples, mTolerance);
             mMeasuring = mCellComplex->getLineMeasure().isValid();
             publishVisibilityMeasure();
         }
@@ -1096,19 +1088,7 @@ namespace visilib
                 if (mRecording)
                 {
                     // the root of the split tree is the initial cell
-                    VisibilitySplitTree::Kind kind = VisibilitySplitTree::AREA;
-                    if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT)
-                    {
-                        kind = VisibilitySplitTree::POINT;
-                    }
-                    else if (mConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT)
-                    {
-                        kind = VisibilitySplitTree::DIRECTIONAL;
-                    }
-                    else if (mQueryPolygon[0]->getVertexCount() < 3)
-                    {
-                        kind = VisibilitySplitTree::NONE; // a segment light
-                    }
+                    const VisibilityLightType kind = getQueryLightType(true);
                     std::vector<MathVector3d> source, receiver;
                     for (size_t i = 0; i < mQueryPolygon[0]->getVertexCount(); i++)
                     {

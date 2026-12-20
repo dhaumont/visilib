@@ -24,6 +24,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <vector>
 
 #include "math_vector_3.h"
+#include "visibility_light_type.h"
 #include "math_line_halfspace.h"
 #include "helper_binary_stream.h"
 
@@ -43,17 +44,9 @@ namespace visilib
     class VisibilityLightGeometry
     {
     public:
-        enum Kind
-        {
-            NONE,         /**< @brief No light*/
-            AREA,         /**< @brief A polygon light*/
-            POINT,        /**< @brief A point light, at the center of the source*/
-            DIRECTIONAL   /**< @brief A directional light, along the axis*/
-        };
-
         /** @brief The light aSource of kind aKind over aReceiver; a directional light runs along anAxis, aSource on its
         light plane (see makeDirectional).*/
-        void reset(Kind aKind, const std::vector<MathVector3d>& aSource, const std::vector<MathVector3d>& aReceiver, const MathVector3d& anAxis)
+        void reset(VisibilityLightType aKind, const std::vector<MathVector3d>& aSource, const std::vector<MathVector3d>& aReceiver, const MathVector3d& anAxis)
         {
             mKind = aKind;
             mSource = aSource;
@@ -80,12 +73,12 @@ namespace visilib
             std::vector<MathVector3d> source;
             std::vector<MathVector3d> receiver;
             MathVector3d axis;
-            if (!HelperBinaryStream::read(aStream, kind) || kind > DIRECTIONAL || !HelperBinaryStream::read(aStream, source)
+            if (!HelperBinaryStream::read(aStream, kind) || (kind >= uint8_t(VisibilityLightType::COUNT) && kind != uint8_t(VisibilityLightType::NONE)) || !HelperBinaryStream::read(aStream, source)
                 || !HelperBinaryStream::read(aStream, receiver) || !HelperBinaryStream::read(aStream, axis))
             {
                 return false;
             }
-            reset(Kind(kind), source, receiver, axis);
+            reset(VisibilityLightType(kind), source, receiver, axis);
             return true;
         }
 
@@ -119,11 +112,11 @@ namespace visilib
         {
             VisibilityLightGeometry light;
             const MathVector3d axis = getDirectionalAxis(aCenter);
-            light.reset(DIRECTIONAL, projectOnLightPlane(aReceiver, aCenter, axis), aReceiver, axis);
+            light.reset(VisibilityLightType::DIRECTIONAL, projectOnLightPlane(aReceiver, aCenter, axis), aReceiver, axis);
             return light;
         }
 
-        Kind getKind() const { return mKind; }
+        VisibilityLightType getKind() const { return mKind; }
         const std::vector<MathVector3d>& getSource() const { return mSource; }
         const std::vector<MathVector3d>& getReceiver() const { return mReceiver; }
         const MathVector3d& getSourceNormal() const { return mSourceNormal; }
@@ -137,15 +130,15 @@ namespace visilib
         {
             switch (mKind)
             {
-            case AREA:
+            case VisibilityLightType::AREA:
                 return MathLineForms::getFormFactor(x, n, mSource);
-            case POINT:
+            case VisibilityLightType::POINT:
             {
                 const MathVector3d d = mPoint - x;
                 const double r = d.getNorm();
                 return r > 0.0 ? std::fabs(n.dot(d)) / (r * r * r) : 0.0;
             }
-            case DIRECTIONAL:
+            case VisibilityLightType::DIRECTIONAL:
             {
                 const double length = mAxis.getNorm();
                 return length > 0.0 && isInBeam(x) ? std::fabs(n.dot(mAxis)) / length : 0.0;
@@ -229,7 +222,7 @@ namespace visilib
             return true;
         }
 
-        Kind mKind = NONE;
+        VisibilityLightType mKind = VisibilityLightType::NONE;
         std::vector<MathVector3d> mSource;
         std::vector<MathVector3d> mReceiver;
         MathVector3d mSourceNormal = MathVector3d(0, 0, 0);

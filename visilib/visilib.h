@@ -28,6 +28,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "helper_timeout.h"
 #include "helper_visual_debugger.h"
 #include "math_plucker_normalization_type.h"
+#include "visibility_light_type.h"
 
 
 namespace visilib
@@ -74,14 +75,6 @@ namespace visilib
             OCCLUDER_ORDERING_COUNT
         };
 
-        /** @brief The light (query polygon 0): which lines of it the query is about.*/
-        enum LightType
-        {
-            AREA_LIGHT,         /**< @brief Every line through the light polygon (or segment, or point): the general space*/
-            DIRECTIONAL_LIGHT,  /**< @brief The rays from the center of the light toward the origin, all parallel (MathPluckerParallel6); the light polygon is the receiver projected along them onto the plane through the center across them: only its center counts (see VisibilityLightGeometry)*/
-            POINT_LIGHT,        /**< @brief The rays from one point: the single vertex of the light, or its center (MathPluckerPerspective6)*/
-            LIGHT_TYPE_COUNT
-        };
 
         enum SolverType
         {
@@ -105,7 +98,7 @@ namespace visilib
             confidenceValue = 0.99;
             displaySplitOccurence = 10000;
             directionalLight = false;
-            lightType = AREA_LIGHT;
+            lightType = VisibilityLightType::AREA;
             maximumRecursionDepth = 2000;
             computeShadowDiscontinuities = false;
             enlargedReceiver = false;
@@ -210,13 +203,13 @@ namespace visilib
         double minimumNormalizedApertureSize;
         double confidenceValue;
         int displaySplitOccurence;                        /**< @brief The split count periodicity for which the statistics are displayed*/
-        bool directionalLight;                            /**< @brief Deprecated, see lightType: a directional light, when lightType is AREA_LIGHT*/
-        LightType lightType;                              /**< @brief The light: an area light, a directional light or a point light (see LightType)*/
+        bool directionalLight;                            /**< @brief Deprecated, see lightType: a directional light, when lightType is VisibilityLightType::AREA*/
+        VisibilityLightType lightType;                            /**< @brief The light: an area light, a directional light or a point light (see VisibilityLightType)*/
 
         /** @brief The light of the query: lightType, or a directional light when the deprecated flag asks for one.*/
-        LightType getLightType() const
+        VisibilityLightType getLightType() const
         {
-            return lightType == AREA_LIGHT && directionalLight ? DIRECTIONAL_LIGHT : lightType;
+            return lightType == VisibilityLightType::AREA && directionalLight ? VisibilityLightType::DIRECTIONAL : lightType;
         }
         int maximumRecursionDepth;                        /**< @brief Recursion depth beyond which the aperture finder reports an overflow and fails the query*/
         unsigned int postProcessing;                      /**< @brief The post-processings the result is kept for: a combination of PostProcessing (none by default)*/

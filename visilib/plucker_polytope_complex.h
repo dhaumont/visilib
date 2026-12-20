@@ -114,7 +114,7 @@ namespace visilib
         kept as a result (see keepCell). A cell outside the complex is deleted all the same.*/
         void releasePolytope(PluckerPolytope<P>* polytope)
         {
-            if (polytope == NULL || polytope->getCellStatus() != PluckerPolytope<P>::WORKING)
+            if (polytope == NULL || polytope->getCellStatus() != VisibilityCellStatus::UNSET)
             {
                 return;
             }
@@ -129,7 +129,7 @@ namespace visilib
 
         /** @brief Keep the cell in the complex to the end, with the verdict of the query on it (VISIBLE or UNDECIDED): one of
         the cells of the result.*/
-        void keepCell(PluckerPolytope<P>* polytope, typename PluckerPolytope<P>::CellStatus aStatus)
+        void keepCell(PluckerPolytope<P>* polytope, VisibilityCellStatus aStatus)
         {
             if (polytope == NULL)
             {
@@ -143,7 +143,7 @@ namespace visilib
             }
         }
 
-        /** @brief The query has ended: the cells still WORKING go, the kept ones stay (packed), without what only the
+        /** @brief The query has ended: the cells still UNSET go, the kept ones stay (packed), without what only the
         search read (see PluckerPolytope::releaseSearchData).*/
         void finish()
         {
@@ -153,7 +153,7 @@ namespace visilib
                 {
                     continue;
                 }
-                if (polytope->getCellStatus() == PluckerPolytope<P>::WORKING)
+                if (polytope->getCellStatus() == VisibilityCellStatus::UNSET)
                 {
                     delete polytope;
                     polytope = NULL;
@@ -168,7 +168,7 @@ namespace visilib
         }
 
         /** @brief The cells of the given status.*/
-        size_t getCellCount(typename PluckerPolytope<P>::CellStatus aStatus) const
+        size_t getCellCount(VisibilityCellStatus aStatus) const
         {
             size_t count = 0;
             for (const PluckerPolytope<P>* polytope : mPolytopes)

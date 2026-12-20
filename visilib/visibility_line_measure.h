@@ -25,6 +25,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <vector>
 
 #include "math_vector_3.h"
+#include "visibility_light_type.h"
 #include "geometry_convex_polygon.h"
 #include "math_line_halfspace.h"
 
@@ -52,14 +53,6 @@ namespace visilib
     class VisibilityLineMeasure
     {
     public:
-        enum Kind
-        {
-            NONE,         /**< @brief No measure: a segment light, or a receiver that is no polygon*/
-            AREA,         /**< @brief Two polygons: the form factor, a quadrature on one of them*/
-            POINT,        /**< @brief A point light: the solid angle of the receiver*/
-            DIRECTIONAL   /**< @brief A directional light: the area of the receiver*/
-        };
-
         /** @brief A facet of a cell: the hyperplane (direction, location) and the side of the cell (1 where the form is
         negative, -1 where it is positive), as PluckerPolytope::CellFacet gives them.*/
         struct Facet
@@ -70,9 +63,9 @@ namespace visilib
         };
 
         /** @brief Prepare the measure of the lines from aSource to aReceiver. aKind says how the lines are drawn; for a
-        point light the point is the center of aSource, for a directional one the rays run along anAxis. With AREA,
+        point light the point is the center of aSource, for a directional one the rays run along anAxis. With VisibilityLightType::AREA,
         aSamples points (about) of a quadrature are laid on the polygon of the smaller area.*/
-        void init(Kind aKind, const GeometryConvexPolygon& aSource, const GeometryConvexPolygon& aReceiver, const MathVector3d& anAxis, size_t aSamples)
+        void init(VisibilityLightType aKind, const GeometryConvexPolygon& aSource, const GeometryConvexPolygon& aReceiver, const MathVector3d& anAxis, size_t aSamples)
         {
             mKind = aKind;
             mSamples.clear();
@@ -85,22 +78,22 @@ namespace visilib
             mNormals[1] = aReceiver.getPlane().mNormal;
             if (mPolygons[1].size() < 3)
             {
-                mKind = NONE;
+                mKind = VisibilityLightType::NONE;
             }
-            if (mKind == AREA && mPolygons[0].size() < 3)
+            if (mKind == VisibilityLightType::AREA && mPolygons[0].size() < 3)
             {
-                mKind = NONE; // a segment light, or a point one given as such
+                mKind = VisibilityLightType::NONE; // a segment light, or a point one given as such
             }
             switch (mKind)
             {
-            case AREA:
+            case VisibilityLightType::AREA:
             {
                 // the quadrature on the smaller polygon, the exact integral on the other one
                 mQuadrature = getArea(mPolygons[0]) <= getArea(mPolygons[1]) ? 0 : 1;
                 layQuadrature(mPolygons[mQuadrature], aSamples);
                 break;
             }
-            case POINT:
+            case VisibilityLightType::POINT:
                 mPoint = MathVector3d(0, 0, 0);
                 for (const MathVector3d& v : mPolygons[0])
                 {
@@ -108,13 +101,13 @@ namespace visilib
                 }
                 mPoint *= 1.0 / double(mPolygons[0].size());
                 break;
-            case DIRECTIONAL:
+            case VisibilityLightType::DIRECTIONAL:
                 mAxis = anAxis;
                 break;
             default:
                 break;
             }
-            if (mKind != NONE)
+            if (mKind != VisibilityLightType::NONE)
             {
                 mTotal = measure(std::vector<Facet>());
             }
@@ -122,7 +115,7 @@ namespace visilib
 
         bool isValid() const
         {
-            return mKind != NONE && mTotal > 0.0;
+            return mKind != VisibilityLightType::NONE && mTotal > 0.0;
         }
 
         /** @brief The measure of the lines of a cell, from the facets that bound it (every line through both polygons
@@ -135,7 +128,7 @@ namespace visilib
         {
             switch (mKind)
             {
-            case AREA:
+            case VisibilityLightType::AREA:
             {
                 // the polygon the lines through a quadrature point are clipped on
                 const size_t other = 1 - mQuadrature;
@@ -160,7 +153,7 @@ namespace visilib
                 }
                 return sum;
             }
-            case POINT:
+            case VisibilityLightType::POINT:
             {
                 std::vector<HalfSpace> halfSpaces;
                 for (const Facet& facet : someFacets)
@@ -173,7 +166,7 @@ namespace visilib
                 std::vector<MathVector3d> slice;
                 return clip(mPolygons[1], halfSpaces, slice) ? getSolidAngle(mPoint, slice) : 0.0;
             }
-            case DIRECTIONAL:
+            case VisibilityLightType::DIRECTIONAL:
             {
                 // the line along the axis through x1: (axis, x1 x axis), whose form is axis.L + x1.(axis x D)
                 std::vector<HalfSpace> halfSpaces;
@@ -329,7 +322,7 @@ namespace visilib
             return result;
         }
 
-        Kind mKind = NONE;
+        VisibilityLightType mKind = VisibilityLightType::NONE;
         std::vector<MathVector3d> mPolygons[2];   /**< @brief The source and the receiver*/
         MathVector3d mNormals[2];                 /**< @brief Their normals*/
         size_t mQuadrature = 0;                   /**< @brief The polygon the quadrature lies on (AREA)*/

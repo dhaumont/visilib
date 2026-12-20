@@ -305,7 +305,7 @@ namespace visilibDemo
         const DemoReceiverPatch& patch = mScene->getPatches()[aPatch];
         anEntry = DemoBakeEntry();
         std::vector<float> receiver = getReceiver(patch, aSide);
-        const bool directional = mJob.config.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
+        const bool directional = mJob.config.getLightType() == VisibilityLightType::DIRECTIONAL;
         if (isUnlit(patch, aSide, mJob.light, directional) || isBehindLight(mJob.light, receiver, aTolerance, directional))
         {
             anEntry.status = DemoBakeStatus::UNLIT;

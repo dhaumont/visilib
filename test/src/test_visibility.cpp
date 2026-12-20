@@ -185,7 +185,7 @@ namespace
         std::vector<float> v1 = { 2, -1, -1, 2, -1, 1, 2, 1, 1, 2, 1, -1 };
 
         VisibilityExactQueryConfiguration config;
-        config.lightType = VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
+        config.lightType = VisibilityLightType::DIRECTIONAL;
         config.precision = VisibilityExactQueryConfiguration::DOUBLE;
         config.solverType = solverType;
         config.detectApertureOnly = false;
@@ -237,7 +237,7 @@ namespace
         std::vector<float> v1 = { 2, -1, -1, 2, -1, 1, 2, 1, 1, 2, 1, -1 };
 
         VisibilityExactQueryConfiguration config;
-        config.lightType = VisibilityExactQueryConfiguration::POINT_LIGHT;
+        config.lightType = VisibilityLightType::POINT;
         config.precision = precision;
         config.solverType = solverType;
         config.normalization = normalization;
@@ -281,7 +281,7 @@ namespace
     }
 }
 
-/* The pencil pipeline, end to end: a point light (VisibilityExactQueryConfiguration::POINT_LIGHT) runs the query with the
+/* The pencil pipeline, end to end: a point light (VisibilityLightType::POINT) runs the query with the
 rays from its point as the point type (MathPluckerPerspective6). The scenes are the four shapes a wall can take across the
 beam, as for the directional light. */
 bool PointVisibilityTest(std::string&)
@@ -339,7 +339,7 @@ namespace
             // a square of the plane x = 2, facing the light (normal -x)
             const std::vector<float> receiver = { 2, -1 + offset, -1, 2, -1 + offset, 1, 2, 1 + offset, 1, 2, 1 + offset, -1 };
             VisibilityExactQueryConfiguration config;
-            config.lightType = VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
+            config.lightType = VisibilityLightType::DIRECTIONAL;
             config.precision = VisibilityExactQueryConfiguration::DOUBLE;
             config.solverType = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
             config.detectApertureOnly = false;

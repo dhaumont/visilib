@@ -23,6 +23,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <array>
 #include <vector>
 #include "visilib.h"
+#include "demo_camera.h"
 #include "helper_triangle_mesh_container.h"
 #include "demo_occluders_scene.h"
 
@@ -122,15 +123,9 @@ namespace visilibDemo
 
         /* The light of the shadow mode. The point and the directional lights are a source of one vertex: the rays
         all leave the point, or all run parallel, from it toward the origin (the library then takes as the light the
-        receiver projected along them: see visilib::VisibilityLightGeometry). */
-        enum LightKind
-        {
-            AREA,
-            POINT,
-            DIRECTIONAL,
-            LIGHT_KIND_COUNT
-        };
-        LightKind lightKind = AREA;
+        receiver projected along them: see visilib::VisibilityLightGeometry). The choice of the user: the light of the
+        query is getLightType (a point light without pencil coordinates is queried as an area one). Saved as its int. */
+        VisibilityLightType lightKind = VisibilityLightType::AREA;
 
         /* The vertex count of an area light, kept while the light is a point or a direction, so that switching back
         to the area restores it. At least 2: an area light of 1 vertex is the point light. */
@@ -148,12 +143,12 @@ namespace visilibDemo
         Monte Carlo, which turns it on. */
         bool minimumApertureEnabled = false;
 
-        static const char* lightName(VisibilityExactQueryConfiguration::LightType aType)
+        static const char* lightName(VisibilityLightType aType)
         {
             switch (aType)
             {
-            case VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT: return "DIRECTIONAL";
-            case VisibilityExactQueryConfiguration::POINT_LIGHT: return "POINT";
+            case VisibilityLightType::DIRECTIONAL: return "DIRECTIONAL";
+            case VisibilityLightType::POINT: return "POINT";
             default: return "AREA";
             }
         }
@@ -212,8 +207,7 @@ namespace visilibDemo
         /* The camera of the view (DemoCamera::Mode): orbit ortho, orbit perspective or walk, the vertical field of
         view in degrees (perspective and walk), and the walk speed in global scaling per second. A file without them
         opens in ortho. */
-        enum CameraMode { CAMERA_ORTHO, CAMERA_PERSPECTIVE, CAMERA_WALK, CAMERA_MODE_COUNT };
-        int cameraMode = CAMERA_ORTHO;
+        int cameraMode = DemoCamera::ORTHO;
         double cameraFov = 45.0;
         double walkSpeed = 0.5;
         /* The size of each query polygon, S then R, in the order of the vertex
@@ -276,7 +270,7 @@ namespace visilibDemo
         /* The library light: in the region mode, the point light when exactly one end is a single point and the
         pencil coordinates are on; in the shadow mode, the light kind, the point light falling back to an area light
         of one vertex without the pencil coordinates. */
-        VisibilityExactQueryConfiguration::LightType getLightType() const;
+        VisibilityLightType getLightType() const;
 
         /* Whether the region query takes R as its source: R is the single point and S is not. The query is
         symmetric, and the pencil is built around the first polygon. */

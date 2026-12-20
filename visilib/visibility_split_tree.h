@@ -27,6 +27,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include "math_vector_3.h"
 #include "math_line_halfspace.h"
+#include "visibility_cell_status.h"
 #include "visibility_light_geometry.h"
 #include "helper_binary_stream.h"
 
@@ -52,21 +53,7 @@ namespace visilib
     class VisibilitySplitTree
     {
     public:
-        /** @brief The kind of light (see VisibilityLightGeometry): NONE for no tree.*/
-        typedef VisibilityLightGeometry::Kind Kind;
-        static constexpr Kind NONE = VisibilityLightGeometry::NONE;
-        static constexpr Kind AREA = VisibilityLightGeometry::AREA;
-        static constexpr Kind POINT = VisibilityLightGeometry::POINT;
-        static constexpr Kind DIRECTIONAL = VisibilityLightGeometry::DIRECTIONAL;
 
-        enum Status
-        {
-            UNSET,      /**< @brief A leaf no verdict was given to yet*/
-            INTERNAL,   /**< @brief A split cell*/
-            VISIBLE,    /**< @brief A leaf of lines no occluder blocks*/
-            HIDDEN,     /**< @brief A leaf of blocked lines (dropped)*/
-            UNDECIDED   /**< @brief A leaf no line of it certified (dropped)*/
-        };
 
         struct Node
         {
@@ -78,7 +65,7 @@ namespace visilib
             MathVector3d edgeBegin = MathVector3d(0, 0, 0);   /**< @brief The occluder edge of the split*/
             MathVector3d edgeEnd = MathVector3d(0, 0, 0);
             size_t hyperplane = 0;              /**< @brief Its index in the polyhedron of the query*/
-            Status status = UNSET;
+            VisibilityCellStatus status = VisibilityCellStatus::UNSET;
             int depth = 0;
             bool removed = false;               /**< @brief Taken away with a reverted split (see prune)*/
         };
@@ -114,7 +101,7 @@ namespace visilib
 
         /** @brief Start a tree for the lines from aSource to aReceiver: its root is the initial cell. A point light is
         the center of aSource, a directional one runs along anAxis.*/
-        int reset(Kind aKind, const std::vector<MathVector3d>& aSource, const std::vector<MathVector3d>& aReceiver, const MathVector3d& anAxis)
+        int reset(VisibilityLightType aKind, const std::vector<MathVector3d>& aSource, const std::vector<MathVector3d>& aReceiver, const MathVector3d& anAxis)
         {
             mNodes.clear();
             mNodes.push_back(Node());
@@ -154,14 +141,14 @@ namespace visilib
             node.edgeBegin = aBegin;
             node.edgeEnd = anEnd;
             node.hyperplane = aHyperplane;
-            node.status = INTERNAL;
+            node.status = VisibilityCellStatus::INTERNAL;
             return std::make_pair(left, right);
         }
 
         /** @brief The verdict on a leaf.*/
-        void setStatus(int aNode, Status aStatus)
+        void setStatus(int aNode, VisibilityCellStatus aStatus)
         {
-            if (aNode >= 0 && aNode < int(mNodes.size()) && mNodes[aNode].status != INTERNAL)
+            if (aNode >= 0 && aNode < int(mNodes.size()) && mNodes[aNode].status != VisibilityCellStatus::INTERNAL)
             {
                 mNodes[aNode].status = aStatus;
             }
@@ -189,7 +176,7 @@ namespace visilib
             }
             mNodes[aNode].left = -1;
             mNodes[aNode].right = -1;
-            mNodes[aNode].status = UNSET;
+            mNodes[aNode].status = VisibilityCellStatus::UNSET;
         }
 
         /** @brief The query has ended: the leaves left without a verdict were dropped (cells without real lines) and are
@@ -198,16 +185,16 @@ namespace visilib
         {
             for (Node& node : mNodes)
             {
-                if (!node.removed && node.left < 0 && node.status == UNSET)
+                if (!node.removed && node.left < 0 && node.status == VisibilityCellStatus::UNSET)
                 {
-                    node.status = HIDDEN;
+                    node.status = VisibilityCellStatus::HIDDEN;
                 }
             }
-            mValid = aValid && !mNodes.empty() && getKind() != NONE;
+            mValid = aValid && !mNodes.empty() && getKind() != VisibilityLightType::NONE;
         }
 
         /** @brief The version of the binary layout of write.*/
-        static constexpr uint32_t cFileVersion = 1;
+        static constexpr uint32_t cFileVersion = 2;   // 2: the light byte as a VisibilityLightType (renumbered)
 
         /** @brief Write the tree in binary (see read): the version, the light, the valid flag and the nodes, removed ones
         included (the indices of the nodes stay).*/
@@ -258,7 +245,7 @@ namespace visilib
                     || !HelperBinaryStream::read(aStream, node.edgeBegin) || !HelperBinaryStream::read(aStream, node.edgeEnd)
                     || !HelperBinaryStream::read(aStream, hyperplane) || !HelperBinaryStream::read(aStream, status)
                     || !HelperBinaryStream::read(aStream, depth) || !HelperBinaryStream::read(aStream, removed)
-                    || status > UNDECIDED || parent >= int32_t(count) || left >= int32_t(count) || right >= int32_t(count))
+                    || status > uint8_t(VisibilityCellStatus::UNDECIDED) || parent >= int32_t(count) || left >= int32_t(count) || right >= int32_t(count))
                 {
                     clear();
                     return false;
@@ -267,7 +254,7 @@ namespace visilib
                 node.left = left;
                 node.right = right;
                 node.hyperplane = size_t(hyperplane);
-                node.status = Status(status);
+                node.status = VisibilityCellStatus(status);
                 node.depth = depth;
                 node.removed = removed != 0;
             }
@@ -276,7 +263,7 @@ namespace visilib
         }
 
         bool isValid() const { return mValid; }
-        Kind getKind() const { return mLight.getKind(); }
+        VisibilityLightType getKind() const { return mLight.getKind(); }
         const std::vector<Node>& getNodes() const { return mNodes; }
         /** @brief The light and the receiver of the tree.*/
         const VisibilityLightGeometry& getLight() const { return mLight; }
@@ -297,9 +284,9 @@ namespace visilib
                 statistics.depth = std::max(statistics.depth, node.depth);
                 switch (node.status)
                 {
-                case INTERNAL: statistics.internals++; break;
-                case VISIBLE: statistics.visible++; break;
-                case UNDECIDED: statistics.undecided++; break;
+                case VisibilityCellStatus::INTERNAL: statistics.internals++; break;
+                case VisibilityCellStatus::VISIBLE: statistics.visible++; break;
+                case VisibilityCellStatus::UNDECIDED: statistics.undecided++; break;
                 default: statistics.hidden++; break;
                 }
             }
@@ -315,16 +302,16 @@ namespace visilib
             someFragments.hidden.clear();
             someFragments.undecided.clear();
             someFragments.visited = 0;
-            const Kind kind = getKind();
-            if (mNodes.empty() || kind == NONE)
+            const VisibilityLightType kind = getKind();
+            if (mNodes.empty() || kind == VisibilityLightType::NONE)
             {
                 return;
             }
-            if (kind == DIRECTIONAL && !isInBeam(x))
+            if (kind == VisibilityLightType::DIRECTIONAL && !isInBeam(x))
             {
                 return; // the ray through x misses the light: no line of the tree
             }
-            if (kind != AREA)
+            if (kind != VisibilityLightType::AREA)
             {
                 // the single line: down one path
                 int n = 0;
@@ -332,13 +319,13 @@ namespace visilib
                 {
                     someFragments.visited++;
                     const Node& node = mNodes[n];
-                    const double form = kind == POINT
+                    const double form = kind == VisibilityLightType::POINT
                         ? MathLineForms::throughReceiverPoint(node.direction, node.location, 1.0, x).evaluate(mLight.getPoint())
                         : MathLineForms::alongDirection(node.direction, node.location, 1.0, mLight.getAxis()).evaluate(x);
                     n = form <= 0.0 ? node.left : node.right;
                 }
                 someFragments.visited++;
-                const std::vector<MathVector3d> line{ kind == POINT ? mLight.getPoint() : x };
+                const std::vector<MathVector3d> line{ kind == VisibilityLightType::POINT ? mLight.getPoint() : x };
                 addFragment(mNodes[n].status, line, someFragments, aAll);
                 return;
             }
@@ -401,7 +388,7 @@ namespace visilib
             queryFromPoint(x, fragments);
             lighting.visited = fragments.visited;
             lighting.unoccluded = mLight.getUnoccluded(x, n);
-            if (getKind() == AREA)
+            if (getKind() == VisibilityLightType::AREA)
             {
                 for (const std::vector<MathVector3d>& fragment : fragments.visible)
                 {
@@ -427,15 +414,15 @@ namespace visilib
         bool isInBeam(const MathVector3d& x) const { return mLight.isInBeam(x); }
 
     private:
-        void addFragment(Status aStatus, const std::vector<MathVector3d>& aFragment, Fragments& someFragments, bool aAll) const
+        void addFragment(VisibilityCellStatus aStatus, const std::vector<MathVector3d>& aFragment, Fragments& someFragments, bool aAll) const
         {
-            if (aStatus == VISIBLE)
+            if (aStatus == VisibilityCellStatus::VISIBLE)
             {
                 someFragments.visible.push_back(aFragment);
             }
             else if (aAll)
             {
-                (aStatus == UNDECIDED ? someFragments.undecided : someFragments.hidden).push_back(aFragment);
+                (aStatus == VisibilityCellStatus::UNDECIDED ? someFragments.undecided : someFragments.hidden).push_back(aFragment);
             }
         }
 

@@ -366,23 +366,23 @@ const char* DemoConfiguration::modeName(Mode aMode)
     return aMode == SHADOW_DISCONTINUITY ? "SHADOW DISCONTINUITY" : aMode == SCENE_RENDERING ? "SCENE RENDERING" : "REGION VISIBILITY";
 }
 
-VisibilityExactQueryConfiguration::LightType DemoConfiguration::getLightType() const
+VisibilityLightType DemoConfiguration::getLightType() const
 {
     if (isLightingLayout())
     {
         switch (lightKind)
         {
-        case DIRECTIONAL: return VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
-        case POINT: return pencilCoordinates ? VisibilityExactQueryConfiguration::POINT_LIGHT : VisibilityExactQueryConfiguration::AREA_LIGHT;
-        default: return VisibilityExactQueryConfiguration::AREA_LIGHT;
+        case VisibilityLightType::DIRECTIONAL: return VisibilityLightType::DIRECTIONAL;
+        case VisibilityLightType::POINT: return pencilCoordinates ? VisibilityLightType::POINT : VisibilityLightType::AREA;
+        default: return VisibilityLightType::AREA;
         }
     }
-    return isPencilChoiceAvailable() && pencilCoordinates ? VisibilityExactQueryConfiguration::POINT_LIGHT : VisibilityExactQueryConfiguration::AREA_LIGHT;
+    return isPencilChoiceAvailable() && pencilCoordinates ? VisibilityLightType::POINT : VisibilityLightType::AREA;
 }
 
 bool DemoConfiguration::isSourceSwapped() const
 {
-    return getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT && mode == REGION_VISIBILITY && vertexCount1 == 1 && vertexCount0 != 1;
+    return getLightType() == VisibilityLightType::POINT && mode == REGION_VISIBILITY && vertexCount1 == 1 && vertexCount0 != 1;
 }
 
 size_t DemoConfiguration::getSourceVertexCount() const
@@ -393,8 +393,8 @@ size_t DemoConfiguration::getSourceVertexCount() const
         and the library takes as its polygon the receiver projected along them (see visilib::VisibilityLightGeometry). */
         switch (lightKind)
         {
-        case POINT:
-        case DIRECTIONAL: return 1;
+        case VisibilityLightType::POINT:
+        case VisibilityLightType::DIRECTIONAL: return 1;
         default: return std::max<size_t>(areaLightVertexCount, 2);
         }
     }
@@ -433,7 +433,7 @@ bool DemoConfiguration::isPencilChoiceAvailable() const
 {
     if (isLightingLayout())
     {
-        return lightKind == POINT;
+        return lightKind == VisibilityLightType::POINT;
     }
     // a single point at exactly one end: two points are a segment, cast as one ray
     return (vertexCount0 == 1) != (vertexCount1 == 1);
@@ -952,8 +952,8 @@ std::string DemoConfiguration::caseFileName() const
     else
     {
         static const char* lights[] = { "area", "point", "dir" };
-        segment(lightKind != d.lightKind, "", lights[lightKind]);
-        segment(lightKind != POINT && (areaLightVertexCount != d.areaLightVertexCount || scaling0 != d.scaling0),
+        segment(lightKind != d.lightKind, "", lights[int(lightKind)]);
+        segment(lightKind != VisibilityLightType::POINT && (areaLightVertexCount != d.areaLightVertexCount || scaling0 != d.scaling0),
             "l", pair(std::to_string(areaLightVertexCount), fileNameTag(scaling0)));
         segment(sourceTheta != d.sourceTheta || sourcePhi != d.sourcePhi || sourceRadius != d.sourceRadius,
             "st", pair(pair(fileNameTag(sourceTheta), fileNameTag(sourcePhi)), fileNameTag(sourceRadius)));
@@ -1104,7 +1104,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
             std::cerr << "config: unknown normalizationType " << myType << ", kept " << normalizationName(normalization) << std::endl;
         }
     }
-    readEnum(root, "lightKind", lightKind, LIGHT_KIND_COUNT);
+    readEnum(root, "lightKind", lightKind, int(VisibilityLightType::COUNT));
     readCount(root, "areaLightVertexCount", areaLightVertexCount);
     readBool(root, "pencilCoordinates", pencilCoordinates);
     readBool(root, "monteCarlo", monteCarlo);
@@ -1206,7 +1206,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
     /* The view: without it, or without its matrix, the demo keeps its display and resets the camera. Without a camera
 mode, it opens in ortho. */
     hasViewMatrix = false;
-    cameraMode = CAMERA_ORTHO;
+    cameraMode = DemoCamera::ORTHO;
     cameraFov = 45.0;
     walkSpeed = 0.5;
     if (root.contains("view") && root["view"].is_object())
@@ -1242,7 +1242,7 @@ mode, it opens in ortho. */
             display.softShadowSamples = std::max(1, std::min(4096, display.softShadowSamples));
             display.softShadowShading = std::max(0, std::min(1, display.softShadowShading));
         }
-        readEnum(view, "mode", cameraMode, CAMERA_MODE_COUNT);
+        readEnum(view, "mode", cameraMode, DemoCamera::MODE_COUNT);
         readNumber(view, "fov", cameraFov);
         cameraFov = std::max(20.0, std::min(100.0, cameraFov));
         readNumber(view, "walkSpeed", walkSpeed);

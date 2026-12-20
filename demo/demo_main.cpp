@@ -577,13 +577,13 @@ namespace visilibDemo
             visilib::VisibilityLightGeometry light;
             switch (mDemoConfiguration.getLightType())
             {
-            case VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT:
+            case VisibilityLightType::DIRECTIONAL:
                 return visilib::VisibilityLightGeometry::makeDirectional(visilib::VisibilityLightGeometry::getCenter(aSource), aReceiver);
-            case VisibilityExactQueryConfiguration::POINT_LIGHT:
-                light.reset(visilib::VisibilityLightGeometry::POINT, aSource, aReceiver, MathVector3d(0, 0, 0));
+            case VisibilityLightType::POINT:
+                light.reset(VisibilityLightType::POINT, aSource, aReceiver, MathVector3d(0, 0, 0));
                 return light;
             default:
-                light.reset(visilib::VisibilityLightGeometry::AREA, aSource, aReceiver, MathVector3d(0, 0, 0));
+                light.reset(VisibilityLightType::AREA, aSource, aReceiver, MathVector3d(0, 0, 0));
                 return light;
             }
         }
@@ -1289,7 +1289,7 @@ namespace visilibDemo
             };
             const std::vector<MathVector3d> sourcePoints = toPoints(source), receiverPoints = toPoints(receiver);
             // an area light is a polygon; a point or a directional light, its center (one vertex)
-            const bool area = mDemoConfiguration.getLightType() == VisibilityExactQueryConfiguration::AREA_LIGHT;
+            const bool area = mDemoConfiguration.getLightType() == VisibilityLightType::AREA;
             if (sourcePoints.size() < (area ? 3u : 1u) || receiverPoints.size() < 3)
                 return false;
             aLight = makeLight(sourcePoints, receiverPoints);
@@ -2348,14 +2348,14 @@ namespace visilibDemo
                 int light = int(c.lightKind);
                 if (ImGui::Combo("Light type", &light, light_items, IM_ARRAYSIZE(light_items)))
                 {
-                    c.lightKind = DemoConfiguration::LightKind(light);
+                    c.lightKind = VisibilityLightType(light);
                     forceDisplay = true;
                 }
 
                 /* A point or a directional light is a single vertex, which the slider shows without letting it change:
                 the directional light shines from it toward the origin, the library taking as its polygon the receiver
                 projected along its rays (see DemoConfiguration::getSourceVertexCount). */
-                const bool area = c.lightKind == DemoConfiguration::AREA;
+                const bool area = c.lightKind == VisibilityLightType::AREA;
                 const int minimumCount = area ? 2 : 1;
                 int vertexCount = int(c.getSourceVertexCount());
                 ImGui::BeginDisabled(!area);
@@ -2800,7 +2800,7 @@ namespace visilibDemo
             drawn as that one point, as a source of a single vertex would be, rather than as the polygon it
             stands for. The query itself still receives the polygon. */
             std::vector<float> source = v0;
-            if (mDemoConfiguration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT && v0.size() > 3)
+            if (mDemoConfiguration.getLightType() == VisibilityLightType::POINT && v0.size() > 3)
             {
                 const size_t count = v0.size() / 3;
                 source.assign(3, 0.0f);
@@ -2812,7 +2812,7 @@ namespace visilibDemo
             /* The directional light is the polygon the query takes: the receiver drawn (the enlarged one when it is
             on, the ground in the scene mode) projected along the rays onto the light plane (see
             visilib::VisibilityLightGeometry). Its center alone, when there is no receiver. */
-            if (mDemoConfiguration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT && !v0.empty())
+            if (mDemoConfiguration.getLightType() == VisibilityLightType::DIRECTIONAL && !v0.empty())
             {
                 const std::vector<float>& receiver = mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver;
                 std::vector<MathVector3d> lightPoints, receiverPoints;
@@ -3154,7 +3154,7 @@ namespace visilibDemo
                 break;
             case 'l':
                 // the light of the shadow mode: area, point, directional
-                mDemoConfiguration.lightKind = DemoConfiguration::LightKind((int(mDemoConfiguration.lightKind) + 1) % int(DemoConfiguration::LIGHT_KIND_COUNT));
+                mDemoConfiguration.lightKind = VisibilityLightType((int(mDemoConfiguration.lightKind) + 1) % int(VisibilityLightType::COUNT));
                 displaySettings();
                 forceDisplay = true;
                 break;

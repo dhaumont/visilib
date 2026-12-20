@@ -48,12 +48,12 @@ namespace visilib
 
         size_t getVisibleCellCount() const override
         {
-            return mComplex.getCellCount(PluckerPolytope<P>::VISIBLE);
+            return mComplex.getCellCount(VisibilityCellStatus::VISIBLE);
         }
 
         size_t getUndecidedCellCount() const override
         {
-            return mComplex.getCellCount(PluckerPolytope<P>::UNDECIDED);
+            return mComplex.getCellCount(VisibilityCellStatus::UNDECIDED);
         }
 
         bool computeFormFactor(double& aVisiblePercentage, double& anUndecidedPercentage) override
@@ -69,12 +69,12 @@ namespace visilib
             for (size_t i = 0; i < mComplex.getPolytopeCount(); i++)
             {
                 PluckerPolytope<P>* cell = mComplex.getPolytope(i, false);
-                if (cell == nullptr || cell->getCellStatus() == PluckerPolytope<P>::WORKING)
+                if (cell == nullptr || cell->getCellStatus() == VisibilityCellStatus::UNSET)
                 {
                     continue;
                 }
                 const double measure = measureCell(cell);
-                (cell->getCellStatus() == PluckerPolytope<P>::VISIBLE ? visible : undecided) += measure;
+                (cell->getCellStatus() == VisibilityCellStatus::VISIBLE ? visible : undecided) += measure;
             }
             aVisiblePercentage = 100.0 * visible / mLineMeasure.getTotal();
             anUndecidedPercentage = 100.0 * undecided / mLineMeasure.getTotal();
@@ -83,7 +83,7 @@ namespace visilib
 
         /** @brief Prepare the measure of the lines (see VisibilityLineMeasure::init): the cells are measured against it, its
         total is the measure of the initial cell (see setInitialCell).*/
-        void initMeasure(VisibilityLineMeasure::Kind aKind, const GeometryConvexPolygon& aSource, const GeometryConvexPolygon& aReceiver, const MathVector3d& anAxis, size_t aSamples, S aTolerance)
+        void initMeasure(VisibilityLightType aKind, const GeometryConvexPolygon& aSource, const GeometryConvexPolygon& aReceiver, const MathVector3d& anAxis, size_t aSamples, S aTolerance)
         {
             mTolerance = aTolerance;
             mLineMeasure.init(aKind, aSource, aReceiver, anAxis, aSamples);

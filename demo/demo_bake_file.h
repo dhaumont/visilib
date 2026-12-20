@@ -122,12 +122,12 @@ namespace visilibDemo
     - The records, appended: a length prefix, then the patch, the light, the side, the status, the time of the query
       and, for a TREE, a byte of flags (1: a tree, 2: arcs), the tree (VisibilitySplitTree::write) and the arcs (their
       count, then for each its event, containment, receiver normal and polyline). A later record of a side replaces an
-      earlier one (a retry). A file of version 2 has no flags: a TREE record is its tree.
+      earlier one (a retry). Only the current version is read: a file of another one opens as DAMAGED, to be baked again.
     A crash during a write leaves a truncated last record: the reading stops before it, and open cuts it off. */
     class DemoBakeFile
     {
     public:
-        static constexpr uint32_t cVersion = 3;
+        static constexpr uint32_t cVersion = 4;   // 4: VisibilityLightType (the light byte of the trees renumbered)
 
         enum OpenResult
         {
@@ -148,9 +148,9 @@ namespace visilibDemo
         static uint64_t hash(const std::string& someBytes);
 
     private:
-        /* The result of a TREE record of a file of aVersion: its tree and its arcs. */
-        static bool readResult(std::istream& aRecord, uint32_t aVersion, DemoBakeEntry& anEntry);
+        /* The result of a TREE record: its tree and its arcs. */
+        static bool readResult(std::istream& aRecord, DemoBakeEntry& anEntry);
         static void writeHeader(std::ostream& aStream, uint64_t aHash, const DemoBakedScene& aScene);
-        static bool readHeader(std::istream& aStream, uint32_t& aVersion, uint64_t& aHash, std::vector<DemoReceiverPatch>& somePatches, size_t& aTriangleCount, size_t& aLightCount);
+        static bool readHeader(std::istream& aStream, uint64_t& aHash, std::vector<DemoReceiverPatch>& somePatches, size_t& aTriangleCount, size_t& aLightCount);
     };
 }

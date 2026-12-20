@@ -101,9 +101,9 @@ inline VisibilityExactQuery* createExactQuery(GeometryOccluderSet* scene, const 
 {
     switch (configuration.getLightType())
     {
-    case VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT:
+    case VisibilityLightType::DIRECTIONAL:
         return createExactQueryOfFamily<MathPluckerParallel6>(scene, configuration, result);
-    case VisibilityExactQueryConfiguration::POINT_LIGHT:
+    case VisibilityLightType::POINT:
         return createExactQueryOfFamily<MathPluckerPerspective6>(scene, configuration, result);
     default:
         return createExactQueryOfFamily<MathPlucker6>(scene, configuration, result);
@@ -144,7 +144,7 @@ inline VisibilityResult runExactQuery(GeometryOccluderSet* scene, const float* v
     with the point as its light. */
     VisibilityExactQueryConfiguration myConfiguration(configuration);
     float myLightPoint[3] = { 0.0f, 0.0f, 0.0f };
-    if (configuration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT)
+    if (configuration.getLightType() == VisibilityLightType::POINT)
     {
         for (size_t i = 0; i < numVertices0; i++)
         {
@@ -161,7 +161,7 @@ inline VisibilityResult runExactQuery(GeometryOccluderSet* scene, const float* v
         numVertices0 = 1;
         if (numVertices1 < 3)
         {
-            myConfiguration.lightType = VisibilityExactQueryConfiguration::AREA_LIGHT;
+            myConfiguration.lightType = VisibilityLightType::AREA;
             myConfiguration.directionalLight = false;
         }
     }
@@ -334,7 +334,7 @@ inline bool computeShadowReceiverUntraced(GeometryOccluderSet* scene, const floa
     }
     // a point light is its point (see runExactQuery): its center, for the rays through the occluders too
     float myLightPoint[3] = { 0.0f, 0.0f, 0.0f };
-    if (configuration.getLightType() == VisibilityExactQueryConfiguration::POINT_LIGHT && numLightVertices > 1)
+    if (configuration.getLightType() == VisibilityLightType::POINT && numLightVertices > 1)
     {
         for (size_t i = 0; i < numLightVertices; i++)
         {
@@ -347,7 +347,7 @@ inline bool computeShadowReceiverUntraced(GeometryOccluderSet* scene, const floa
         numLightVertices = 1;
     }
     std::vector<float> enlarged;
-    if (!ShadowReceiver::computeEnlargedReceiver(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, configuration.getLightType() == VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT, enlarged,
+    if (!ShadowReceiver::computeEnlargedReceiver(scene, lightVertices, numLightVertices, receiverVertices, numReceiverVertices, configuration.getLightType() == VisibilityLightType::DIRECTIONAL, enlarged,
                                                  configuration.clipOccludersToSources))
     {
         return false;

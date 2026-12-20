@@ -26,6 +26,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <type_traits>
 #include <set>
 #include <unordered_set>
+#include "visibility_cell_status.h"
 #include "math_plucker_6.h"
 #include "math_geometry.h"
 #include "math_combinatorial.h"
@@ -276,21 +277,14 @@ namespace visilib
             mHistoryNode = aNode;
         }
 
-        /** @brief What the query concluded on the cell: WORKING while it searches it (it goes when the search is done with
+        /** @brief What the query concluded on the cell (UNSET, VISIBLE or UNDECIDED): UNSET while it searches it (it goes when the search is done with
         it), VISIBLE or UNDECIDED for a cell kept in the result (see PluckerPolytopeComplex::keepCell).*/
-        enum CellStatus
-        {
-            WORKING,
-            VISIBLE,
-            UNDECIDED
-        };
-
-        CellStatus getCellStatus() const
+        VisibilityCellStatus getCellStatus() const
         {
             return mCellStatus;
         }
 
-        void setCellStatus(CellStatus aStatus)
+        void setCellStatus(VisibilityCellStatus aStatus)
         {
             mCellStatus = aStatus;
         }
@@ -424,7 +418,7 @@ namespace visilib
         unsigned long long mCachedRepresentativeVersion = 0;
 
         int mHistoryNode = -1;                                           /** < @brief The node of the cell in the split tree (see getHistoryNode)*/
-        CellStatus mCellStatus = WORKING;                                /** < @brief See getCellStatus*/
+        VisibilityCellStatus mCellStatus = VisibilityCellStatus::UNSET;                              /** < @brief See getCellStatus*/
         int mComplexIndex = -1;                                          /** < @brief See getComplexIndex*/
         std::vector<KeptFacet> mKeptFacets;                              /** < @brief See getKeptFacets*/
         bool mHasKeptFacets = false;                                     /** < @brief See getKeptFacets*/

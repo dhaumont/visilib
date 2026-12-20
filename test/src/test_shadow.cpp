@@ -113,7 +113,7 @@ namespace
         config.solverType = aSolver;
         if (aPencil)
         {
-            config.lightType = VisibilityExactQueryConfiguration::POINT_LIGHT;
+            config.lightType = VisibilityLightType::POINT;
         }
 
         HelperVisualDebugger debugger;
@@ -666,7 +666,7 @@ namespace
         VisibilityExactQueryConfiguration config;
         config.precision = aPrecision;
         // the case files of this check are lit by a directional light
-        config.lightType = VisibilityExactQueryConfiguration::DIRECTIONAL_LIGHT;
+        config.lightType = VisibilityLightType::DIRECTIONAL;
         config.silhouetteOptimization = c.silhouetteOptimisation;
         HelperVisualDebugger debugger;
         debugger.getTimeout().setMaximumDuration(60.0);

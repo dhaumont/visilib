@@ -246,10 +246,10 @@ namespace visilibDemo
             return;
         switch (mLight.getKind())
         {
-        case VisibilityLightGeometry::POINT:
+        case VisibilityLightType::POINT:
             add(mLight.getPoint() - x, 1.0);
             return;
-        case VisibilityLightGeometry::DIRECTIONAL:
+        case VisibilityLightType::DIRECTIONAL:
         {
             // the ray through x back to the plane of the light (anUnoccluded > 0: x is past it)
             const MathVector3d ray = mLight.getRayToLightPlane(x);
@@ -257,7 +257,7 @@ namespace visilibDemo
                 add(ray, 1.0);
             return;
         }
-        case VisibilityLightGeometry::AREA:
+        case VisibilityLightType::AREA:
             break;
         default:
             return;
@@ -367,11 +367,11 @@ namespace visilibDemo
     {
         switch (mLight.getKind())
         {
-        case VisibilityLightGeometry::AREA:
+        case VisibilityLightType::AREA:
             return getFrontFormFactor(x, n, mLight.getSource());
-        case VisibilityLightGeometry::POINT:
+        case VisibilityLightType::POINT:
             return (mLight.getPoint() - x).dot(n) > 0.0 ? mLight.getUnoccluded(x, n) : 0.0;
-        case VisibilityLightGeometry::DIRECTIONAL:
+        case VisibilityLightType::DIRECTIONAL:
             return mLight.getAxis().dot(n) < 0.0 ? mLight.getUnoccluded(x, n) : 0.0;
         default:
             return 0.0;
@@ -385,7 +385,7 @@ namespace visilibDemo
         aVisited += fragments.visited;
         const double unoccluded = getUnoccluded(x, n);
         double visible = 0.0, undecided = 0.0;
-        if (aTree.getKind() == VisibilityLightGeometry::AREA)
+        if (aTree.getKind() == VisibilityLightType::AREA)
         {
             for (const std::vector<MathVector3d>& fragment : fragments.visible)
                 visible += getFrontFormFactor(x, n, fragment);

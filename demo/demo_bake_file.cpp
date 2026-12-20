@@ -175,17 +175,16 @@ namespace visilibDemo
         }
     }
 
-    bool DemoBakeFile::readHeader(std::istream& aStream, uint32_t& aVersion, uint64_t& aHash, std::vector<DemoReceiverPatch>& somePatches, size_t& aTriangleCount, size_t& aLightCount)
+    bool DemoBakeFile::readHeader(std::istream& aStream, uint64_t& aHash, std::vector<DemoReceiverPatch>& somePatches, size_t& aTriangleCount, size_t& aLightCount)
     {
         char magic[4] = { 0, 0, 0, 0 };
         uint32_t version = 0, lights = 0, triangles = 0, patches = 0;
         if (!aStream.read(magic, 4) || std::string(magic, 4) != std::string(cMagic, 4) || !HelperBinaryStream::read(aStream, version)
-            || (version != cVersion && version != 2) || !HelperBinaryStream::read(aStream, aHash) || !HelperBinaryStream::read(aStream, lights)
+            || version != cVersion || !HelperBinaryStream::read(aStream, aHash) || !HelperBinaryStream::read(aStream, lights)
             || !HelperBinaryStream::read(aStream, triangles) || !HelperBinaryStream::read(aStream, patches))
         {
             return false;
         }
-        aVersion = version;
         aTriangleCount = triangles;
         aLightCount = lights;
         somePatches.clear();
@@ -216,11 +215,10 @@ namespace visilibDemo
         return true;
     }
 
-    bool DemoBakeFile::readResult(std::istream& aRecord, uint32_t aVersion, DemoBakeEntry& anEntry)
+    bool DemoBakeFile::readResult(std::istream& aRecord, DemoBakeEntry& anEntry)
     {
-        // version 2: the tree alone
-        uint8_t flags = 1;
-        if (aVersion >= 3 && !HelperBinaryStream::read(aRecord, flags))
+        uint8_t flags = 0;
+        if (!HelperBinaryStream::read(aRecord, flags))
             return false;
         if ((flags & 1) != 0)
         {
@@ -275,8 +273,7 @@ namespace visilibDemo
         uint64_t hash = 0;
         std::vector<DemoReceiverPatch> patches;
         size_t triangles = 0, lights = 0;
-        uint32_t version = 0;
-        if (!readHeader(input, version, hash, patches, triangles, lights))
+        if (!readHeader(input, hash, patches, triangles, lights))
         {
             aMessage = "not a bake file of this version: " + aPath;
             return DAMAGED;
@@ -315,7 +312,7 @@ namespace visilibDemo
                 break;
             }
             entry.status = DemoBakeStatus(status);
-            if (entry.status == DemoBakeStatus::TREE && !readResult(record, version, entry))
+            if (entry.status == DemoBakeStatus::TREE && !readResult(record, entry))
                 break;
             aScene.setEntry(light, patch, side, entry);
             good = input.tellg();
@@ -330,26 +327,6 @@ namespace visilibDemo
         else
         {
             aMessage = "bake resumed, " + std::to_string(records) + " records";
-        }
-        if (version != cVersion)
-        {
-            /* A file of an older version: written again in this one, its records with it, so that the records the bake
-            appends next are read as the header says. */
-            std::ofstream output(aPath, std::ios::binary | std::ios::trunc);
-            writeHeader(output, aHash, aScene);
-            output.close();
-            for (size_t l = 0; l < aScene.getLightCount(); l++)
-                for (size_t p = 0; p < aScene.getPatches().size(); p++)
-                    for (size_t side = 0; side < DemoBakedScene::SIDE_COUNT; side++)
-                    {
-                        const DemoBakeEntry entry = aScene.getEntry(l, p, side);
-                        if (entry.status != DemoBakeStatus::PENDING && !append(aPath, p, l, side, entry))
-                        {
-                            aMessage = "cannot write the bake file " + aPath;
-                            return DAMAGED;
-                        }
-                    }
-            aMessage += ", converted to version " + std::to_string(cVersion);
         }
         return RESUMED;
     }

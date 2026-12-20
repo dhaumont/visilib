@@ -71,6 +71,8 @@ set(VisibilitySrc
     visibility_aperture_finder.h
     visibility_exact_query.h
 	visibility_ray.h
+    visibility_light_type.h
+    visibility_cell_status.h
     )
 
 set(SilhouetteSrc

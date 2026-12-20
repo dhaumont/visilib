@@ -370,14 +370,14 @@ namespace visilib
             }
         }
 
-        static const char* getName(VisibilityExactQueryConfiguration::LightType aType)
+        static const char* getName(VisibilityLightType aType)
         {
             typedef VisibilityExactQueryConfiguration C;
             switch (aType)
             {
-            case C::AREA_LIGHT: return "AREA_LIGHT";
-            case C::DIRECTIONAL_LIGHT: return "DIRECTIONAL_LIGHT";
-            case C::POINT_LIGHT: return "POINT_LIGHT";
+            case VisibilityLightType::AREA: return "AREA_LIGHT";
+            case VisibilityLightType::DIRECTIONAL: return "DIRECTIONAL_LIGHT";
+            case VisibilityLightType::POINT: return "POINT_LIGHT";
             default: return "UNKNOWN";
             }
         }
