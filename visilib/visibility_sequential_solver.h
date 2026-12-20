@@ -325,9 +325,10 @@ namespace visilib
             {
                 continue;
             }
-            MathVector3f centroid((v0.x + v1.x + v2.x) / 3.0f, (v0.y + v1.y + v2.y) / 3.0f, (v0.z + v1.z + v2.z) / 3.0f);
-            MathVector3d testPoint = convert<MathVector3d>(MathVector3f(centroid.x + normal.x, centroid.y + normal.y, centroid.z + normal.z));
-            MathVector3d testOrigin = convert<MathVector3d>(MathVector3f(centroid.x - normal.x, centroid.y - normal.y, centroid.z - normal.z));
+            MathVector3f centroid = v0 + v1 + v2;
+            centroid /= 3.0f;
+            MathVector3d testPoint = convert<MathVector3d>(centroid + normal);
+            MathVector3d testOrigin = convert<MathVector3d>(centroid - normal);
             P testLine = MathGeometry::createEdgeFromPoints<P>(testOrigin, testPoint);
             /* A line across the face, read only by its sign against the planes of the face: it is scaled like the
             hyperplanes, by a positive factor, whatever the chart. */

@@ -73,13 +73,13 @@ namespace visilib
                 MathVector2d u(getRandom(),getRandom());
                 MathVector3d b = MathGeometry::uniformSampleTriangle(u);
 
-                MathVector3d myResult(b.x * v[0          ].x , b.x * v[0          ].y, b.x * v[0         ].z );
+                MathVector3d myResult = v[0] * b.x;
                 if (vertexCount > 0)
                 {
-                    myResult += MathVector3d(b.y * v[triangle+1].x , b.y * v[triangle+1].y, b.y * v[triangle+1].z );
+                    myResult += v[triangle + 1] * b.y;
                     if (vertexCount > 1)
                     {
-                        myResult += MathVector3d(b.z * v[triangle+2].x , b.z * v[triangle+2].y, b.z * v[triangle+2].z );
+                        myResult += v[triangle + 2] * b.z;
                     }
                 }
                 return myResult;

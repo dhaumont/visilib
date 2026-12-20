@@ -393,7 +393,7 @@ namespace visilib
                 const MathVector3f& a = aFace.getVertex(0);
                 const MathVector3f& b = aFace.getVertex(i);
                 const MathVector3f& c = aFace.getVertex(i + 1);
-                sum += MathVector3d::cross(MathVector3d(b.x - a.x, b.y - a.y, b.z - a.z), MathVector3d(c.x - a.x, c.y - a.y, c.z - a.z));
+                sum += MathVector3d::cross(convert<MathVector3d>(b - a), convert<MathVector3d>(c - a));
             }
             return 0.5 * sum.getNorm();
         }

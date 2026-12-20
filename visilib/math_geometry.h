@@ -2056,7 +2056,9 @@ namespace visilib
 
         S mu = 2 * p / ( q+ MathArithmetic<S>::getSqrt(q*q-4*p*p));
 
-        return P((a.x - mu * b.x), (a.y - mu * b.y), (a.z - mu * b.z), (b.x - mu * a.x), (b.y - mu * a.y), (b.z - mu * a.z));
+        const MathVector3_<S> direction = a - b * mu;
+        const MathVector3_<S> location = b - a * mu;
+        return P(direction.x, direction.y, direction.z, location.x, location.y, location.z);
     }
 
     /** @brief Return the closest Plucker point on the Plucker quadric

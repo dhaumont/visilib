@@ -54,13 +54,11 @@ namespace
     void lookAt(const double anEye[3], const double aCenter[3], double anOut[16])
     {
         // the gluLookAt matrix, up +z
-        double f[3] = { aCenter[0] - anEye[0], aCenter[1] - anEye[1], aCenter[2] - anEye[2] };
-        const double lf = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
-        for (double& v : f) v /= lf;
-        double s[3] = { f[1], -f[0], 0.0 };   // f x (0, 0, 1)
-        const double ls = std::sqrt(s[0] * s[0] + s[1] * s[1]);
-        for (double& v : s) v /= ls;
-        const double u[3] = { s[1] * f[2] - s[2] * f[1], s[2] * f[0] - s[0] * f[2], s[0] * f[1] - s[1] * f[0] };
+        MathVector3d f = MathVector3d(aCenter) - MathVector3d(anEye);
+        f /= f.getNorm();
+        MathVector3d s(f.y, -f.x, 0.0);   // f x (0, 0, 1)
+        s /= s.getNorm();
+        const MathVector3d u = MathVector3d::cross(s, f);
         DemoCamera::identity(anOut);
         for (int k = 0; k < 3; k++)
         {
@@ -69,7 +67,7 @@ namespace
             anOut[k * 4 + 2] = -f[k];
         }
         for (int r = 0; r < 3; r++)
-            anOut[12 + r] = -(anOut[r] * anEye[0] + anOut[4 + r] * anEye[1] + anOut[8 + r] * anEye[2]);
+            anOut[12 + r] = -MathVector3d(anOut[r], anOut[4 + r], anOut[8 + r]).dot(MathVector3d(anEye));
     }
 
     /* The perspective orbit against the orthographic one on the plane z = 0 of eye space: the view (800 x 600) and

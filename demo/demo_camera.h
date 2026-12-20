@@ -25,6 +25,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <algorithm>
 #include <limits>
 
+#include "math_vector_3.h"
+
 namespace visilib
 {
     /** @brief The math of the demo's cameras, free of OpenGL: the projections of the three modes and the conversions
@@ -233,7 +235,7 @@ namespace visilib
             double f[3], r[3];
             getWalkForward(aYaw, aPitch, f);
             getWalkRight(aYaw, r);
-            const double u[3] = { r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0] };
+            const MathVector3d u = MathVector3d::cross(MathVector3d(r), MathVector3d(f));
             identity(anOut);
             for (int k = 0; k < 3; k++)
             {
@@ -242,7 +244,7 @@ namespace visilib
                 anOut[k * 4 + 2] = -f[k];
             }
             for (int row = 0; row < 3; row++)
-                anOut[12 + row] = -(anOut[row] * anEye[0] + anOut[4 + row] * anEye[1] + anOut[8 + row] * anEye[2]);
+                anOut[12 + row] = -MathVector3d(anOut[row], anOut[4 + row], anOut[8 + row]).dot(MathVector3d(anEye));
         }
 
         /** @brief The walk eye of a modelview: the world point at (0, 0, aDistance) of its eye space (the orbit eye
@@ -258,7 +260,7 @@ namespace visilib
             double p[4], d[4];
             transform(inverse, eye, p);
             transform(inverse, back, d);
-            const double length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            const double length = MathVector3d(d).getNorm();
             if (!(length > 0.0) || p[3] == 0.0)
                 return false;
             for (int k = 0; k < 3; k++)

@@ -245,7 +245,7 @@ namespace visilib
             {
                 box.grow(boxes[order[i]]);
                 const Box& b = boxes[order[i]];
-                centers.grow(MathVector3f((b.lower.x + b.upper.x) * 0.5f, (b.lower.y + b.upper.y) * 0.5f, (b.lower.z + b.upper.z) * 0.5f));
+                centers.grow((b.lower + b.upper) * 0.5f);
             }
             mNodes[index].box = box;
             if (end - begin <= cLeafSize)

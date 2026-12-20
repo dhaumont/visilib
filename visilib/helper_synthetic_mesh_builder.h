@@ -178,12 +178,12 @@ namespace visilib
         auto isLong = [&vertices, limit2](int a, int b)
         {
             const MathVector3f d = vertices[size_t(b)] - vertices[size_t(a)];
-            return double(d.x) * d.x + double(d.y) * d.y + double(d.z) * d.z > limit2;
+            return convert<MathVector3d>(d).getSquaredNorm() > limit2;
         };
         auto length2 = [&vertices](int a, int b)
         {
             const MathVector3f d = vertices[size_t(b)] - vertices[size_t(a)];
-            return double(d.x) * d.x + double(d.y) * d.y + double(d.z) * d.z;
+            return convert<MathVector3d>(d).getSquaredNorm();
         };
 
         const int cMaximumPasses = 32;

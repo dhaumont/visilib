@@ -397,7 +397,7 @@ namespace visilibDemo
             return 0.0;
         double nearest = std::numeric_limits<double>::infinity();
         for (const MathVector3d& v : aPatch.polygon)
-            nearest = std::min(nearest, aJob.depth[0] * v.x + aJob.depth[1] * v.y + aJob.depth[2] * v.z + aJob.depth[3]);
+            nearest = std::min(nearest, MathVector3d(aJob.depth.data()).dot(v) + aJob.depth[3]);
         return std::max(0.0, nearest);
     }
 
@@ -410,7 +410,7 @@ namespace visilibDemo
             bool behind = true;
             for (const MathVector3d& v : aPatch.polygon)
             {
-                if (plane[0] * v.x + plane[1] * v.y + plane[2] * v.z + plane[3] >= 0.0)
+                if (MathVector3d(plane.data()).dot(v) + plane[3] >= 0.0)
                 {
                     behind = false;
                     break;

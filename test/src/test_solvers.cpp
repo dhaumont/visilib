@@ -829,14 +829,14 @@ bool DegenerateSceneGeometryTest(std::string& errorMessage)
     /* The distance between the line through p and q and the view axis (the x axis). */
     auto distanceToAxis = [](const MathVector3f& p, const MathVector3f& q)
     {
-        const MathVector3d d(q.x - p.x, q.y - p.y, q.z - p.z);
+        const MathVector3d d = convert<MathVector3d>(q - p);
         const MathVector3d n(0.0, d.z, -d.y); // d x (1, 0, 0)
         const double norm = std::sqrt(n.y * n.y + n.z * n.z);
         return norm == 0.0 ? std::sqrt((double)p.y * p.y + (double)p.z * p.z) : std::fabs(p.y * n.y + p.z * n.z) / norm;
     };
     auto length = [](const MathVector3f& p, const MathVector3f& q)
     {
-        return std::sqrt((double)(q.x - p.x) * (q.x - p.x) + (double)(q.y - p.y) * (q.y - p.y) + (double)(q.z - p.z) * (q.z - p.z));
+        return convert<MathVector3d>(q - p).getNorm();
     };
 
     const char* const scenes[] = {
