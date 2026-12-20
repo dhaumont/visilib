@@ -18,6 +18,7 @@ You should have received a copy of the GNU General Public License
 along with Visilib. If not, see <http://www.gnu.org/licenses/>
 */
 
+#include <chrono>
 #include <string>
 #include <iostream>
 #include <sstream>
@@ -423,4 +424,121 @@ bool DirectionalVisibilityTest(std::string& )
 
     std::cout << "DirectionalVisibilityTest SUCCESS" << std::endl;
     return true;
+}
+
+namespace
+{
+    /* One query of the agreement test: the scene and the polygons of VisibilityTest, in one arithmetic. Its answer,
+    whether its time budget ran out, and its duration.*/
+    struct AgreementOutcome
+    {
+        VisibilityResult answer = UNKNOWN;
+        bool timedOut = false;
+        double seconds = 0.0;
+    };
+
+    AgreementOutcome runAgreementQuery(const DemoConfiguration& configuration, VisibilityExactQueryConfiguration::PrecisionType precision)
+    {
+        std::vector<float> v0, v1;
+        DemoHelper::generatePolygon(v0, configuration.vertexCount0, configuration.scaling0, configuration.phi0 - 3.14519f, configuration.globalScaling);
+        DemoHelper::generatePolygon(v1, configuration.vertexCount1, configuration.scaling1, configuration.phi1, configuration.globalScaling);
+
+        VisibilityExactQueryConfiguration config;
+        config.silhouetteOptimization = true;
+        config.normalization = configuration.normalization;
+        config.precision = precision;
+        config.detectApertureOnly = false;
+
+        auto meshContainer = DemoHelper::loadOccluders("slot_off_axis_01", configuration.globalScaling);
+        GeometryOccluderSet* occluderSet = DemoHelper::createOccluderSet(meshContainer);
+
+        HelperVisualDebugger debugger;
+        debugger.getTimeout().setMaximumDuration(queryBudgetSeconds());
+        debugger.setDisplayStatistics(false);
+
+        AgreementOutcome outcome;
+        const auto start = std::chrono::steady_clock::now();
+        outcome.answer = visilib::areVisible(occluderSet, &v0[0], v0.size() / 3, &v1[0], v1.size() / 3, config, &debugger);
+        outcome.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        outcome.timedOut = debugger.getTimeout().isOver();
+        return outcome;
+    }
+}
+
+/* The lazy floats (LAZY_GMP_FLOAT, LAZY_MPFR) answer as their eager float (GMP_FLOAT, MPFR): a subset of the
+configurations of VisibilityTest, each run in both. A pair where either query ran out of time is skipped (its answer is
+the budget's, not the arithmetic's). The durations and the share of the decisions taken by each stage of the lazy
+values are printed: the speed-up is the point of the lazy floats. */
+bool LazyFloatAgreementTest(std::string&)
+{
+    std::vector<std::pair<VisibilityExactQueryConfiguration::PrecisionType, VisibilityExactQueryConfiguration::PrecisionType>> pairs;
+#if defined(ENABLE_GMP)
+    pairs.push_back({ VisibilityExactQueryConfiguration::GMP_FLOAT, VisibilityExactQueryConfiguration::LAZY_GMP_FLOAT });
+#endif
+#ifdef ENABLE_MPFR
+    pairs.push_back({ VisibilityExactQueryConfiguration::MPFR, VisibilityExactQueryConfiguration::LAZY_MPFR });
+#endif
+    const char* names[] = { "VISIBLE", "HIDDEN", "UNKNOWN", "FAILURE" };
+    bool result = true;
+    for (const auto& pair : pairs)
+    {
+        size_t agreed = 0, skipped = 0, count = 0;
+        double eagerSeconds = 0.0, lazySeconds = 0.0;
+#if defined(ENABLE_GMP)
+        const MathLazyStatistics before = getMathLazyStatistics();
+#endif
+        for (float globalScaling : { 0.1f, 1.0f, 5.0f })
+        {
+            for (size_t v0 : { 1, 3, 7 })
+            {
+                for (size_t v1 : { 1, 3, 7 })
+                {
+                    for (NormalizationType normalization : { HYPERSPHERE_NORMALIZATION, NO_NORMALIZATION, CHART_NORMALIZATION })
+                    {
+                        DemoConfiguration configuration;
+                        configuration.globalScaling = globalScaling;
+                        configuration.phi0 = configuration.phi1 = 0.0f;
+                        configuration.vertexCount0 = v0;
+                        configuration.vertexCount1 = v1;
+                        configuration.normalization = normalization;
+                        configuration.scaling0 = 0.14;
+                        configuration.scaling1 = 0.14;
+
+                        const AgreementOutcome eager = runAgreementQuery(configuration, pair.first);
+                        const AgreementOutcome lazy = runAgreementQuery(configuration, pair.second);
+                        count++;
+                        if (eager.timedOut || lazy.timedOut)
+                        {
+                            skipped++;
+                            continue;
+                        }
+                        eagerSeconds += eager.seconds;
+                        lazySeconds += lazy.seconds;
+                        if (eager.answer == lazy.answer)
+                        {
+                            agreed++;
+                        }
+                        else
+                        {
+                            std::cout << "LazyFloatAgreementTest: " << DemoHelper::precisionTag(pair.second) << " answered " << names[int(lazy.answer)]
+                                      << ", " << DemoHelper::precisionTag(pair.first) << " " << names[int(eager.answer)]
+                                      << " (scaling " << globalScaling << ", v0 " << v0 << ", v1 " << v1 << ", normalization " << int(normalization) << ")" << std::endl;
+                            result = false;
+                        }
+                    }
+                }
+            }
+        }
+        std::cout << "LazyFloatAgreementTest: " << DemoHelper::precisionTag(pair.second) << " agrees with " << DemoHelper::precisionTag(pair.first)
+                  << " on " << agreed << " of " << count - skipped << " configurations (" << skipped << " skipped: time budget); "
+                  << eagerSeconds << " s eager, " << lazySeconds << " s lazy" << std::endl;
+#if defined(ENABLE_GMP)
+        const MathLazyStatistics& now = getMathLazyStatistics();
+        std::cout << "  lazy decisions: " << now.doubleDecisions - before.doubleDecisions << " double, "
+                  << now.intervalDecisions - before.intervalDecisions << " MPFI, "
+                  << now.exactDecisions - before.exactDecisions << " float; "
+                  << now.exactEvaluations - before.exactEvaluations << " float evaluations" << std::endl;
+#endif
+    }
+    return result;
 }

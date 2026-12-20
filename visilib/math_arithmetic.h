@@ -422,6 +422,71 @@ namespace visilib
         return v.to_double();
     }
 #endif
+#if defined(ENABLE_GMP)
+    /* The lazy GMP float: the values of GMP float, decided by intervals first (see MathLazy). Its tolerance is a leaf
+    holding that of the GMP float, compared as eagerly.*/
+    template <> inline int MathArithmetic<MathLazyGmpFloat>::validDecimalsCount() { return MathArithmetic<MathGmpFloat>::validDecimalsCount(); }
+    template<> inline MathLazyGmpFloat MathArithmetic<MathLazyGmpFloat>::Tolerance()
+    {
+        return MathLazyGmpFloat(MathArithmetic<MathGmpFloat>::Tolerance());
+    }
+    template <> inline int MathArithmetic<MathLazyGmpFloat>::bitsCount()
+    {
+        return MathArithmetic<MathGmpFloat>::bitsCount();
+    }
+    template<>
+    inline MathLazyGmpFloat MathArithmetic<MathLazyGmpFloat>::getAbs(MathLazyGmpFloat s)
+    {
+        return s.abs();
+    }
+    template<>
+    inline MathLazyGmpFloat MathArithmetic<MathLazyGmpFloat>::getSqrt(MathLazyGmpFloat s)
+    {
+        return s.sqrt();
+    }
+    template<>
+    inline bool MathArithmetic<MathLazyGmpFloat>::isFinite(MathLazyGmpFloat s)
+    {
+        return s.isfinite();
+    }
+    template<>
+    inline double MathArithmetic<MathLazyGmpFloat>::to_double(const MathLazyGmpFloat& v)
+    {
+        return v.to_double();
+    }
+#endif
+#ifdef ENABLE_MPFR
+    /* The lazy MPFR float: the values of MPFR, decided by intervals first (see MathLazy).*/
+    template <> inline int MathArithmetic<MathLazyMpfr>::validDecimalsCount() { return MathArithmetic<MathMpfr>::validDecimalsCount(); }
+    template<> inline MathLazyMpfr MathArithmetic<MathLazyMpfr>::Tolerance()
+    {
+        return MathLazyMpfr(MathArithmetic<MathMpfr>::Tolerance());
+    }
+    template <> inline int MathArithmetic<MathLazyMpfr>::bitsCount()
+    {
+        return MathArithmetic<MathMpfr>::bitsCount();
+    }
+    template<>
+    inline MathLazyMpfr MathArithmetic<MathLazyMpfr>::getAbs(MathLazyMpfr s)
+    {
+        return s.abs();
+    }
+    template<>
+    inline MathLazyMpfr MathArithmetic<MathLazyMpfr>::getSqrt(MathLazyMpfr s)
+    {
+        return s.sqrt();
+    }
+    template<>
+    inline bool MathArithmetic<MathLazyMpfr>::isFinite(MathLazyMpfr s)
+    {
+        return s.isfinite();
+    }
+    template<>
+    inline double MathArithmetic<MathLazyMpfr>::to_double(const MathLazyMpfr& v)
+    {
+        return v.to_double();
+    }
+#endif
     template<class S>
     inline S MathArithmetic<S>::getRandom()
     {

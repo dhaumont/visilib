@@ -298,8 +298,19 @@ fixed in d1d6314, which was another loss of arcs the rejection exposed).
 
 - `math_arithmetic.h`: tolerances per scalar type (`MathArithmetic<S>::Tolerance()`), float/double/LEDA real/GMP
   float/GMP rational/MPFR.
-- `math_lazy_rational.h`: GMP rational values decided by double intervals, then MPFI, then exact (a DAG of
-  expressions, pruned once exact).
+- `math_lazy.h` (`MathLazy<Traits>`): values decided by double intervals, then MPFI, then the underlying arithmetic (a
+  DAG of expressions, pruned once that value is computed). Three instances, each a precision type:
+  - `MathLazyRational` (`LAZY_RATIONAL`, `math_lazy_rational.h` includes it): GMP rational, exact, so the answers are
+    those of `GMP_RATIONAL` and a pruned node's intervals are tightened around its value;
+  - `MathLazyGmpFloat` (`LAZY_GMP_FLOAT`) and `MathLazyMpfr` (`LAZY_MPFR`): the fallback replays the same operations
+    at the default precision (`configureArithmeticPrecision`), so the value is bit for bit the eager float; they keep
+    the float's tolerance, are not exact (`MathIsExact` false, no SoS) and take a square root (a `SQRT` node). An
+    interval decision gives the sign of the real value, the eager float that of its rounded value: they can differ
+    only when the rounding error exceeds the distance to the threshold while the double interval excludes it — not
+    seen in practice, not a theorem. A pruned float node keeps its double interval (it encloses the real value, not
+    the float). `MathLazyGmpFloatTest`/`MathLazyMpfrTest` check bit-for-bit agreement on random DAGs;
+    `LazyFloatAgreementTest` compares the answers on VisibilityTest configurations (not in the VisibilityTest matrix).
+  - One thread-local `MathLazyStatistics` for all three feeds the `LAZY_*_COUNT` collectors.
 - `math_integer_predicates.h`: occluders and sources snapped to an integer grid; exact predicates on 128-bit integers
   between input lines.
 - `math_sos.h`: Simulation of Simplicity (Edelsbrunner–Mücke) for the CSG in exact arithmetic: each hyperplane gets a
@@ -489,8 +500,8 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   receivers first (the longest queries, so that none starts last on its own). A move of the camera does not reorder a bake that runs: stop and Bake
   again. The records are written one at a time, in any order (each holds its patch, light and side). Stop drops the queries in progress. The occluders are the whole scene in one prepared set
   (`DemoSceneBaker::createOccluders`, made at the start of the run, shared and only read by the workers; the clip is
-  in each query's face table), each query its own result; the library keeps no shared state but the lazy-rational
-  statistics (thread_local);
+  in each query's face table), each query its own result; the library keeps no shared state but the lazy
+  statistics (thread_local) and the default precision of the GMP and MPFR floats;
   LEDA is built without `LEDA_MULTI_THREAD`, so its precision bakes on one thread. Directional light: one direction
   for all the receivers (light center → origin), each query projecting its own patch onto the light plane; a side
   facing away from the rays or grazed by them, or a patch behind the light plane, is UNLIT (`isUnlit`,

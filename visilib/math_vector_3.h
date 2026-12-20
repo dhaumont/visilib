@@ -195,6 +195,32 @@ namespace visilib
         return MathVector3_<MathLazyRational>(f.x, f.y, f.z);
     }
 #endif
+#if defined(ENABLE_GMP)
+    template<>
+    inline MathVector3d convert(const MathVector3_<MathLazyGmpFloat>& f)
+    {
+        return MathVector3d(f.x.to_double(), f.y.to_double(), f.z.to_double());
+    }
+
+    template<>
+    inline MathVector3_<MathLazyGmpFloat> convert(const MathVector3d& f)
+    {
+        return MathVector3_<MathLazyGmpFloat>(f.x, f.y, f.z);
+    }
+#endif
+#if defined(ENABLE_MPFR)
+    template<>
+    inline MathVector3d convert(const MathVector3_<MathLazyMpfr>& f)
+    {
+        return MathVector3d(f.x.to_double(), f.y.to_double(), f.z.to_double());
+    }
+
+    template<>
+    inline MathVector3_<MathLazyMpfr> convert(const MathVector3d& f)
+    {
+        return MathVector3_<MathLazyMpfr>(f.x, f.y, f.z);
+    }
+#endif
 
 
 #if ENABLE_MPFR

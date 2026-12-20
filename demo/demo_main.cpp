@@ -2635,6 +2635,10 @@ namespace visilibDemo
 #endif
 #if defined(ENABLE_GMP)
                 , "LAZY_RATIONAL"
+                , "LAZY_GMP_FLOAT"
+#endif
+#ifdef ENABLE_MPFR
+                , "LAZY_MPFR"
 #endif
             };
             int precisionType = c.precisionType;

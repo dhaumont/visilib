@@ -1677,6 +1677,200 @@ bool MathLazyRationalTest(std::string&)
 	return true;
 }
 
+#if defined(ENABLE_GMP)
+/* The comparison of two values of a float arithmetic: -1, 0 or +1.*/
+static int compareFloat(const MathGmpFloat& a, const MathGmpFloat& b)
+{
+	const int c = mpf_cmp(a.v, b.v);
+	return c < 0 ? -1 : (c > 0 ? 1 : 0);
+}
+#ifdef ENABLE_MPFR
+static int compareFloat(const MathMpfr& a, const MathMpfr& b)
+{
+	const int c = mpfr_cmp(a.v, b.v);
+	return c < 0 ? -1 : (c > 0 ? 1 : 0);
+}
+#endif
+
+/* A lazy float (MathLazyGmpFloat, MathLazyMpfr): the values of the float F, decided by intervals first. At the precision
+of the queries (MathArithmetic<F>::bitsCount):
+- random expressions (+ - * / and negation, magnitudes from 1e-200 to 1e200, cancellations), built in parallel in F and
+  in GMP rational: the double and MPFI intervals contain the real value (the rational one), every comparison agrees
+  with the eager float one, and the value of the arithmetic is bit for bit the eager float;
+- the exact zeros and the cancellations beyond the precision fall through to the float values, as eagerly;
+- a square root: its intervals contain the eager value, which it is bit for bit;
+- a deep chain gets its float value, which prunes its expression, and its intervals still contain the real value;
+- the tolerance is a leaf holding that of F. */
+template<class L, class F>
+static bool checkLazyFloat(const char* aName)
+{
+#define LAZY_CHECK(condition) if (!(condition)) { std::cout << "Error in line " << __LINE__ << " (" << aName << "): " #condition << std::endl; return false; }
+	typedef MathGmpRational Q;
+	const auto previousPrecision = F::get_default_precision();
+	F::set_default_precision(MathArithmetic<F>::bitsCount());
+
+	auto compareToDouble = [](const Q& q, double d)
+	{
+		if (std::isinf(d)) return d > 0 ? -1 : 1;
+		mpq_t t;
+		mpq_init(t);
+		mpq_set_d(t, d);
+		const int c = mpq_cmp(q.v, t);
+		mpq_clear(t);
+		return c < 0 ? -1 : (c > 0 ? 1 : 0);
+	};
+	// the intervals of x contain the real value q
+	auto encloses = [&](const L& x, const Q& q)
+	{
+		if (compareToDouble(q, x.lower()) < 0 || compareToDouble(q, x.upper()) > 0) return false;
+#ifdef ENABLE_MPFI
+		mpfi_t interval;
+		mpfi_init2(interval, L::cIntervalPrecision);
+		x.getInterval(interval);
+		const bool inside = mpfi_is_inside_q(q.v, interval) != 0;
+		mpfi_clear(interval);
+#else
+		const bool inside = true; // no MPFI stage
+#endif
+		return inside;
+	};
+
+	{//random expressions: the real value enclosed, the comparisons and the values those of the eager float
+		srand(13);
+		// a leaf: a double (exact in F and in Q) of a magnitude from 1e-200 to 1e200, or a small integer
+		auto leaf = [](L& x, F& f, Q& q)
+		{
+			double d = 0.0;
+			if (rand() % 4 == 0)
+			{
+				d = double(rand() % 5 - 2);
+			}
+			else
+			{
+				d = (rand() / (double)RAND_MAX - 0.5) * std::pow(10.0, rand() % 401 - 200);
+			}
+			x = L(d);
+			f = F(d);
+			q = Q(d);
+		};
+		size_t checked = 0;
+		size_t floatDecided = 0;
+		for (int trial = 0; trial < 300; trial++)
+		{
+			L x;
+			F f;
+			Q q;
+			leaf(x, f, q);
+			for (int step = 0; step < 12; step++)
+			{
+				L y;
+				F g;
+				Q r;
+				leaf(y, g, r);
+				switch (rand() % 6)
+				{
+				case 0: x = x + y; f = f + g; q = q + r; break;
+				case 1: x = x - y; f = f - g; q = q - r; break;
+				case 2: x = x * y; f = f * g; q = q * r; break;
+				case 3: if (mpq_sgn(r.v) != 0) { x = x / y; f = f / g; q = q / r; } break;
+				case 4: { L c = x + y; F h = f + g; Q s = q + r; x = c - y; f = h - g; q = s - r; } break; // a cancellation
+				default: x = -x; f = -f; q = -q; break;
+				}
+				LAZY_CHECK(encloses(x, q));
+				// a comparison with a fresh value, against the eager float one
+				L z;
+				F h;
+				Q s;
+				leaf(z, h, s);
+				const size_t before = L::getStatistics().exactDecisions;
+				LAZY_CHECK(L::compare(x, z) == compareFloat(f, h));
+				floatDecided += L::getStatistics().exactDecisions - before;
+				LAZY_CHECK(x.sign() == compareFloat(f, F(0.0)));
+				checked++;
+			}
+			LAZY_CHECK(compareFloat(x.exact(), f) == 0);
+			LAZY_CHECK(encloses(x, q)); // a pruned float node keeps enclosing the real value
+		}
+		LAZY_CHECK(checked == 300 * 12);
+		LAZY_CHECK(floatDecided < checked); // most decisions are taken by the intervals
+	}
+
+	{//exact zeros and cancellations beyond the precision: decided by the float values, as eagerly
+		const L a(0.1), b(1e200), c(-2.0 / 7.0);
+		const F af(0.1), bf(1e200), cf(-2.0 / 7.0);
+		const size_t before = L::getStatistics().exactDecisions;
+		const L w = a * b * c - c * (b * a);
+		const F wf = af * bf * cf - cf * (bf * af);
+		LAZY_CHECK(w.sign() == compareFloat(wf, F(0.0)));
+		// 1e200 + 1e-200 - 1e200: the float loses 1e-200, the real value keeps it
+		const L lost = (b + L(1e-200)) - b;
+		const F lostf = (bf + F(1e-200)) - bf;
+		LAZY_CHECK(lost.sign() == compareFloat(lostf, F(0.0)));
+		LAZY_CHECK(compareFloat(lost.exact(), lostf) == 0);
+		LAZY_CHECK(L::getStatistics().exactDecisions >= before + 2);
+	}
+
+	{//a square root: enclosing the eager value, which it is bit for bit
+		const L two(2.0);
+		const L root = two.sqrt();
+		const F rootf = F(2.0).sqrt();
+		LAZY_CHECK(root.lower() <= std::sqrt(2.0) && root.upper() >= std::sqrt(2.0) && root.upper() - root.lower() < 1e-15);
+		LAZY_CHECK(root > L(1.414) && root < L(1.415));
+		const L square = root * root - two; // a tie in the reals, not in the floats
+		const F squaref = rootf * rootf - F(2.0);
+		LAZY_CHECK(square.sign() == compareFloat(squaref, F(0.0)));
+		LAZY_CHECK(compareFloat(root.exact(), rootf) == 0);
+		LAZY_CHECK(compareFloat(MathArithmetic<L>::getSqrt(L(9.0)).exact(), F(3.0)) == 0);
+	}
+
+	{//a deep chain: its float value is the eager one, computing it prunes the expression
+		L x(1.0 / 3.0);
+		F f(1.0 / 3.0);
+		Q q(1.0 / 3.0);
+		for (int i = 0; i < 2000; i++)
+		{
+			x = x * L(0.75) + L(0.2);
+			f = f * F(0.75) + F(0.2);
+			q = q * Q(0.75) + Q(0.2);
+		}
+		LAZY_CHECK(x.hasOperands());
+		LAZY_CHECK(encloses(x, q));
+		LAZY_CHECK(compareFloat(x.exact(), f) == 0);
+		LAZY_CHECK(!x.hasOperands());
+		LAZY_CHECK(encloses(x, q));
+	}
+
+	{//the tolerance: a leaf holding that of F
+		const L tolerance = MathArithmetic<L>::Tolerance();
+		LAZY_CHECK(compareFloat(tolerance.exact(), MathArithmetic<F>::Tolerance()) == 0);
+		LAZY_CHECK(tolerance > L(0.0) && tolerance < L(1e-190));
+		LAZY_CHECK(MathArithmetic<L>::bitsCount() == MathArithmetic<F>::bitsCount());
+	}
+
+	F::set_default_precision(previousPrecision);
+#undef LAZY_CHECK
+	return true;
+}
+#endif
+
+bool MathLazyGmpFloatTest(std::string&)
+{
+#if defined(ENABLE_GMP)
+	return checkLazyFloat<MathLazyGmpFloat, MathGmpFloat>("lazy GMP float");
+#else
+	return true;
+#endif
+}
+
+bool MathLazyMpfrTest(std::string&)
+{
+#if defined(ENABLE_GMP) && defined(ENABLE_MPFR)
+	return checkLazyFloat<MathLazyMpfr, MathMpfr>("lazy MPFR");
+#else
+	return true;
+#endif
+}
+
 /* The built-in occluder orderings of the sequential solver (see VisibilityOccluderOrdering), on three occluders placed by
 hand in a beam along x, from a light at x = -1 to a receiver at x = 1:
 - A on the axis, far from the light, small;
@@ -2054,6 +2248,9 @@ bool MathPluckerPerspectiveTest(std::string& )
 #if defined(ENABLE_GMP)
     if (!checkPerspectiveAlgebra<MathPluckerPerspective6<MathLazyRational>, MathLazyRational>(false))
         return false;
+    MathGmpFloat::set_default_precision(MathArithmetic<MathGmpFloat>::bitsCount());
+    if (!checkPerspectiveAlgebra<MathPluckerPerspective6<MathLazyGmpFloat>, MathLazyGmpFloat>(false))
+        return false;
 #endif
 #ifdef ENABLE_LEDA
     if (!checkPerspectiveAlgebra<MathPluckerPerspective6<MathLedaReal>, MathLedaReal>(false))
@@ -2062,6 +2259,8 @@ bool MathPluckerPerspectiveTest(std::string& )
 #ifdef ENABLE_MPFR
     MathMpfr::set_default_precision(MathArithmetic<MathMpfr>::bitsCount());
     if (!checkPerspectiveAlgebra<MathPluckerPerspective6<MathMpfr>, MathMpfr>(false))
+        return false;
+    if (!checkPerspectiveAlgebra<MathPluckerPerspective6<MathLazyMpfr>, MathLazyMpfr>(false))
         return false;
 #endif
 

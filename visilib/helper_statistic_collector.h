@@ -98,8 +98,9 @@ namespace visilib
         SOS_TANGENCY_COUNT,
         HYPERPLANE_MERGED_COUNT,
         COLLAPSED_EDGE_MERGED_COUNT,
-        /** @brief The lazy exact rational (LAZY_RATIONAL): the comparisons decided by the double intervals, by the MPFI
-        intervals and by the exact values, and the nodes whose exact value has been computed (see MathLazyRational).*/
+        /** @brief The lazy arithmetics (LAZY_RATIONAL, LAZY_GMP_FLOAT, LAZY_MPFR): the comparisons decided by the double
+        intervals, by the MPFI intervals and by the values of the arithmetic, and the nodes whose value has been computed
+        (see MathLazy).*/
         LAZY_DOUBLE_DECISION_COUNT,
         LAZY_INTERVAL_DECISION_COUNT,
         LAZY_EXACT_DECISION_COUNT,

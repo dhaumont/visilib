@@ -1306,11 +1306,17 @@ const std::string DemoConfiguration::toStr(VisibilityExactQueryConfiguration::Pr
     case VisibilityExactQueryConfiguration::LAZY_RATIONAL:
         stream << "LAZY_RATIONAL; tol = " << MathArithmetic<MathLazyRational>::Tolerance();
         break;
+    case VisibilityExactQueryConfiguration::LAZY_GMP_FLOAT:
+        stream << "LAZY_GMP_FLOAT " << MathArithmetic<MathLazyGmpFloat>::bitsCount() << " bits; tol = " << MathArithmetic<MathLazyGmpFloat>::Tolerance();
+        break;
 
 #endif
 #ifdef ENABLE_MPFR
     case VisibilityExactQueryConfiguration::MPFR:
         stream << "MPFR " << MathArithmetic<MathMpfr>::bitsCount() << " bits; tol = " << MathArithmetic<MathMpfr>::Tolerance();
+        break;
+    case VisibilityExactQueryConfiguration::LAZY_MPFR:
+        stream << "LAZY_MPFR " << MathArithmetic<MathLazyMpfr>::bitsCount() << " bits; tol = " << MathArithmetic<MathLazyMpfr>::Tolerance();
         break;
 
 #endif
@@ -1376,6 +1382,8 @@ std::string DemoHelper::precisionTag(VisibilityExactQueryConfiguration::Precisio
     const std::string name = tolowerCopy(DemoConfiguration::toStr(precision));
 
     if (name.find("leda") != std::string::npos) return "LEDA";
+    if (name.find("lazy_gmp_float") != std::string::npos) return "LAZYF";
+    if (name.find("lazy_mpfr") != std::string::npos) return "LAZYM";
     if (name.find("lazy") != std::string::npos) return "LAZYQ";
     if (name.find("rational") != std::string::npos) return "GMPQ";
     if (name.find("gmp") != std::string::npos) return "GMPF";

@@ -77,11 +77,18 @@ inline VisibilityExactQuery* createExactQueryOfFamily(GeometryOccluderSet* scene
 #if defined(ENABLE_GMP)
     case VisibilityExactQueryConfiguration::LAZY_RATIONAL:
         return new VisibilityExactQuery_<Family<MathLazyRational>, MathLazyRational>(scene, configuration, getComputationTolerance<MathLazyRational>(configuration), result);
+    case VisibilityExactQueryConfiguration::LAZY_GMP_FLOAT:
+        // the precision of the GMP floats the lazy values compute when the intervals do not decide
+        configureArithmeticPrecision<MathGmpFloat>();
+        return new VisibilityExactQuery_<Family<MathLazyGmpFloat>, MathLazyGmpFloat>(scene, configuration, getComputationTolerance<MathLazyGmpFloat>(configuration), result);
 #endif
 #ifdef ENABLE_MPFR
     case VisibilityExactQueryConfiguration::MPFR:
         configureArithmeticPrecision<MathMpfr>();
         return new VisibilityExactQuery_<Family<MathMpfr>, MathMpfr>(scene, configuration, getComputationTolerance<MathMpfr>(configuration), result);
+    case VisibilityExactQueryConfiguration::LAZY_MPFR:
+        configureArithmeticPrecision<MathMpfr>();
+        return new VisibilityExactQuery_<Family<MathLazyMpfr>, MathLazyMpfr>(scene, configuration, getComputationTolerance<MathLazyMpfr>(configuration), result);
 #endif
     case VisibilityExactQueryConfiguration::DOUBLE:
         return new VisibilityExactQuery_<Family<double>, double>(scene, configuration, getComputationTolerance<double>(configuration), result);

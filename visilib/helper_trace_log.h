@@ -354,6 +354,10 @@ namespace visilib
 #endif
 #if defined(ENABLE_GMP)
             case C::LAZY_RATIONAL: return "LAZY_RATIONAL";
+            case C::LAZY_GMP_FLOAT: return "LAZY_GMP_FLOAT";
+#endif
+#ifdef ENABLE_MPFR
+            case C::LAZY_MPFR: return "LAZY_MPFR";
 #endif
             default: return "UNKNOWN";
             }

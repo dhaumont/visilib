@@ -59,6 +59,10 @@ namespace visilib
 #endif
 #if defined(ENABLE_GMP)
             , LAZY_RATIONAL /**< @brief The values of GMP_RATIONAL, decided by double (and, when built with MPFI, multiprecision) intervals before the exact rationals (see MathLazyRational) */
+            , LAZY_GMP_FLOAT /**< @brief The values of GMP_FLOAT, decided by double (and, when built with MPFI, multiprecision) intervals before the GMP floats (see MathLazy) */
+#endif
+#ifdef ENABLE_MPFR
+            , LAZY_MPFR     /**< @brief The values of MPFR, decided by double (and, when built with MPFI, multiprecision) intervals before the MPFR floats (see MathLazy) */
 #endif
             , PRECISION_COUNT
         };
@@ -200,7 +204,7 @@ namespace visilib
         PrecisionType precision;                      /**< @brief Arithmetic model precision t*/
         bool detectApertureOnly;                      /**< @brief Stop the query as soon as a visible line has been found (off by default; always off for computeShadowDiscontinuities)*/
         bool useEmbree;
-        double tolerance;                                 /**< @brief The tolerance of the predicates (-1: the default of the arithmetic); ignored by the exact arithmetics (GMP_RATIONAL, LAZY_RATIONAL), whose tolerance is 0*/
+        double tolerance;                                 /**< @brief The tolerance of the predicates (-1: the default of the arithmetic); ignored by the exact arithmetics (GMP_RATIONAL, LAZY_RATIONAL), whose tolerance is 0; the lazy floats (LAZY_GMP_FLOAT, LAZY_MPFR) keep that of their float*/
         SolverType solverType;                            /**< @brief The solver of computeShadowDiscontinuities: the aperture finder or the sequential solver (Monte Carlo traces no arc: the aperture finder runs in its place). areVisible always runs the aperture finder, or Monte Carlo*/
         double minimumNormalizedApertureSize;
         double confidenceValue;
@@ -221,7 +225,7 @@ namespace visilib
         bool computeVisibilityMeasure;                    /**< @brief Deprecated, see postProcessing (FORM_FACTOR). Measure the share of the lines from the source to the receiver left visible, in percent: the measure of all of them less that of each cell found hidden (see VisibilityLineMeasure), given to the debugger as the query runs. Exact solvers without early stop only; a segment light has none*/
         size_t visibilityMeasureSamples;                  /**< @brief The points of the quadrature of the visibility measure (two polygons only)*/
         bool integerPredicates;                           /**< @brief Snap the occluders and the query polygons to an integer grid (MathIntegerGrid), so that the predicates between the input lines are exact: the geometry moves by at most half a step of the grid, about 2^-24 of the size of the scene*/
-        bool simulationOfSimplicity;                      /**< @brief With an exact arithmetic (GMP_RATIONAL, LAZY_RATIONAL), decide the predicates of the CSG exactly and break their ties by Simulation of Simplicity (see MathSoS); off, the exact arithmetic still compares with the tolerance. Ignored by the other precisions and by a directional light*/
+        bool simulationOfSimplicity;                      /**< @brief With an exact arithmetic (GMP_RATIONAL, LAZY_RATIONAL), decide the predicates of the CSG exactly and break their ties by Simulation of Simplicity (see MathSoS); off, the exact arithmetic still compares with the tolerance. Ignored by the other precisions (the lazy floats LAZY_GMP_FLOAT and LAZY_MPFR included: they are not exact) and by a directional light*/
         OccluderOrderingType occluderOrdering;            /**< @brief Both exact solvers: the order the occluders and their faces are subtracted in by the sequential solver, and the order the aperture finder tries their edges in (see VisibilityOccluderOrdering)*/
         unsigned int orderingSeed;                        /**< @brief The seed of RANDOM_ORDERING, and of the sample rays of RAY_SAMPLING_ORDERING*/
         size_t orderingRayCount;                          /**< @brief RAY_SAMPLING_ORDERING: the sample rays cast before the query (the lines through the two polygons, drawn as Monte Carlo draws them)*/

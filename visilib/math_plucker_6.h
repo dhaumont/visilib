@@ -444,6 +444,44 @@ namespace visilib
         return MathPlucker6<MathLazyRational>(a.x, a.y, a.z, b.x, b.y, b.z);
     }
 #endif
+#if defined(ENABLE_GMP)
+    template<>
+    inline MathPlucker6d convert(const MathPlucker6<MathLazyGmpFloat>& f)
+    {
+        const MathVector3_<MathLazyGmpFloat>& a = f.getDirection();
+        const MathVector3_<MathLazyGmpFloat>& b = f.getLocation();
+
+        return MathPlucker6d(a.x.to_double(), a.y.to_double(), a.z.to_double(), b.x.to_double(), b.y.to_double(), b.z.to_double());
+    }
+
+    template<>
+    inline MathPlucker6<MathLazyGmpFloat> convert(const MathPlucker6d& f)
+    {
+        const MathVector3d& a = f.getDirection();
+        const MathVector3d& b = f.getLocation();
+
+        return MathPlucker6<MathLazyGmpFloat>(a.x, a.y, a.z, b.x, b.y, b.z);
+    }
+#endif
+#if defined(ENABLE_MPFR)
+    template<>
+    inline MathPlucker6d convert(const MathPlucker6<MathLazyMpfr>& f)
+    {
+        const MathVector3_<MathLazyMpfr>& a = f.getDirection();
+        const MathVector3_<MathLazyMpfr>& b = f.getLocation();
+
+        return MathPlucker6d(a.x.to_double(), a.y.to_double(), a.z.to_double(), b.x.to_double(), b.y.to_double(), b.z.to_double());
+    }
+
+    template<>
+    inline MathPlucker6<MathLazyMpfr> convert(const MathPlucker6d& f)
+    {
+        const MathVector3d& a = f.getDirection();
+        const MathVector3d& b = f.getLocation();
+
+        return MathPlucker6<MathLazyMpfr>(a.x, a.y, a.z, b.x, b.y, b.z);
+    }
+#endif
 
 #if ENABLE_MPFR
     template<>
