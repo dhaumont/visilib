@@ -23,6 +23,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <string>
 #include <vector>
 
+#include "math_vector_3.h"
+
 namespace visilib
 {
     class HelperTriangleMeshContainer;
@@ -46,5 +48,22 @@ namespace visilibDemo
         /* The stems of the generated scenes, and of the imported models. */
         static std::vector<std::string> generatedStems();
         static std::vector<std::string> importedStems();
+
+        /* A portal scene of Teller's antipenumbra paper (previous_work/antipenumbra.pdf, figures 3 and 4): a sequence
+        of convex portals, each a hole in a wall, the walls slices of one box. The first contour of the data is the
+        light: it is moved onto the demo's default light (phi0 = eta0 = 0, globalScaling 1, size 0.1: centered on
+        (-1, 0, 0) in the plane x = -1, circumradius 0.1) and left out of the scene. */
+        struct PortalScene
+        {
+            std::vector<visilib::MathVector3d> light;                   /**< The first contour, moved onto the demo light. */
+            std::vector<std::vector<visilib::MathVector3d>> holes;      /**< The portals, in their order away from the light. */
+            std::vector<std::vector<visilib::MathVector3d>> walls;      /**< The wall of each portal, a convex polygon. */
+            std::vector<std::vector<visilib::MathVector3d>> triangles;  /**< The triangles of each wall, three vertices each. */
+        };
+
+        /* The portal scene of a generated stem (antipenumbra_dc2, antipenumbra_good4); false, with the reason, for
+        another stem or when a check of the construction fails (a hole outside its wall, triangles not covering the
+        wall less the hole). */
+        static bool buildPortalScene(const std::string& aStem, PortalScene& aScene, std::string& aReason);
     };
 }

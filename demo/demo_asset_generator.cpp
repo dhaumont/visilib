@@ -19,7 +19,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 */
 #define _USE_MATH_DEFINES
 #include <math.h>
+#include <algorithm>
 #include <cmath>
+#include <iostream>
 #include <cstdlib>
 #include <fstream>
 #include <vector>
@@ -83,7 +85,9 @@ namespace
         DEGENERATE_COPLANAR_CHECKERBOARD,
         DEGENERATE_LIGHT_ON_EDGE_LINE,
         DEGENERATE_HOMOTHETIC_CUBES,
-        DEGENERATE_EXACT_REGULUS
+        DEGENERATE_EXACT_REGULUS,
+        ANTIPENUMBRA_DC2,
+        ANTIPENUMBRA_GOOD4
     };
 
     struct GeneratedScene
@@ -129,7 +133,9 @@ namespace
         { DEGENERATE_COPLANAR_CHECKERBOARD, "DEGENERATE_COPLANAR_CHECKERBOARD" },
         { DEGENERATE_LIGHT_ON_EDGE_LINE, "DEGENERATE_LIGHT_ON_EDGE_LINE" },
         { DEGENERATE_HOMOTHETIC_CUBES, "DEGENERATE_HOMOTHETIC_CUBES" },
-        { DEGENERATE_EXACT_REGULUS, "DEGENERATE_EXACT_REGULUS" }
+        { DEGENERATE_EXACT_REGULUS, "DEGENERATE_EXACT_REGULUS" },
+        { ANTIPENUMBRA_DC2, "ANTIPENUMBRA_DC2" },
+        { ANTIPENUMBRA_GOOD4, "ANTIPENUMBRA_GOOD4" }
     };
 
     /* The models of the data folder, read as they stand and brought to the unit box: only a description is written
@@ -286,6 +292,345 @@ namespace
 
     /* The geometry of a scene, in the x layout of the test cases. rescale is set for the scenes brought to the unit
     box, which the writer bakes into the file. */
+    /* The portal sequences of figure 4 of Teller's antipenumbra paper, as the files dc2.contours and good.4contours
+    of the original PLUCKER_TELLER/data (1995) give them: per contour, its vertices. The first contour is the light. */
+    const std::vector<std::vector<MathVector3d>> cContoursDc2 =
+    {
+        { { 1.05504656, -2.03527236, 1.00000000 }, { 0.02837551, 1.45591688, 1.00000000 },
+          { -0.00919616, 1.44899547, 1.00000024 }, { 1.00633442, -2.02716088, 1.00000024 } },
+        { { -0.01027381, -1.63731635, -0.02746487 }, { 0.04828739, -1.63317060, -0.02663541 },
+          { 0.12250987, 1.05519891, 0.51104331 }, { 0.09019324, 1.07540262, 0.51508403 } },
+        { { -1.29075682, -1.14649427, -1.24960542 }, { -1.28034890, -1.19806623, -1.27158284 },
+          { 0.50488985, -0.02607495, -0.82311296 }, { 0.47063923, 0.01985263, -0.80291009 } },
+        { { 2.00238585, -1.56095707, -2.22911978 }, { 1.99860215, -1.29936171, -2.12736011 },
+          { -3.63823462, 0.03262061, -2.58984017 }, { -3.54271698, -0.35755730, -2.72592735 } }
+    };
+
+    const std::vector<std::vector<MathVector3d>> cContoursGood4 =
+    {
+        { { 0.7951145172, 0.6573766470, -0.0688693523 }, { 1.0000000000, -0.0000000596, -0.5000000000 },
+          { 0.0000000373, 0.0000000186, -0.0000000112 } },
+        { { 0.3180451095, 0.5222053528, 0.6229434013 }, { 0.6008433104, 0.7241749763, 0.8636590242 },
+          { 1.0056433678, 0.4489159584, 0.9667419195 }, { 1.0665657520, 0.0520786643, 0.8301813006 } },
+        { { 0.9367171526, 1.0367627144, 2.0500226021 }, { 0.9367171526, 0.3063630760, 1.6848226786 },
+          { 0.2063175738, 0.3063631356, 2.0500226021 } },
+        { { 1.1742382050, 1.0735719204, 2.3760938644 }, { 1.4721390009, 0.4819895029, 2.5229351521 },
+          { 0.9655906558, 0.0510017872, 2.9917039871 }, { 0.0801762342, 0.3296759725, 3.2950749397 },
+          { 0.0843142942, 0.9479457140, 2.9838705063 } }
+    };
+
+    typedef std::vector<MathVector3d> Polygon3d;
+
+    MathVector3d centroidOf(const Polygon3d& aPolygon)
+    {
+        MathVector3d sum = MathVector3d::Zero();
+        for (const MathVector3d& v : aPolygon)
+            sum += v;
+        return sum * (1.0 / (double)aPolygon.size());
+    }
+
+    /* Newell's normal, unit length: the data's contours are planar to about 1e-7 only. */
+    MathVector3d normalOf(const Polygon3d& aPolygon)
+    {
+        MathVector3d normal = MathVector3d::Zero();
+        for (size_t i = 0; i < aPolygon.size(); i++)
+            normal += MathVector3d::cross(aPolygon[i], aPolygon[(i + 1) % aPolygon.size()]);
+        normal.normalize();
+        return normal;
+    }
+
+    double areaOf(const Polygon3d& aPolygon, const MathVector3d& aNormal)
+    {
+        MathVector3d sum = MathVector3d::Zero();
+        for (size_t i = 0; i < aPolygon.size(); i++)
+            sum += MathVector3d::cross(aPolygon[i], aPolygon[(i + 1) % aPolygon.size()]);
+        return 0.5 * std::fabs(sum.dot(aNormal));
+    }
+
+    /* Sutherland-Hodgman: the part of aPolygon where aNormal.p + aD >= 0. */
+    Polygon3d clipPolygon(const Polygon3d& aPolygon, const MathVector3d& aNormal, double aD)
+    {
+        Polygon3d result;
+        for (size_t i = 0; i < aPolygon.size(); i++)
+        {
+            const MathVector3d& a = aPolygon[i];
+            const MathVector3d& b = aPolygon[(i + 1) % aPolygon.size()];
+            const double da = aNormal.dot(a) + aD;
+            const double db = aNormal.dot(b) + aD;
+            if (da >= 0)
+                result.push_back(a);
+            if ((da >= 0) != (db >= 0))
+                result.push_back(a + (b - a) * (da / (da - db)));
+        }
+        return result;
+    }
+
+    /* The similarity moving aContours so that the first lands on the demo's default light: its centroid on
+    (-1, 0, 0), its normal on +x (toward the other contours), its circumradius 0.1, its first vertex in the xy
+    plane at y > 0. */
+    std::vector<Polygon3d> moveOntoDemoLight(const std::vector<Polygon3d>& aContours)
+    {
+        const Polygon3d& light = aContours[0];
+        const MathVector3d center = centroidOf(light);
+        MathVector3d normal = normalOf(light);
+        MathVector3d others = MathVector3d::Zero();
+        for (size_t i = 1; i < aContours.size(); i++)
+            others += centroidOf(aContours[i]);
+        if ((others * (1.0 / (double)(aContours.size() - 1)) - center).dot(normal) < 0)
+            normal = normal * -1.0;
+        double radius = 0;
+        for (const MathVector3d& v : light)
+            radius = std::max(radius, (v - center).getNorm());
+        const double scale = 0.1 / radius;
+        MathVector3d u = light[0] - center;
+        u = u - normal * u.dot(normal);
+        u.normalize();
+        const MathVector3d w = MathVector3d::cross(normal, u);
+
+        std::vector<Polygon3d> result;
+        for (const Polygon3d& contour : aContours)
+        {
+            Polygon3d moved;
+            for (const MathVector3d& v : contour)
+            {
+                const MathVector3d d = v - center;
+                moved.push_back(MathVector3d(d.dot(normal) * scale - 1.0, d.dot(u) * scale, d.dot(w) * scale));
+            }
+            result.push_back(moved);
+        }
+        return result;
+    }
+
+    /* The ring between a convex wall and the convex hole inside it, coplanar, as triangles facing aNormal. A bridge
+    from a wall vertex to a hole vertex it sees turns the ring into one simple polygon (the wall counterclockwise about
+    aNormal, the hole clockwise), cut into triangles by ear clipping. False when no bridge or no ear is found. */
+    bool triangulateRing(const Polygon3d& aWall, const Polygon3d& aHole, const MathVector3d& aNormal,
+        std::vector<MathVector3d>& aTriangles)
+    {
+        auto turn = [&](const MathVector3d& a, const MathVector3d& b, const MathVector3d& c)
+        {
+            return MathVector3d::cross(b - a, c - a).dot(aNormal);
+        };
+        auto oriented = [&](Polygon3d aLoop, bool aCounterclockwise)
+        {
+            MathVector3d sum = MathVector3d::Zero();
+            for (size_t i = 0; i < aLoop.size(); i++)
+                sum += MathVector3d::cross(aLoop[i], aLoop[(i + 1) % aLoop.size()]);
+            if ((sum.dot(aNormal) > 0) != aCounterclockwise)
+                std::reverse(aLoop.begin(), aLoop.end());
+            return aLoop;
+        };
+        const Polygon3d wall = oriented(aWall, true);
+        const Polygon3d hole = oriented(aHole, false);
+
+        /* The bridge: the first wall vertex and the nearest hole vertex whose segment to it crosses no hole edge. */
+        auto crosses = [&](const MathVector3d& p, const MathVector3d& q, const MathVector3d& a, const MathVector3d& b)
+        {
+            return turn(p, q, a) * turn(p, q, b) < 0 && turn(a, b, p) * turn(a, b, q) < 0;
+        };
+        size_t bridge = hole.size();
+        double nearest = 0;
+        for (size_t k = 0; k < hole.size(); k++)
+        {
+            bool seen = true;
+            for (size_t e = 0; e < hole.size() && seen; e++)
+                seen = !crosses(wall[0], hole[k], hole[e], hole[(e + 1) % hole.size()]);
+            const double distance = (hole[k] - wall[0]).getNorm();
+            if (seen && (bridge == hole.size() || distance < nearest))
+            {
+                bridge = k;
+                nearest = distance;
+            }
+        }
+        if (bridge == hole.size())
+            return false;
+
+        Polygon3d polygon = wall;
+        polygon.push_back(wall[0]);
+        for (size_t k = 0; k <= hole.size(); k++)
+            polygon.push_back(hole[(bridge + k) % hole.size()]);
+
+        /* Ear clipping: a convex corner with no other vertex of the polygon inside its triangle. */
+        std::vector<size_t> remaining(polygon.size());
+        for (size_t i = 0; i < polygon.size(); i++)
+            remaining[i] = i;
+        while (remaining.size() > 3)
+        {
+            bool clipped = false;
+            for (size_t i = 0; i < remaining.size() && !clipped; i++)
+            {
+                const MathVector3d& a = polygon[remaining[(i + remaining.size() - 1) % remaining.size()]];
+                const MathVector3d& b = polygon[remaining[i]];
+                const MathVector3d& c = polygon[remaining[(i + 1) % remaining.size()]];
+                if (turn(a, b, c) <= 0)
+                    continue;
+                bool empty = true;
+                for (size_t k = 0; k < remaining.size() && empty; k++)
+                {
+                    const MathVector3d& p = polygon[remaining[k]];
+                    if (p == a || p == b || p == c)
+                        continue;
+                    empty = !(turn(a, b, p) >= 0 && turn(b, c, p) >= 0 && turn(c, a, p) >= 0);
+                }
+                if (!empty)
+                    continue;
+                aTriangles.push_back(a);
+                aTriangles.push_back(b);
+                aTriangles.push_back(c);
+                remaining.erase(remaining.begin() + i);
+                clipped = true;
+            }
+            if (!clipped)
+                return false;
+        }
+        const MathVector3d& a = polygon[remaining[0]];
+        const MathVector3d& b = polygon[remaining[1]];
+        const MathVector3d& c = polygon[remaining[2]];
+        if (turn(a, b, c) <= 0)
+            return false;
+        aTriangles.push_back(a);
+        aTriangles.push_back(b);
+        aTriangles.push_back(c);
+        return true;
+    }
+
+    /* The portal scene of a contour sequence: see DemoAssetGenerator::buildPortalScene. */
+    bool buildPortalSceneFrom(const std::vector<Polygon3d>& aContours, DemoAssetGenerator::PortalScene& aScene,
+        std::string& aReason)
+    {
+        const std::vector<Polygon3d> contours = moveOntoDemoLight(aContours);
+        aScene = DemoAssetGenerator::PortalScene();
+        aScene.light = contours[0];
+
+        /* Each portal projected onto its plane (Newell's normal through its centroid), the normal turned away from
+        the light, toward +x. */
+        std::vector<MathVector3d> normals;
+        std::vector<double> offsets;
+        for (size_t i = 0; i < contours.size(); i++)
+        {
+            MathVector3d normal = normalOf(contours[i]);
+            if (normal.x < 0)
+                normal = normal * -1.0;
+            const MathVector3d center = centroidOf(contours[i]);
+            normals.push_back(normal);
+            offsets.push_back(-normal.dot(center));
+            if (i == 0)
+                continue;
+            Polygon3d hole;
+            for (const MathVector3d& v : contours[i])
+                hole.push_back(v - normal * (v - center).dot(normal));
+            aScene.holes.push_back(hole);
+        }
+
+        /* The box: from the light's plane x = -1 to a quarter of the sequence's length past its last vertex in x;
+        in y and z, the bounding box of the light and the portals widened by half about its center. */
+        MathVector3d low = contours[0][0], high = contours[0][0];
+        for (const Polygon3d& contour : contours)
+        {
+            for (const MathVector3d& v : contour)
+            {
+                low = MathVector3d(std::min(low.x, v.x), std::min(low.y, v.y), std::min(low.z, v.z));
+                high = MathVector3d(std::max(high.x, v.x), std::max(high.y, v.y), std::max(high.z, v.z));
+            }
+        }
+        const MathVector3d middle = (low + high) * 0.5;
+        const MathVector3d half = (high - low) * 0.75;
+        low = MathVector3d(-1.0, middle.y - half.y, middle.z - half.z);
+        high = MathVector3d(high.x + 0.25 * (high.x + 1.0), middle.y + half.y, middle.z + half.z);
+        const double extent = (high - low).getNorm();
+
+        /* The wall of a portal: its plane cut by the box, then by the planes of the portals before and after it, so
+        that the walls bound a sequence of cells as in figure 3 and do not cross (tilted portals would). */
+        for (size_t i = 1; i < contours.size(); i++)
+        {
+            const MathVector3d& normal = normals[i];
+            const Polygon3d& hole = aScene.holes[i - 1];
+            const MathVector3d center = centroidOf(hole);
+            MathVector3d a = MathVector3d::cross(normal, std::fabs(normal.z) < 0.9 ? MathVector3d::Z() : MathVector3d::X());
+            a.normalize();
+            const MathVector3d b = MathVector3d::cross(normal, a);
+            Polygon3d wall = { center + (a * -1.0 + b * -1.0) * extent, center + (a - b) * extent,
+                center + (a + b) * extent, center + (b - a) * extent };
+            for (int k = 0; k < 3; k++)
+            {
+                const MathVector3d axis(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0);
+                wall = clipPolygon(wall, axis, -low[k]);
+                wall = clipPolygon(wall, axis * -1.0, high[k]);
+            }
+            if (i > 1)
+                wall = clipPolygon(wall, normals[i - 1], offsets[i - 1]);
+            if (i + 1 < contours.size())
+                wall = clipPolygon(wall, normals[i + 1] * -1.0, -offsets[i + 1]);
+            const std::string name = "portal " + std::to_string(i);
+            if (wall.size() < 3)
+            {
+                aReason = name + ": its wall is empty";
+                return false;
+            }
+
+            /* The hole strictly inside the wall: on the inner side of each of its edges. */
+            const double winding = MathVector3d::cross(wall[1] - wall[0], wall[2] - wall[0]).dot(normal) > 0 ? 1.0 : -1.0;
+            for (size_t e = 0; e < wall.size(); e++)
+            {
+                const MathVector3d edge = wall[(e + 1) % wall.size()] - wall[e];
+                for (const MathVector3d& v : hole)
+                {
+                    if (MathVector3d::cross(edge, v - wall[e]).dot(normal) * winding <= 0)
+                    {
+                        aReason = name + ": the hole leaves its wall";
+                        return false;
+                    }
+                }
+            }
+
+            std::vector<MathVector3d> triangles;
+            if (!triangulateRing(wall, hole, normal * -1.0, triangles))
+            {
+                aReason = name + ": the ring between the wall and the hole could not be triangulated";
+                return false;
+            }
+            double area = 0;
+            for (size_t t = 0; t < triangles.size(); t += 3)
+                area += 0.5 * MathVector3d::cross(triangles[t + 1] - triangles[t], triangles[t + 2] - triangles[t]).getNorm();
+            const double expected = areaOf(wall, normal) - areaOf(hole, normal);
+            if (std::fabs(area - expected) > 1e-9 * areaOf(wall, normal))
+            {
+                aReason = name + ": the triangles cover " + std::to_string(area) + " instead of " + std::to_string(expected);
+                return false;
+            }
+            aScene.walls.push_back(wall);
+            aScene.triangles.push_back(triangles);
+        }
+        return true;
+    }
+
+    /* The walls of a portal scene, one mesh each. */
+    void addPortalWalls(HelperTriangleMeshContainer* aContainer, const std::vector<Polygon3d>& aContours)
+    {
+        DemoAssetGenerator::PortalScene scene;
+        std::string reason;
+        if (!buildPortalSceneFrom(aContours, scene, reason))
+        {
+            std::cerr << "portal scene: " << reason << std::endl;
+            return;
+        }
+        for (const std::vector<MathVector3d>& triangles : scene.triangles)
+        {
+            std::vector<MathVector3f> vertices;
+            std::vector<int> indices;
+            /* The triangles share the vertices of the wall and the hole. */
+            for (const MathVector3d& v : triangles)
+            {
+                const MathVector3f vertex((float)v.x, (float)v.y, (float)v.z);
+                const auto found = std::find(vertices.begin(), vertices.end(), vertex);
+                indices.push_back((int)(found - vertices.begin()));
+                if (found == vertices.end())
+                    vertices.push_back(vertex);
+            }
+            aContainer->add(new HelperTriangleMesh(vertices, indices));
+        }
+    }
+
     void generateScene(Scene aScene, HelperTriangleMeshContainer* myMeshContainer, bool& rescale)
     {
         rescale = false;
@@ -869,6 +1214,15 @@ namespace
 
             rescale = false;
         }break;
+
+        case ANTIPENUMBRA_DC2:
+        case ANTIPENUMBRA_GOOD4:
+        {
+            /* The portal sequences of figure 4 of Teller's antipenumbra paper, the portals holes in walls slicing a
+            box as in figure 3, the light (the first contour) left out and moved onto the demo's default light. */
+            addPortalWalls(myMeshContainer, aScene == ANTIPENUMBRA_DC2 ? cContoursDc2 : cContoursGood4);
+            rescale = false;
+        }break;
         }
     }
 
@@ -896,6 +1250,16 @@ std::vector<std::string> DemoAssetGenerator::generatedStems()
     for (const GeneratedScene& s : cGeneratedScenes)
         stems.push_back(lowerCase(s.name));
     return stems;
+}
+
+bool DemoAssetGenerator::buildPortalScene(const std::string& aStem, PortalScene& aScene, std::string& aReason)
+{
+    if (aStem == "antipenumbra_dc2")
+        return buildPortalSceneFrom(cContoursDc2, aScene, aReason);
+    if (aStem == "antipenumbra_good4")
+        return buildPortalSceneFrom(cContoursGood4, aScene, aReason);
+    aReason = aStem + " is not a portal scene";
+    return false;
 }
 
 std::vector<std::string> DemoAssetGenerator::importedStems()
