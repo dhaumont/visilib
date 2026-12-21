@@ -443,9 +443,11 @@ private:
         }
     }
 
+    /** @brief The node of the default value. One per thread: a comparison writes the intervals of its nodes with no
+    lock, and queries may run in several threads at once (the scene bake).*/
     static const std::shared_ptr<Node>& zero()
     {
-        static const std::shared_ptr<Node> node = fromDouble(0.0);
+        static thread_local const std::shared_ptr<Node> node = fromDouble(0.0);
         return node;
     }
 
