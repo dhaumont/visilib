@@ -2524,6 +2524,64 @@ bool MathSplitTreeTest(std::string&)
 	TREE_CHECK(largest < 1e-9);
 	TREE_CHECK(penumbra > 20);
 
+	{//a segment light: the same tree over a source of two vertices, against point lights spread along it
+		const std::vector<MathVector3d> segment{ source[0], source[2] };
+		const double length = (segment[1] - segment[0]).getNorm();
+		Tree line;
+		line.reset(VisibilityLightType::AREA, segment, receiver, MathVector3d(0, 0, -1));
+		std::vector<std::pair<int, int>> leaves{ std::make_pair(0, 0) };
+		for (int e = 0; e < 3; e++)
+		{
+			std::vector<std::pair<int, int>> next;
+			for (const auto& node : leaves)
+			{
+				const std::pair<int, int> children = line.split(node.first, D[e], L[e], triangle[e], triangle[(e + 1) % 3], size_t(e + 1));
+				next.push_back(std::make_pair(children.first, node.second));
+				next.push_back(std::make_pair(children.second, node.second | (1 << e)));
+			}
+			leaves = next;
+		}
+		for (const auto& leaf : leaves)
+		{
+			line.setStatus(leaf.first, leaf.second == blockedBits ? VisibilityCellStatus::HIDDEN : VisibilityCellStatus::VISIBLE);
+		}
+		line.finish(true);
+		TREE_CHECK(line.isValid());
+		const int count = 4000;
+		size_t partial = 0;
+		double worst = 0.0;
+		for (int i = 0; i <= 10; i++)
+		{
+			for (int j = 0; j <= 10; j++)
+			{
+				const MathVector3d x(-1.5 + 0.3 * i, -1.5 + 0.3 * j, 0.0);
+				double whole = 0.0, seen = 0.0;
+				for (int k = 0; k < count; k++)
+				{
+					const MathVector3d d = segment[0] + (segment[1] - segment[0]) * ((k + 0.5) / count) - x;
+					const double r = d.getNorm();
+					const double part = up.dot(d) / (r * r * r) * length / count;
+					// the segment from x crosses the triangle when the three edges see it on one side
+					const MathVector3d a = triangle[0] - x, b = triangle[1] - x, c = triangle[2] - x;
+					const double s0 = d.dot(MathVector3d::cross(a, b)), s1 = d.dot(MathVector3d::cross(b, c)), s2 = d.dot(MathVector3d::cross(c, a));
+					const bool blocked = (s0 > 0.0 && s1 > 0.0 && s2 > 0.0) || (s0 < 0.0 && s1 < 0.0 && s2 < 0.0);
+					whole += part;
+					seen += blocked ? 0.0 : part;
+				}
+				const Tree::Lighting lighting = line.light(x, up);
+				TREE_CHECK(whole > 0.0 && std::fabs(lighting.unoccluded - whole) < 1e-5 * whole);
+				worst = std::max(worst, std::fabs(lighting.visible - seen) / whole);
+				partial += seen > 0.01 * whole && seen < 0.99 * whole ? 1 : 0;
+			}
+		}
+		std::cout << "  a segment light: largest error of the visible share " << worst << ", " << partial << " of 121 points in the penumbra" << std::endl;
+		TREE_CHECK(worst < 2e-3); // two cuts, each within a step of the sum
+		TREE_CHECK(partial > 5);
+		// a point on the line of the segment, facing along it: 1 / r0 - 1 / r1
+		const MathVector3d along = (segment[1] - segment[0]) * (1.0 / length);
+		TREE_CHECK(std::fabs(MathLineForms::getSegmentIrradiance(segment[0] - along, along, segment[0], segment[1]) - (1.0 - 1.0 / (1.0 + length))) < 1e-12);
+	}
+
 	// written and read back: the same lighting everywhere, for every kind of light; a truncated stream is refused
 	for (VisibilityLightType kind : { VisibilityLightType::AREA, VisibilityLightType::POINT, VisibilityLightType::DIRECTIONAL })
 	{

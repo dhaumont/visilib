@@ -51,6 +51,10 @@ namespace visilibDemo
     - its record: TREE (a complete query: its split tree, its shadow discontinuities, or both, as the configuration asks),
       TIMED_OUT (the budget per receiver ran out) or FAILED.
 
+    A segment light (an area light of two vertices): its lines to a receiver make a family of one dimension less, whose
+    cells the solvers cannot certify, and its query records no split tree. The tree comes from the query of a strip
+    about the segment, facing the receiver, and is cut by the segment itself (see bakeSegment).
+
     Why the slab: the query decides on lines, not on segments. The planes of the light and of the receiver do not bound
     the shaft of its silhouette extraction, and a face the line crosses beyond the receiver (the other faces of the
     object the receiver lies on) or behind the light blocks it as one between them would. The segments from the light
@@ -152,6 +156,18 @@ namespace visilibDemo
         /* The bake of one side of one patch: its record, or false when stopped (the query is dropped). aSlot is the
         worker's, in mCurrent. */
         bool bakeSide(size_t aPatch, size_t aSide, double aTolerance, size_t aSlot, DemoBakeEntry& anEntry);
+
+        /* A query of the bake, from aLight to aReceiver, in what is left of the budget of the receiver: aSeconds is the time
+        its queries have taken, this one added. */
+        std::shared_ptr<visilib::VisibilityQueryResult> runQuery(const std::vector<float>& aLight, const std::vector<float>& aReceiver,
+            const visilib::VisibilityExactQueryConfiguration& aConfiguration, size_t aPatch, size_t aSlot, double& aSeconds);
+
+        /* The split tree of the part aReceiver of the receiver of a segment light, put in the leaf aNode of aTree. The strip
+        queried must have the whole receiver on its front: a receiver seen from the segment under a wide angle (or that
+        its line pierces) is cut in two by a plane through the segment, a split of the tree, and each part has its own
+        strip. False when a query failed, ran out of time or was stopped. */
+        bool bakeSegment(const std::vector<visilib::MathVector3d>& aReceiver, const visilib::VisibilityExactQueryConfiguration& aConfiguration,
+            size_t aPatch, size_t aSlot, int aNode, visilib::VisibilitySplitTree& aTree, double& aSeconds);
 
         std::shared_ptr<DemoBakedScene> mScene;
         Job mJob;

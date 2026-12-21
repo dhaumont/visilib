@@ -82,6 +82,8 @@ namespace visilibDemo
         // what is extracted, only when it is not the split tree alone: the bakes made before it stay valid
         if (c.postProcessing != VisibilityExactQueryConfiguration::LIGHTING)
             HelperBinaryStream::write(bytes, uint32_t(0xE2000000u | c.postProcessing));
+        if (c.getLightType() == VisibilityLightType::AREA && aLight.size() == 6)   // a segment light: the bakes made before it had its trees failed
+            HelperBinaryStream::write(bytes, uint8_t(0xE3));
         HelperBinaryStream::write(bytes, int32_t(c.precision));
         HelperBinaryStream::write(bytes, int32_t(c.normalization));
         HelperBinaryStream::write(bytes, c.tolerance);
@@ -300,6 +302,106 @@ namespace visilibDemo
         return aJob.threads > 0 ? aJob.threads : std::max<size_t>(1, std::thread::hardware_concurrency());
     }
 
+    std::shared_ptr<VisibilityQueryResult> DemoSceneBaker::runQuery(const std::vector<float>& aLight, const std::vector<float>& aReceiver,
+        const VisibilityExactQueryConfiguration& aConfiguration, size_t aPatch, size_t aSlot, double& aSeconds)
+    {
+        // no debugger: the bake runs many queries, and their debug data would only slow it down
+        std::shared_ptr<VisibilityQueryResult> result = std::make_shared<VisibilityQueryResult>();
+        if (mJob.maximumSeconds > 0.0)
+            result->getTimeout().setMaximumDuration(std::max(1e-3, mJob.maximumSeconds - aSeconds));
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mCurrent[aSlot] = result;
+            mCurrentPatches[aSlot] = aPatch;
+        }
+        if (!mStop)   // a stop asked before the query was registered: requestStop did not see it
+            visilib::computeVisibility(mOccluderSet, &aLight[0], aLight.size() / 3, &aReceiver[0], aReceiver.size() / 3, aConfiguration, *result);
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mCurrent[aSlot] = nullptr;
+        }
+        aSeconds += result->getTimeout().getElapsed();
+        if (mJob.maximumSeconds > 0.0 && result->getTimeout().isOver())
+            aSeconds = std::max(aSeconds, mJob.maximumSeconds);
+        return result;
+    }
+
+    bool DemoSceneBaker::bakeSegment(const std::vector<MathVector3d>& aReceiver, const VisibilityExactQueryConfiguration& aConfiguration,
+        size_t aPatch, size_t aSlot, int aNode, VisibilitySplitTree& aTree, double& aSeconds)
+    {
+        const double cMaximumAngle = 140.0 * M_PI / 180.0;   // of the receiver, seen along the segment, for one strip
+        /* Of the length. The tree is cut by the segment, not by the strip: any width gives the same light, exactly. A thin
+        strip has nearly flat cells, which the solvers leave undecided or lose. */
+        const double cStripWidth = 0.7;
+        const int cMaximumCuts = 8;
+
+        const MathVector3d a = aTree.getSource()[0], b = aTree.getSource()[1];
+        const double length = (b - a).getNorm();
+        if (!(length > 0.0))
+            return false;
+        const MathVector3d u = (b - a) * (1.0 / length);
+        auto getAcross = [&](const MathVector3d& v) { return v - a - u * (v - a).dot(u); };
+
+        // the receiver seen along the segment, a point there: the angles of its vertices about the direction of its center
+        MathVector3d axis = getAcross(getCenter(aReceiver));
+        if (!(axis.getNorm() > 1e-9 * length))   // the line goes through the center: any direction
+            axis = MathVector3d::cross(u, std::fabs(u.x) < 0.7 ? MathVector3d(1, 0, 0) : MathVector3d(0, 1, 0));
+        axis = axis * (1.0 / axis.getNorm());
+        const MathVector3d side = MathVector3d::cross(u, axis);
+        double smallest = 0.0, largest = 0.0;
+        for (const MathVector3d& v : aReceiver)
+        {
+            const MathVector3d d = getAcross(v);
+            const double angle = std::atan2(d.dot(side), d.dot(axis));
+            smallest = std::min(smallest, angle);
+            largest = std::max(largest, angle);
+        }
+
+        if (largest - smallest > cMaximumAngle && aTree.getNodes()[aNode].depth < cMaximumCuts)
+        {
+            /* Cut by the plane of the segment and the axis. The split is the hyperplane of a line parallel to the segment in
+            that plane: the lines from a receiver point to the segment pass on one side of it or the other as the point does. */
+            const MathVector3d c = a + axis * length;
+            MathVector3d location = MathVector3d::cross(c, u);
+            const double scale = 1.0 / std::sqrt(1.0 + location.dot(location));
+            location = location * scale;
+            const std::pair<int, int> children = aTree.split(aNode, u * scale, location, c, c + u * length, 0);
+            MathLineHalfSpace plane;
+            plane.gradient = side;
+            plane.constant = -a.dot(side);
+            std::vector<MathVector3d> parts[2];
+            MathLineForms::split(aReceiver, plane, parts[0], parts[1]);
+            for (const std::vector<MathVector3d>& part : parts)
+            {
+                if (part.size() < 3)
+                    continue;
+                const bool negative = MathLineForms::throughReceiverPoint(u * scale, location, 1.0, getCenter(part)).evaluate((a + b) * 0.5) <= 0.0;
+                if (!bakeSegment(part, aConfiguration, aPatch, aSlot, negative ? children.first : children.second, aTree, aSeconds))
+                    return false;
+            }
+            return true;
+        }
+
+        // the strip, its normal toward the middle of the receiver
+        const double middle = 0.5 * (smallest + largest);
+        const MathVector3d normal = axis * std::cos(middle) + side * std::sin(middle);
+        const MathVector3d e = MathVector3d::cross(normal, u) * (0.5 * cStripWidth * length);
+        auto toFloats = [](const std::vector<MathVector3d>& somePoints)
+        {
+            std::vector<float> floats;
+            for (const MathVector3d& v : somePoints)
+                for (double x : { v.x, v.y, v.z })
+                    floats.push_back(float(x));
+            return floats;
+        };
+        std::shared_ptr<VisibilityQueryResult> result = runQuery(toFloats({ a - e, b - e, b + e, a + e }), toFloats(aReceiver), aConfiguration, aPatch, aSlot, aSeconds);
+        std::shared_ptr<const VisibilitySplitTree> tree = result->getSplitTree();
+        if (mStop || !result->isComplete() || tree == nullptr || !tree->isValid())
+            return false;
+        aTree.graft(aNode, *tree);
+        return true;
+    }
+
     bool DemoSceneBaker::bakeSide(size_t aPatch, size_t aSide, double aTolerance, size_t aSlot, DemoBakeEntry& anEntry)
     {
         const DemoReceiverPatch& patch = mScene->getPatches()[aPatch];
@@ -322,30 +424,46 @@ namespace visilibDemo
             if (receiver.size() < 9)
                 receiver = given;
         }
-        // no debugger: the bake runs many queries, and their debug data would only slow it down
-        std::shared_ptr<VisibilityQueryResult> result = std::make_shared<VisibilityQueryResult>();
-        if (mJob.maximumSeconds > 0.0)
-            result->getTimeout().setMaximumDuration(mJob.maximumSeconds);
-        {
-            std::lock_guard<std::mutex> lock(mMutex);
-            mCurrent[aSlot] = result;
-            mCurrentPatches[aSlot] = aPatch;
-        }
-        if (!mStop)   // a stop asked before the query was registered: requestStop did not see it
-            visilib::computeVisibility(occluderSet, &mJob.light[0], mJob.light.size() / 3, &receiver[0], receiver.size() / 3, mJob.config, *result);
-        {
-            std::lock_guard<std::mutex> lock(mMutex);
-            mCurrent[aSlot] = nullptr;
-        }
-        anEntry.seconds = float(result->getTimeout().getElapsed());
-        if (mStop)
-            return false;   // stopped: the query is dropped
-        std::shared_ptr<const VisibilitySplitTree> tree = result->getSplitTree();
         const bool wantsTree = mJob.config.isRequested(VisibilityExactQueryConfiguration::LIGHTING);
         const bool wantsArcs = mJob.config.isRequested(VisibilityExactQueryConfiguration::SHADOW_DISCONTINUITIES);
+        const bool segment = mJob.config.getLightType() == VisibilityLightType::AREA && mJob.light.size() == 6;
+        double seconds = 0.0;
+        std::shared_ptr<const VisibilitySplitTree> tree;
+        bool complete = true, arcsRequired = wantsArcs;
+        if (segment && wantsTree)
+        {
+            VisibilityExactQueryConfiguration config = mJob.config;
+            config.postProcessing = VisibilityExactQueryConfiguration::LIGHTING;
+            std::shared_ptr<VisibilitySplitTree> segmentTree = std::make_shared<VisibilitySplitTree>();
+            segmentTree->reset(VisibilityLightType::AREA, toPoints(mJob.light), toPoints(receiver), MathVector3d(0, 0, 0));
+            complete = bakeSegment(toPoints(receiver), config, aPatch, aSlot, 0, *segmentTree, seconds);
+            segmentTree->finish(complete);
+            tree = segmentTree;
+        }
+        std::shared_ptr<VisibilityQueryResult> result;
+        if (!(segment && wantsTree) || (wantsArcs && complete))
+        {
+            VisibilityExactQueryConfiguration config = mJob.config;
+            if (segment && wantsTree)
+                config.postProcessing = VisibilityExactQueryConfiguration::SHADOW_DISCONTINUITIES;
+            result = runQuery(mJob.light, receiver, config, aPatch, aSlot, seconds);
+            if (segment && wantsTree)
+            {
+                // the arcs of the segment itself: its query fails on some receivers, the tree is kept without them
+                arcsRequired = false;
+            }
+            else
+            {
+                complete = result->isComplete();
+                tree = result->getSplitTree();
+            }
+        }
+        anEntry.seconds = float(seconds);
+        if (mStop)
+            return false;   // stopped: the query is dropped
         std::vector<ShadowDiscontinuityArc> arcs;
-        if (result->isComplete() && (!wantsTree || (tree != nullptr && tree->isValid()))
-            && (!wantsArcs || result->computeShadowDiscontinuities(arcs)))
+        if (complete && (!wantsTree || (tree != nullptr && tree->isValid()))
+            && ((wantsArcs && result != nullptr && result->isComplete() && result->computeShadowDiscontinuities(arcs)) || !arcsRequired))
         {
             anEntry.status = DemoBakeStatus::TREE;
             if (wantsTree)
@@ -354,7 +472,7 @@ namespace visilibDemo
             for (const ShadowDiscontinuityArc& arc : arcs)
                 anEntry.traces.push_back(ShadowDiscontinuityTrace(arc));
         }
-        else if (mJob.maximumSeconds > 0.0 && result->getTimeout().isOver())
+        else if (mJob.maximumSeconds > 0.0 && seconds >= mJob.maximumSeconds)
         {
             anEntry.status = DemoBakeStatus::TIMED_OUT;
         }

@@ -44,6 +44,9 @@ namespace visilib
     the left child taking the negative side. The fragments of the source reaching the visible leaves are the parts of
     the light x sees; their form factor lights x exactly.
 
+    A segment light (a source of two vertices) is cut the same way, its fragments being segments. No query records its
+    tree: it is grafted from the trees of polygons that hold the segment (see graft).
+
     A point light has a single line to x, and a directional light the line along its axis: the tree tells whether it
     is visible.
 
@@ -177,6 +180,37 @@ namespace visilib
             mNodes[aNode].left = -1;
             mNodes[aNode].right = -1;
             mNodes[aNode].status = VisibilityCellStatus::UNSET;
+        }
+
+        /** @brief Put a tree in place of the leaf aNode: its lines are then decided by aTree (its light and its receiver are
+        not read: those of this tree must lie within them). Nothing when aNode is not a leaf, or aTree is empty.*/
+        void graft(int aNode, const VisibilitySplitTree& aTree)
+        {
+            if (aNode < 0 || aNode >= int(mNodes.size()) || mNodes[aNode].left >= 0 || aTree.mNodes.empty() || &aTree == this)
+            {
+                return;
+            }
+            // the root of aTree takes the place of aNode, its other nodes come after the last
+            const int first = int(mNodes.size()) - 1;
+            const int depth = mNodes[aNode].depth;
+            auto getIndex = [aNode, first](int anIndex) { return anIndex <= 0 ? (anIndex == 0 ? aNode : -1) : first + anIndex; };
+            const int parent = mNodes[aNode].parent;
+            for (size_t i = 0; i < aTree.mNodes.size(); i++)
+            {
+                Node node = aTree.mNodes[i];
+                node.parent = i == 0 ? parent : getIndex(node.parent);
+                node.left = getIndex(node.left);
+                node.right = getIndex(node.right);
+                node.depth += depth;
+                if (i == 0)
+                {
+                    mNodes[aNode] = node;
+                }
+                else
+                {
+                    mNodes.push_back(node);
+                }
+            }
         }
 
         /** @brief The query has ended: the leaves left without a verdict were dropped (cells without real lines) and are
@@ -392,11 +426,11 @@ namespace visilib
             {
                 for (const std::vector<MathVector3d>& fragment : fragments.visible)
                 {
-                    lighting.visible += MathLineForms::getFormFactor(x, n, fragment);
+                    lighting.visible += MathLineForms::getIrradiance(x, n, fragment);
                 }
                 for (const std::vector<MathVector3d>& fragment : fragments.undecided)
                 {
-                    lighting.undecided += MathLineForms::getFormFactor(x, n, fragment);
+                    lighting.undecided += MathLineForms::getIrradiance(x, n, fragment);
                 }
             }
             else

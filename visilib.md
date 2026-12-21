@@ -517,6 +517,18 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
 - **Cost against the shadow mode** (centerplant case, ground, SEQ): the bake's query 81 s; the shadow mode 101 s
   (enlarged receiver, measure, arcs requested, debugger) plus 92 s of Phase 2 (20802 arcs), and with the live arcs
   (`liveShadowArcs`) 399 s plus 137 s: the live monitor is most of it.
+- **Segment light** (an area light of two vertices): its line family has one dimension less, its cells are flat, and
+  the solvers cannot certify them (strict representative line): its own query records no tree. `DemoSceneBaker::bakeSegment`
+  queries a strip about the segment, facing the receiver, and grafts its tree (`VisibilitySplitTree::graft`) into one
+  whose source is the segment: the strip's lines hold the segment's, so its width does not change the light. A receiver
+  seen under more than 140 degrees along the segment, or pierced by its line, is first cut by planes through the
+  segment, each a split of the tree (the hyperplane of a parallel to the segment). Width 0.7 of the length: at 0.01,
+  the aperture finder left up to 35% of the lines of a receiver undecided and lost up to 89%; at 0.7 at most 1.4%.
+  What remains is not rounding (GMP_RATIONAL has it too) nor the segment (a quad light there has it too): the
+  sequential solver marks some visible lines hidden (open; light 1 of `checkBakeSegment`, up to 0.43 of the light at a point).
+  Light: the integral of cos / r^2 along the segment (`MathLineForms::getSegmentIrradiance`),
+  not on the scale of the form factor. Checked against brute force by `SceneBakeTest`. The arcs come from the
+  segment's own query, which finds hardly any and fails on some receivers (open): the tree is then kept without them.
 - **Extract** (`DemoConfiguration::sceneExtract`, case name `ext1` / `ext2`): what each receiver's query keeps —
   the split tree (shadow, the ray-traced image), the shadow discontinuities (`SHADOW_DISCONTINUITIES` post-processing,
   kept as `ShadowDiscontinuityTrace`s in the record and drawn in the 3D view as the bake goes, `pollBakeTraces`), or

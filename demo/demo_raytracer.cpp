@@ -222,9 +222,29 @@ namespace visilibDemo
             return clipped;
         }
 
-        /* The form factor from x of normal n of the part of aPolygon in front of it. */
+        /* The part of a segment where (s - x).n >= 0 (empty when none is). */
+        std::vector<MathVector3d> clipSegmentInFront(const std::vector<MathVector3d>& aSegment, const MathVector3d& x, const MathVector3d& n)
+        {
+            const MathVector3d& a = aSegment[0];
+            const MathVector3d& b = aSegment[1];
+            const double da = (a - x).dot(n), db = (b - x).dot(n);
+            if (da >= 0.0 && db >= 0.0)
+                return aSegment;
+            if (da <= 0.0 && db <= 0.0)
+                return std::vector<MathVector3d>();
+            const MathVector3d middle = a + (b - a) * (da / (da - db));
+            return da > 0.0 ? std::vector<MathVector3d>{ a, middle } : std::vector<MathVector3d>{ middle, b };
+        }
+
+        /* The form factor from x of normal n of the part of aPolygon in front of it; for a segment light, or a fragment
+        of one (two vertices), its irradiance (see MathLineForms::getSegmentIrradiance). */
         double getFrontFormFactor(const MathVector3d& x, const MathVector3d& n, const std::vector<MathVector3d>& aPolygon)
         {
+            if (aPolygon.size() == 2)
+            {
+                const std::vector<MathVector3d> segment = clipSegmentInFront(aPolygon, x, n);
+                return segment.empty() ? 0.0 : MathLineForms::getSegmentIrradiance(x, n, segment[0], segment[1]);
+            }
             const std::vector<MathVector3d> front = clipInFront(aPolygon, x, n);
             return front.size() < 3 ? 0.0 : MathLineForms::getFormFactor(x, n, front);
         }
@@ -260,6 +280,25 @@ namespace visilibDemo
         case VisibilityLightType::AREA:
             break;
         default:
+            return;
+        }
+
+        if (mLight.getSource().size() == 2)
+        {
+            // a segment light: N points on its part in front of the surface, one per stratum, weighted by cos / r^2
+            const std::vector<MathVector3d> segment = clipSegmentInFront(mLight.getSource(), x, n);
+            if (segment.empty())
+                return;
+            std::mt19937 generator(aTile.seeds[aView]);
+            std::uniform_real_distribution<double> uniform(0.0, 1.0);
+            for (int i = 0; i < mSamples; i++)
+            {
+                const MathVector3d d = segment[0] + (segment[1] - segment[0]) * ((i + uniform(generator)) / mSamples) - x;
+                const double r2 = d.dot(d);
+                const double cosine = n.dot(d);
+                if (r2 > 0.0 && cosine > 0.0)
+                    add(d, cosine / (r2 * std::sqrt(r2)));
+            }
             return;
         }
 

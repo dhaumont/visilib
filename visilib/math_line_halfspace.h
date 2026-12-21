@@ -113,12 +113,31 @@ namespace visilib
         }
 
         /** @brief Cut a convex polygon by the line where the half space vanishes: its part where the form is negative,
-        and that where it is positive (either may be empty, fewer than three vertices).*/
+        and that where it is positive (either may be empty, fewer than three vertices). A segment (two vertices) is cut
+        into two segments.*/
         static void split(const std::vector<MathVector3d>& aPolygon, const MathLineHalfSpace& h, std::vector<MathVector3d>& aNegative, std::vector<MathVector3d>& aPositive)
         {
             aNegative.clear();
             aPositive.clear();
             const size_t count = aPolygon.size();
+            if (count == 2)
+            {
+                const double fa = h.evaluate(aPolygon[0]);
+                const double fb = h.evaluate(aPolygon[1]);
+                if ((fa < 0.0 && fb > 0.0) || (fa > 0.0 && fb < 0.0))
+                {
+                    const MathVector3d x = aPolygon[0] + (aPolygon[1] - aPolygon[0]) * (fa / (fa - fb));
+                    std::vector<MathVector3d>& first = fa < 0.0 ? aNegative : aPositive;
+                    std::vector<MathVector3d>& second = fa < 0.0 ? aPositive : aNegative;
+                    first = { aPolygon[0], x };
+                    second = { x, aPolygon[1] };
+                }
+                else
+                {
+                    (fa <= 0.0 && fb <= 0.0 ? aNegative : aPositive) = aPolygon;
+                }
+                return;
+            }
             for (size_t i = 0; i < count; i++)
             {
                 const MathVector3d& a = aPolygon[i];
@@ -169,6 +188,43 @@ namespace visilib
                 sum += angle * n.dot(c) / length;
             }
             return std::fabs(sum) / (2.0 * M_PI);
+        }
+
+        /** @brief What a point q of normal n receives from the segment light from a to b: the integral of cos / r^2 along
+        it, a point light (see VisibilityLightGeometry::getUnoccluded) spread over the segment. With p the foot of q's
+        perpendicular to the line, u its direction and s the abscissa from p, the integral of n.(p + s u) / |p + s u|^3.*/
+        static double getSegmentIrradiance(const MathVector3d& q, const MathVector3d& n, const MathVector3d& a, const MathVector3d& b)
+        {
+            const double length = (b - a).getNorm();
+            if (!(length > 0.0))
+            {
+                return 0.0;
+            }
+            const MathVector3d u = (b - a) * (1.0 / length);
+            const double sa = (a - q).dot(u);
+            const double sb = sa + length;
+            const MathVector3d p = (a - q) - u * sa;
+            const double h2 = p.dot(p);
+            const double ra = std::sqrt(h2 + sa * sa);
+            const double rb = std::sqrt(h2 + sb * sb);
+            if (!(ra > 0.0) || !(rb > 0.0))
+            {
+                return 0.0;
+            }
+            double sum = n.dot(u) * (1.0 / ra - 1.0 / rb);
+            // q on the line of the segment: p vanishes, and its term with it
+            if (h2 > 1e-24 * std::max(ra * ra, rb * rb))
+            {
+                sum += n.dot(p) * (sb / rb - sa / ra) / h2;
+            }
+            return std::fabs(sum);
+        }
+
+        /** @brief What a point q of normal n receives from a light, or a fragment of one: the form factor of a polygon,
+        the irradiance of a segment (two vertices).*/
+        static double getIrradiance(const MathVector3d& q, const MathVector3d& n, const std::vector<MathVector3d>& aLight)
+        {
+            return aLight.size() == 2 ? getSegmentIrradiance(q, n, aLight[0], aLight[1]) : getFormFactor(q, n, aLight);
         }
 
         /** @brief The solid angle of a polygon seen from a point (Van Oosterom and Strackee, over a fan of triangles).*/

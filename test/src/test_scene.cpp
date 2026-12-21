@@ -655,6 +655,101 @@ namespace
         return true;
     }
 
+    /* A segment light: every side the light reaches gets a tree, its light that of point lights spread along the segment
+    (a ray cast from each to the point), for the two exact solvers. The aperture finder leaves a few cells undecided: the
+    error is bounded on average. The sequential solver loses some visible cells of the light aslant (a known defect, not a
+    rounding: the exact arithmetics lose them too, and so does a quad light at the same place), hence its larger bound. */
+    bool checkBakeSegment(std::string& errorMessage)
+    {
+        const std::string path = (std::filesystem::temp_directory_path() / "visilib_scene_bake_segment_test.vbake").string();
+        // over the boxes; aslant, its line through the ground; beside the cube, its line through the ground there
+        const std::vector<std::vector<float>> lights = {
+            { 0.1f, 0.25f, 2.0f, 0.85f, 0.75f, 2.1f }, { -0.4f, 0.5f, 1.5f, 0.5f, 0.5f, 2.0f }, { 1.4f, 1.35f, 0.6f, 1.45f, 1.4f, 1.8f } };
+        for (size_t l = 0; l < lights.size(); l++)
+        {
+            for (auto solver : { VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER, VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER })
+            {
+                std::filesystem::remove(path);
+                BakeScene a(path);
+                a.job.light = lights[l];
+                a.job.config.solverType = solver;
+                a.job.config.silent = true;
+                DemoReceiverPatch ground;
+                DemoReceiverGrouping::makePatch({ MathVector3d(-1, -1, -0.1), MathVector3d(2, -1, -0.1), MathVector3d(2, 2, -0.1), MathVector3d(-1, 2, -0.1) }, ground);
+                ground.ground = true;
+                ground.oneSided = true;
+                a.patches.push_back(ground);
+                DemoBakeFile::OpenResult opened;
+                std::shared_ptr<DemoBakedScene> scene = a.open(opened);
+                a.bake(scene, 0);
+                scene = a.open(opened);   // as read back from the file
+                const DemoBakedScene::Counts counts = scene->getCounts(0);
+                SCENE_CHECK(counts.getDone() == counts.total && counts.timedOut == 0 && counts.failed == 0 && counts.trees >= 2);
+
+                const MathVector3d s0(lights[l][0], lights[l][1], lights[l][2]), s1(lights[l][3], lights[l][4], lights[l][5]);
+                const int count = 500;
+                size_t points = 0, penumbra = 0;
+                double worst = 0.0, sum = 0.0;
+                for (size_t p = 0; p < scene->getPatches().size(); p++)
+                {
+                    const DemoReceiverPatch& patch = scene->getPatches()[p];
+                    const DemoBakeEntry entry = scene->getEntry(0, p, DemoBakedScene::FRONT);
+                    // a side the light crosses the plane of is left to the ray tracer, which clips the light to its front
+                    const double front0 = (s0 - patch.polygon[0]).dot(patch.normal), front1 = (s1 - patch.polygon[0]).dot(patch.normal);
+                    if (entry.status != DemoBakeStatus::TREE || front0 <= 0.0 || front1 <= 0.0)
+                        continue;
+                    const std::vector<MathVector3d>& polygon = patch.polygon;
+                    const int steps = patch.ground ? 15 : 4;
+                    for (size_t k = 1; k + 1 < polygon.size(); k++)
+                    {
+                        for (int i = 0; i < steps; i++)
+                        {
+                            for (int j = 0; i + j < steps; j++)
+                            {
+                                const MathVector3d x = polygon[0] + (polygon[k] - polygon[0]) * ((i + 0.31) / steps) + (polygon[k + 1] - polygon[0]) * ((j + 0.27) / steps);
+                                double whole = 0.0, seen = 0.0;
+                                for (int n = 0; n < count; n++)
+                                {
+                                    const MathVector3d d = s0 + (s1 - s0) * ((n + 0.5) / count) - x;
+                                    const double r = d.getNorm();
+                                    bool blocked = false;
+                                    for (const DemoSceneTriangle& t : a.triangles.getTriangles())
+                                    {
+                                        const MathVector3d normal = t.getAreaNormal();
+                                        const double along = d.dot(normal), at = (t.vertices[0] - x).dot(normal);
+                                        // met strictly between x and the light: the receiver itself is met at x
+                                        if (along == 0.0 || !(at / along > 1e-7 && at / along < 1.0))
+                                            continue;
+                                        const MathVector3d q = x + d * (at / along);
+                                        bool inside = true;
+                                        for (int e = 0; e < 3 && inside; e++)
+                                            inside = MathVector3d::cross(t.vertices[(e + 1) % 3] - t.vertices[e], q - t.vertices[e]).dot(normal) >= 0.0;
+                                        blocked = blocked || inside;
+                                    }
+                                    const double part = d.dot(patch.normal) / (r * r * r);
+                                    whole += part;
+                                    seen += blocked ? 0.0 : part;
+                                }
+                                const VisibilitySplitTree::Lighting lighting = entry.tree->light(x, patch.normal);
+                                const double error = std::fabs(lighting.visible / lighting.unoccluded - seen / whole);
+                                worst = std::max(worst, error);
+                                sum += error;
+                                penumbra += seen > 0.02 * whole && seen < 0.98 * whole ? 1 : 0;
+                                points++;
+                            }
+                        }
+                    }
+                }
+                std::filesystem::remove(path);
+                std::cout << "    segment light " << l << ", solver " << int(solver) << ": " << counts.trees << " trees, error of the visible share " << sum / double(points)
+                          << " on average, " << worst << " at most, " << penumbra << " of " << points << " points in the penumbra" << std::endl;
+                SCENE_CHECK(points > 200 && penumbra > 20);
+                SCENE_CHECK(sum < (solver == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER ? 3e-2 : 2e-3) * double(points));
+            }
+        }
+        return true;
+    }
+
     /* The scene mode extracting the shadow discontinuities (see DemoConfiguration::SceneExtract): the ground under the
     boxes of checkBake, baked with its arcs, and the arcs of the shadow mode's query on that ground; the arcs kept by the
     bake file; the bake of the arcs alone, without a tree; a file of an older version refused. */
@@ -815,5 +910,5 @@ namespace
 
 bool SceneBakeTest(std::string& errorMessage)
 {
-    return checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage);
+    return checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage) && checkBakeSegment(errorMessage);
 }

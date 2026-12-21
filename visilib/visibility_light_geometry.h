@@ -124,14 +124,14 @@ namespace visilib
         const MathVector3d& getPoint() const { return mPoint; }
         const MathVector3d& getAxis() const { return mAxis; }
 
-        /** @brief What the point x of normal n receives without occluders: the form factor of the source (area light),
-        cos / r^2 (point light), the cosine inside the beam (directional light).*/
+        /** @brief What the point x of normal n receives without occluders: the form factor of the source (area light; the
+        integral of cos / r^2 along a source of two vertices, a segment light), cos / r^2 (point light), the cosine inside the beam (directional light).*/
         double getUnoccluded(const MathVector3d& x, const MathVector3d& n) const
         {
             switch (mKind)
             {
             case VisibilityLightType::AREA:
-                return MathLineForms::getFormFactor(x, n, mSource);
+                return MathLineForms::getIrradiance(x, n, mSource);
             case VisibilityLightType::POINT:
             {
                 const MathVector3d d = mPoint - x;
