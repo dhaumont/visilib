@@ -24,8 +24,14 @@ vertices), and the triangles kept stay whole.
 
 HelperSyntheticMeshBuilder::splitLongEdges: no edge left over the limit, the area and the winding of the mesh kept, a
 closed mesh still closed (each edge in two triangles, once each way), a limit over every edge leaving the mesh as it
-was. */
+was.
 
+HelperGeometrySceneReader::readFileObj: the faces of more than three vertices are cut into triangles that keep the
+area and the winding of the face (a concave quad included, whichever corner it starts from), and the faces after them
+keep their own vertices. */
+
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -33,6 +39,8 @@ was. */
 #include "test_definition.h"
 #include "helper_triangle_mesh.h"
 #include "helper_synthetic_mesh_builder.h"
+#include "helper_geometry_scene_reader.h"
+#include "helper_triangle_mesh_container.h"
 
 #include <cmath>
 #include <map>
@@ -145,9 +153,76 @@ namespace
     }
 }
 
+namespace
+{
+    /* Two objects: the second one reads its indices past the vertices of the first. Every face is in a plane of
+    constant z, counterclockwise from above. */
+    bool checkObjFaces(const char* aName, const std::string& someFaces, size_t aTriangleCount, double anArea, std::string& aReason)
+    {
+        const std::filesystem::path path = std::filesystem::temp_directory_path() / "visilib_test_obj_faces.obj";
+        {
+            std::ofstream stream(path);
+            stream << "o first\nv 9 9 9\nv 10 9 9\nv 9 10 9\nf 1 2 3\no second\n"
+                   << "v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\n"               // 4 to 7: a square of side 2
+                   << "v 0 0 1\nv 4 0 1\nv 1 1 1\nv 0 4 1\n"               // 8 to 11: a dart, reflex at 10
+                   << "v 1 0 2\nv 2 0 2\nv 3 1 2\nv 2 2 2\nv 1 2 2\nv 0 1 2\n" // 12 to 17: a hexagon
+                   << someFaces;
+        }
+        HelperTriangleMeshContainer container;
+        const bool read = HelperGeometrySceneReader(&container).readFileObj(path.string());
+        std::filesystem::remove(path);
+
+        const std::string prefix = std::string("readFileObj, ") + aName + ": ";
+        if (!read || container.getGeometryCount() != 2)
+        {
+            aReason = prefix + "not read as two meshes";
+            return false;
+        }
+        const HelperTriangleMesh* mesh = container.getMeshArray()[1];
+        const std::vector<int>& indices = mesh->getIndices();
+        if (indices.size() != 3 * aTriangleCount)
+        {
+            aReason = prefix + std::to_string(indices.size()) + " indices, expected " + std::to_string(3 * aTriangleCount);
+            return false;
+        }
+        for (int index : indices)
+        {
+            if (index < 0 || static_cast<size_t>(index) >= mesh->getVertexCount())
+            {
+                aReason = prefix + "index out of range " + std::to_string(index);
+                return false;
+            }
+        }
+        MathVector3d normal;
+        double area = 0.0, longest = 0.0;
+        measure(indices, mesh->getVertices(), normal, area, longest);
+        // the area as wound equals the total one only if no triangle is turned over or leaves the plane of its face
+        const double wound = normal.z / 2.0;
+        if (std::fabs(area - anArea) > 1e-9 || std::fabs(wound - anArea) > 1e-9)
+        {
+            aReason = prefix + "area " + std::to_string(area) + ", as wound " + std::to_string(wound) + ", expected " + std::to_string(anArea);
+            return false;
+        }
+        std::cout << "  " << aName << ": " << aTriangleCount << " triangles, area " << area << std::endl;
+        return true;
+    }
+
+    bool checkObjReader(std::string& aReason)
+    {
+        return checkObjFaces("obj triangle", "f 4 5 6\n", 1, 2.0, aReason)
+            && checkObjFaces("obj quad", "f 4/1/1 5/2/1 6/3/1 7/4/1\n", 2, 4.0, aReason)
+            && checkObjFaces("obj negative indices", "f -14 -13 -12 -11\n", 2, 4.0, aReason)
+            && checkObjFaces("obj concave quad", "f 8 9 10 11\n", 2, 4.0, aReason)
+            && checkObjFaces("obj concave quad, from the reflex corner", "f 10 11 8 9\n", 2, 4.0, aReason)
+            && checkObjFaces("obj hexagon", "f 12 13 14 15 16 17\n", 4, 4.0, aReason)
+            && checkObjFaces("obj mixed faces", "f 4 5 6 7\nf 12 13 14 15 16 17\nf 8 9 10 11\nf 4 5 6\n", 9, 14.0, aReason);
+    }
+}
+
 bool HelperTriangleMeshTest(std::string& aReason)
 {
     return checkSplits(aReason)
+        && checkObjReader(aReason)
         && check("the last triangle flat", { 0, 1, 2, 2, 1, 0, 3, 4, 5 }, { 0, 1, 2, 2, 1, 0 }, aReason)
         && check("the first and the last flat", { 3, 4, 5, 0, 1, 2, 0, 6, 1 }, { 0, 1, 2 }, aReason)
         && check("flat triangles in a row", { 0, 1, 2, 3, 4, 5, 4, 5, 3, 5, 3, 4, 1, 2, 0 }, { 0, 1, 2, 1, 2, 0 }, aReason)

@@ -59,6 +59,16 @@ namespace visilib
 
     private:
 
+        /** @brief Append the triangles of a polygonal face to an index list, in the winding of the face
+
+        The face is cut in a fan from its first reflex vertex, or from its first vertex if it is convex: exact for
+        every convex polygon and every simple quad. A polygon with several reflex vertices is not handled.
+        @param aVertices: the coordinates of the vertices, three per vertex
+        @param aFace: the vertex indices of the face, at least three
+        @param anIndices: the triangle indices, three per triangle
+        */
+        static void appendFace(const std::vector<float>& aVertices, const std::vector<int>& aFace, std::vector<int>& anIndices);
+
         HelperTriangleMeshContainer* mScene;
     };
 
@@ -108,6 +118,53 @@ namespace visilib
         } while (from < length);
     } // end TokenizeNextLine
 
+    inline void HelperGeometrySceneReader::appendFace(const std::vector<float>& aVertices, const std::vector<int>& aFace, std::vector<int>& anIndices)
+    {
+        const size_t count = aFace.size();
+        size_t start = 0;
+
+        bool inRange = true;
+        for (int index : aFace)
+        {
+            inRange = inRange && index >= 0 && static_cast<size_t>(index) < aVertices.size() / 3;
+        }
+
+        if (count > 3 && inRange)
+        {
+            auto vertex = [&](size_t i)
+            {
+                const size_t offset = 3 * static_cast<size_t>(aFace[i % count]);
+                return MathVector3d(aVertices[offset], aVertices[offset + 1], aVertices[offset + 2]);
+            };
+
+            // the normal of the whole polygon, valid for a concave one too
+            MathVector3d normal = MathVector3d::Zero();
+            for (size_t i = 1; i + 1 < count; i++)
+            {
+                normal += MathVector3d::cross(vertex(i) - vertex(0), vertex(i + 1) - vertex(0));
+            }
+
+            // the tolerance keeps the rounding of a straight corner from passing for a reflex one
+            const double threshold = -1e-6 * normal.getSquaredNorm();
+            for (size_t i = 0; i < count; i++)
+            {
+                const MathVector3d corner = MathVector3d::cross(vertex(i) - vertex(i + count - 1), vertex(i + 1) - vertex(i));
+                if (corner.dot(normal) < threshold)
+                {
+                    start = i;
+                    break;
+                }
+            }
+        }
+
+        for (size_t i = 1; i + 1 < count; i++)
+        {
+            anIndices.push_back(aFace[start]);
+            anIndices.push_back(aFace[(start + i) % count]);
+            anIndices.push_back(aFace[(start + i + 1) % count]);
+        }
+    }
+
     inline bool HelperGeometrySceneReader::readFileObj(const std::string & fileName)
     {
         std::ifstream stream(fileName.c_str());
@@ -120,10 +177,10 @@ namespace visilib
 
         std::vector<float> vertices;
         std::vector<int> indices;
+        std::vector<int> face;
 
         size_t faceCount = 0;
         size_t firstVertexIndex = 0;
-        size_t indexCount = 0;
 
         /* The vertices and faces read since the last object ("o") make one mesh: the indices of the file are global,
         so the next mesh counts its vertices from the end of this one. */
@@ -131,22 +188,12 @@ namespace visilib
         {
             if (faceCount > 0 && vertices.size() > 0)
             {
-                if (indices[0] < 0)
-                {
-                    size_t firstVertex = vertices.size() / 3 + 1;
-
-                    for (int i = 0; i < indices.size(); i++)
-                    {
-                        indices[i] = static_cast<int>(firstVertex + indices[i]);
-                    }
-                }
                 HelperTriangleMesh* mesh = new HelperTriangleMesh(vertices, indices);
 
                 mScene->add(mesh);
             }
             firstVertexIndex += vertices.size() / 3;
             faceCount = 0;
-            indexCount = 0;
             vertices.clear();
             indices.clear();
         };
@@ -224,12 +271,15 @@ namespace visilib
                 {
                     faceCount++;
 
-                    for (int i = 0; i < vertexCount; ++i) // remember index starts from 1 instead of 0
+                    // an index starts from 1; a negative one counts back from the last vertex read
+                    face.clear();
+                    for (size_t i = 0; i < vertexCount; ++i)
                     {
-                        size_t vertexIndex = atoi(tokens[i + 1].c_str());
-                        indices.push_back(static_cast<int>(vertexIndex - 1 - firstVertexIndex));
+                        const int vertexIndex = atoi(tokens[i + 1].c_str());
+                        face.push_back(vertexIndex < 0 ? static_cast<int>(vertices.size() / 3) + vertexIndex
+                                                       : vertexIndex - 1 - static_cast<int>(firstVertexIndex));
                     }
-                    indexCount += vertexCount;
+                    appendFace(vertices, face, indices);
                 }
             }
         }
