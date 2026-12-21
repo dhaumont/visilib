@@ -657,8 +657,7 @@ namespace
 
     /* A segment light: every side the light reaches gets a tree, its light that of point lights spread along the segment
     (a ray cast from each to the point), for the two exact solvers. The aperture finder leaves a few cells undecided: the
-    error is bounded on average. The sequential solver loses some visible cells of the light aslant (a known defect, not a
-    rounding: the exact arithmetics lose them too, and so does a quad light at the same place), hence its larger bound. */
+    error is bounded on average. The light aslant has cells of several families of lines (see SolverCellFamiliesTest). */
     bool checkBakeSegment(std::string& errorMessage)
     {
         const std::string path = (std::filesystem::temp_directory_path() / "visilib_scene_bake_segment_test.vbake").string();
@@ -744,7 +743,7 @@ namespace
                 std::cout << "    segment light " << l << ", solver " << int(solver) << ": " << counts.trees << " trees, error of the visible share " << sum / double(points)
                           << " on average, " << worst << " at most, " << penumbra << " of " << points << " points in the penumbra" << std::endl;
                 SCENE_CHECK(points > 200 && penumbra > 20);
-                SCENE_CHECK(sum < (solver == VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER ? 3e-2 : 2e-3) * double(points));
+                SCENE_CHECK(sum < 2e-3 * double(points));
             }
         }
         return true;

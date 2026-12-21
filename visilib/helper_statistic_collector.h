@@ -71,6 +71,8 @@ namespace visilib
         SILHOUETTE_FACE_REJECTED_COUNT,
         SILHOUETTE_EDGE_DROPPED_COUNT,
         POLYTOPE_SHADOW_BLOCKED_COUNT,
+        /** @brief The cells the sequential solver cut by a side or a diagonal of the outline of a patch (see SilhouetteOutline)*/
+        OUTLINE_SPLIT_COUNT,
         /** @brief What the aperture finder cast wide, and what the width found
 
         The finder selects the occluders of a cell by casting its representative line. When that
@@ -380,6 +382,11 @@ namespace visilib
                 std::cout << "  [Beam cull:      " << mCounts[SILHOUETTE_FACE_REJECTED_COUNT] << " faces, "
                           << mCounts[SILHOUETTE_EDGE_DROPPED_COUNT] << " edges, "
                           << mCounts[POLYTOPE_SHADOW_BLOCKED_COUNT] << " cells buried]" << std::endl;
+            }
+
+            if (mCounts[OUTLINE_SPLIT_COUNT])
+            {
+                std::cout << "  [Outline splits: " << mCounts[OUTLINE_SPLIT_COUNT] << "]" << std::endl;
             }
 
             if (mCounts[FAT_RAY_CAST_COUNT] || mCounts[FAT_RAY_FACE_COUNT])

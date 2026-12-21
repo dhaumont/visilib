@@ -39,6 +39,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "visibility_occluder_ordering.h"
 #include "visibility_large_occluders.h"
 #include "silhouette.h"
+#include "silhouette_outline.h"
 #include <fstream>
 #include <sstream>
 #include <map>
@@ -98,11 +99,51 @@ namespace visilib
         and UNDEFINED when no line inside the polytope could be found to cast, which is decided
         only by the optimised procedure: the gravity center one is used as it stands.
         A polytope with no real lines is always occluded.
-        The result is an enum where BLOCKED is nought: compare it, never test it as a condition. */
+        The result is an enum where BLOCKED is nought: compare it, never test it as a condition.
+        The answer is that of one line: the lines of a cell may come in several families, that no line of the cell joins,
+        and the others may answer otherwise (see getOutlinePosition). isGrazing tells of a line that hits the patch from
+        so close to the boundary of the cell that the cast, in floats, proves nothing. */
 
         PolytopePositionType isBlockedBySilhouette(PluckerPolytope<P> *aPolytope,
                                    PluckerPolyhedron<P> *aPolyhedron,
-                                   const Silhouette *aSilhouette);
+                                   const Silhouette *aSilhouette,
+                                   bool *isGrazing = nullptr);
+
+        /** @brief The sides a cell has of the planes of the outline, by the index of the plane: 1, -1, 0 across it, and
+        cSideInPlane when the cell lies in it.*/
+        typedef std::map<int, int> OutlineSides;
+        static constexpr int cSideInPlane = 2;
+
+        /** @brief The hyperplane of an edge or of a diagonal of the outline, from the vertex of the lower index to the other*/
+        struct OutlinePlane
+        {
+            size_t mHyperplane;
+            int mSign;         /**< @brief -1 when the hyperplane runs the other way (see addHyperplane)*/
+            MathVector3d mBegin;
+            MathVector3d mEnd;
+        };
+
+        /** @brief The plane from the vertex aBegin of the outline to anEnd, created on demand: its index, and in aSign the
+        way it is walked.*/
+        int getOutlinePlane(PluckerPolyhedron<P> *aPolyhedron, int aBegin, int anEnd, int &aSign);
+
+        /** @brief How many times the outline of the patch on duty winds around the lines of the cell (see SilhouetteOutline):
+        BLOCKED when it does, OUTSIDE when it does not, both for all its lines, whatever the families they come in.
+
+        A cell on the same side of every edge of a loop has it wound around its lines. Otherwise the loop is cut in
+        triangles by its diagonals, and those the cell passes inside of are counted. INTERSECTS when the cell is across
+        a plane the count needs: aPlaneToCut is that one, -1 for a cell that lies in it.
+
+        OUTSIDE does not prove that the lines miss the patch: they may cross it twice, in opposite ways.*/
+        PolytopePositionType getOutlinePosition(PluckerPolytope<P> *aPolytope, PluckerPolyhedron<P> *aPolyhedron,
+                                                OutlineSides &someSides, int &aPlaneToCut);
+
+        /** @brief Cut the cells of workingArray that the ray cast hides by the planes of the outline, until it is known how
+        many times the outline winds around each piece (see getOutlinePosition). The cells the ray cast leaves are not cut.*/
+        void splitWithOutline(std::vector<int> &workingArray,
+                              std::unordered_set<PluckerPolytope<P> *> &toDelete,
+                              const Silhouette *aSilhouette,
+                              bool &earlyBlocked);
 
         PolytopePositionType classifyRelativeToSilhouette(PluckerPolytope<P> *myPolytopeToClassify,
                                           PluckerPolyhedron<P> *myPolyhedron,
@@ -178,6 +219,11 @@ namespace visilib
         predicate: a face no line of the beam touches cannot decide anything for any cell, and
         the arrangement keeps the planes of every face it does cast. */
         std::unordered_set<const SilhouetteMeshFace *> mUnreachableFaces;
+
+        /* The outline of the patch on duty, and its planes, created as the cells ask for them. */
+        SilhouetteOutline mOutline;
+        std::vector<OutlinePlane> mOutlinePlanes;
+        std::map<std::pair<int, int>, int> mOutlinePlaneOfVertices;
 
         /* The order the occluders and their faces are subtracted in (see VisibilityOccluderOrdering): the caller's, or
         the built-in one the configuration names, and what it reads of the query. */
@@ -476,7 +522,8 @@ namespace visilib
     template <class P, class S>
     PolytopePositionType VisibilitySequentialSolver<P, S>::isBlockedBySilhouette(PluckerPolytope<P> *aPolytope,
                                                                   PluckerPolyhedron<P> *aPolyhedron,
-                                                                  const Silhouette *aSilhouette)
+                                                                  const Silhouette *aSilhouette,
+                                                                  bool *isGrazing)
     {
         if (!aPolytope->containsRealLines())
         {
@@ -517,7 +564,8 @@ namespace visilib
         /* The faces of the patch, not those of the whole geometry: the pass subtracts one patch, and a cell is split only
         by its edges. A patch is bounded by every edge a line of the query can cross between it and the rest of its mesh
         (its potential silhouette edges and its border edges; the others lie outside the shaft), so the lines of a cell
-        split by all of them all meet the patch, or all miss it, and one line answers for the cell. Another patch of
+        split by all of them that can be moved into one another all meet the patch, or all miss it: one line answers for
+        its family, and the outline for the others (see classifyRelativeToSilhouette). Another patch of
         the same geometry is not cut into the cell yet: the cell may straddle it, and its faces would answer wrongly. */
         const SilhouetteFaceTable &allFaces = aSilhouette->getMeshFaces();
 
@@ -532,6 +580,10 @@ namespace visilib
             }
             if (MathGeometry::hitsTriangle<float>(ray, face.getVertex(0), face.getVertex(1), face.getVertex(2)))
             {
+                if (isGrazing != nullptr)
+                {
+                    *isGrazing = representative.insideCell && representative.margin < MathGeometry::cGrazingMargin;
+                }
                 return BLOCKED;
             }
         }
@@ -591,9 +643,280 @@ namespace visilib
         /* Second pass (Option B): the polytope is on one side of every hyperplane.
         Cast its representative line against the silhouette faces to decide. */
 
-        const PolytopePositionType position = isBlockedBySilhouette(aPolytope, aPolyhedron, aSilhouette);
+        bool grazing = false;
+        const PolytopePositionType position = isBlockedBySilhouette(aPolytope, aPolyhedron, aSilhouette, &grazing);
         V_TRACE("polytope " << aPolytope << " representative line decides " << position);
+
+        /* The cell is dropped whole on that answer, but its real lines may come in several families (the cell is a polytope,
+        its lines are where it meets the Plucker quadric), of which the line cast is of one. The outline of the patch
+        answers for all of them. The families of lines along a direction or through a point are flat: they have one. */
+        if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
+        {
+            if (position != OUTSIDE)
+            {
+                OutlineSides sides;
+                int planeToCut = -1;
+                const PolytopePositionType outlinePosition = getOutlinePosition(aPolytope, aPolyhedron, sides, planeToCut);
+                if (outlinePosition == BLOCKED)
+                {
+                    return BLOCKED;
+                }
+                if (outlinePosition == INTERSECTS && planeToCut >= 0 && !skipStraddleScan)
+                {
+                    return INTERSECTS;
+                }
+                if (outlinePosition == OUTSIDE && grazing)
+                {
+                    return OUTSIDE;
+                }
+            }
+        }
         return position;
+    }
+
+    template <class P, class S>
+    int VisibilitySequentialSolver<P, S>::getOutlinePlane(PluckerPolyhedron<P> *aPolyhedron, int aBegin, int anEnd, int &aSign)
+    {
+        const std::pair<int, int> key(std::min(aBegin, anEnd), std::max(aBegin, anEnd));
+        auto iter = mOutlinePlaneOfVertices.find(key);
+        if (iter == mOutlinePlaneOfVertices.end())
+        {
+            OutlinePlane plane;
+            plane.mBegin = mOutline.getVertex(key.first);
+            plane.mEnd = mOutline.getVertex(key.second);
+            const P line = mNormalization.normalizeHyperplane(MathGeometry::createEdgeFromPoints<P>(plane.mBegin, plane.mEnd));
+            /* Not registered as an occluder edge (see createMissingHyperplanes): a diagonal is not one, and the shadow
+            discontinuities leave out the facets no edge is registered for. */
+            bool hasMerged = false;
+            plane.mHyperplane = aPolyhedron->addHyperplane(line, mNormalization.isUnitNorm(), mTolerance, plane.mSign, hasMerged);
+            if constexpr (MathSoSSupported<P, S>::value)
+            {
+                if (!hasMerged && aPolyhedron->isSymbolic())
+                {
+                    aPolyhedron->setPerturbation(plane.mHyperplane, MathSoS<P, S>::perturbationOf(plane.mHyperplane));
+                }
+            }
+            iter = mOutlinePlaneOfVertices.insert(std::make_pair(key, int(mOutlinePlanes.size()))).first;
+            mOutlinePlanes.push_back(plane);
+        }
+        aSign = aBegin < anEnd ? 1 : -1;
+        return iter->second;
+    }
+
+    template <class P, class S>
+    PolytopePositionType VisibilitySequentialSolver<P, S>::getOutlinePosition(PluckerPolytope<P> *aPolytope, PluckerPolyhedron<P> *aPolyhedron,
+                                                                              OutlineSides &someSides, int &aPlaneToCut)
+    {
+        const int cMaximumFanCount = 8; // the vertices of a loop tried for the center of its diagonals
+
+        aPlaneToCut = -1;
+
+        // the side of the cell of the edge from aBegin to anEnd: 1, -1, or 0 for none, aPlane being then to cut if it can be
+        auto getSide = [&](int aBegin, int anEnd, int &aPlane)
+        {
+            int sign = 1;
+            const int index = getOutlinePlane(aPolyhedron, aBegin, anEnd, sign);
+            auto iter = someSides.find(index);
+            if (iter == someSides.end())
+            {
+                const OutlinePlane &plane = mOutlinePlanes[index];
+                const GeometryPositionType position = MathPredicates::getRelativePosition(aPolytope, aPolyhedron, aPolyhedron->get(plane.mHyperplane), mTolerance, plane.mHyperplane);
+                const int side = position == ON_POSITIVE_SIDE ? plane.mSign
+                    : position == ON_NEGATIVE_SIDE ? -plane.mSign
+                    : position == ON_BOTH_SIDES ? 0 : cSideInPlane;
+                iter = someSides.insert(std::make_pair(index, side)).first;
+            }
+            aPlane = iter->second == 0 ? index : -1;
+            return iter->second == cSideInPlane ? 0 : sign * iter->second;
+        };
+
+        int winding = 0;
+        for (const std::vector<int> &loop : mOutline.getLoops())
+        {
+            const int count = int(loop.size());
+            std::vector<int> sides(count);
+            std::vector<int> planes(count);
+            int positiveCount = 0;
+            int negativeCount = 0;
+            for (int i = 0; i < count; i++)
+            {
+                sides[i] = getSide(loop[i], loop[(i + 1) % count], planes[i]);
+                positiveCount += sides[i] > 0 ? 1 : 0;
+                negativeCount += sides[i] < 0 ? 1 : 0;
+            }
+            if (mOutline.getLoops().size() == 1 && (positiveCount == count || negativeCount == count))
+            {
+                return BLOCKED;
+            }
+
+            /* The diagonals from one vertex cut the loop in triangles, and any vertex gives the same count: the one that
+            leaves the fewest triangles undecided is taken. */
+            const int step = (count + cMaximumFanCount - 1) / cMaximumFanCount;
+            int fewest = count;
+            int loopWinding = 0;
+            int planeToCut = -1;
+            for (int apex = 0; apex < count && fewest > 0; apex += step)
+            {
+                int undecided = 0;
+                int fanWinding = 0;
+                int fanPlaneToCut = -1;
+                for (int k = 1; k + 1 < count && undecided < fewest; k++)
+                {
+                    const int i = (apex + k) % count;
+                    const int j = (apex + k + 1) % count;
+                    if (loop[i] == loop[apex] || loop[j] == loop[apex])
+                    {
+                        continue; // the loop comes back to the vertex: a flat triangle
+                    }
+                    // passed on two opposite sides, the triangle is not crossed
+                    int firstPlane = -1;
+                    const int first = getSide(loop[apex], loop[i], firstPlane);
+                    if (first * sides[i] < 0)
+                    {
+                        continue;
+                    }
+                    int lastPlane = -1;
+                    const int last = getSide(loop[j], loop[apex], lastPlane);
+                    if (first * last < 0 || sides[i] * last < 0)
+                    {
+                        continue;
+                    }
+                    if (first != 0 && sides[i] != 0 && last != 0)
+                    {
+                        fanWinding += first;
+                        continue;
+                    }
+                    undecided++;
+                    if (fanPlaneToCut < 0)
+                    {
+                        fanPlaneToCut = planes[i] >= 0 ? planes[i] : firstPlane >= 0 ? firstPlane : lastPlane;
+                    }
+                }
+                if (undecided < fewest)
+                {
+                    fewest = undecided;
+                    loopWinding = fanWinding;
+                    planeToCut = fanPlaneToCut;
+                }
+            }
+            if (fewest > 0)
+            {
+                aPlaneToCut = planeToCut;
+                return INTERSECTS;
+            }
+            winding += loopWinding;
+        }
+        return winding != 0 ? BLOCKED : OUTSIDE;
+    }
+
+    template <class P, class S>
+    void VisibilitySequentialSolver<P, S>::splitWithOutline(std::vector<int> &workingArray,
+                                                            std::unordered_set<PluckerPolytope<P> *> &toDelete,
+                                                            const Silhouette *aSilhouette,
+                                                            bool &earlyBlocked)
+    {
+        VisibilityExactQuery_<P, S> *query = VisibilitySolver<P, S>::mQuery;
+        PluckerPolytopeComplex<P> *complex = query->getComplex();
+        PluckerPolyhedron<P> *polyhedron = reinterpret_cast<PluckerPolyhedron<P> *>(complex->getPolyhedron());
+
+        // the cells to look at, by their slot of the working array, with the sides known of them
+        std::vector<std::pair<size_t, OutlineSides>> stack;
+        for (size_t i = 0; i < workingArray.size(); i++)
+        {
+            if (workingArray[i] >= 0)
+            {
+                stack.push_back(std::make_pair(i, OutlineSides()));
+            }
+        }
+
+        while (!stack.empty())
+        {
+            if (VisibilitySolver<P, S>::isTimedOut())
+            {
+                return;
+            }
+            const size_t slot = stack.back().first;
+            OutlineSides sides = std::move(stack.back().second);
+            stack.pop_back();
+
+            PluckerPolytope<P> *polytope = complex->getPolytope(workingArray[slot]);
+            if (polytope == nullptr)
+            {
+                continue;
+            }
+            polytope->computeEdgesIntersectingQuadric(polyhedron, mTolerance);
+            if (isBlockedBySilhouette(polytope, polyhedron, aSilhouette) == OUTSIDE)
+            {
+                continue;
+            }
+            int planeToCut = -1;
+            if (getOutlinePosition(polytope, polyhedron, sides, planeToCut) != INTERSECTS || planeToCut < 0)
+            {
+                continue;
+            }
+
+            const OutlinePlane &plane = mOutlinePlanes[planeToCut];
+            const P hyperplane = polyhedron->get(plane.mHyperplane);
+            PluckerPolytope<P> *pieces[2] = { new PluckerPolytope<P>(), new PluckerPolytope<P>() };
+            GeometryPositionType result = ON_UNKNOWN_POSITION;
+            {
+                HelperScopedTimer timer(query->getStatistic(), POLYTOPE_SPLIT);
+                query->getStatistic()->inc(POLYTOPE_SPLIT_COUNT);
+                query->getStatistic()->inc(OUTLINE_SPLIT_COUNT);
+                result = PluckerPolytopeSplitter<P, S>::split(polyhedron, hyperplane, polytope, pieces[0], pieces[1], plane.mHyperplane, mNormalization, mTolerance, query->getStatistic());
+            }
+            if (result != ON_BOTH_SIDES)
+            {
+                delete pieces[0];
+                delete pieces[1];
+                continue;
+            }
+            query->onCellSplit(polytope, pieces[0], pieces[1], polyhedron, plane.mHyperplane, plane.mBegin, plane.mEnd);
+            toDelete.insert(polytope);
+
+            // a cell on one side of a plane has its pieces there
+            for (auto iter = sides.begin(); iter != sides.end();)
+            {
+                iter = iter->second == 0 ? sides.erase(iter) : std::next(iter);
+            }
+
+            bool isSlotTaken = false;
+            for (PluckerPolytope<P> *piece : pieces)
+            {
+                // the pieces are kept or dropped as those of the silhouette edges (see splitWithAllSilhouetteEdges)
+                piece->computeEdgesIntersectingQuadric(polyhedron, mTolerance);
+                const bool isReal = piece->containsRealLines();
+                const bool isSmall = isReal && query->isCellBelowMinimumAperture(piece, polyhedron);
+                if (!isReal || isSmall)
+                {
+                    if (isSmall)
+                    {
+                        earlyBlocked = true;
+                        query->onCellHidden(piece, polyhedron);
+                    }
+                    delete piece;
+                    continue;
+                }
+                const int index = int(complex->getPolytopeCount());
+                complex->appendPolytope(piece);
+                size_t pieceSlot = slot;
+                if (isSlotTaken)
+                {
+                    pieceSlot = workingArray.size();
+                    workingArray.push_back(index);
+                }
+                else
+                {
+                    workingArray[slot] = index;
+                    isSlotTaken = true;
+                }
+                stack.push_back(std::make_pair(pieceSlot, sides));
+            }
+            if (!isSlotTaken)
+            {
+                workingArray[slot] = -1;
+            }
+        }
     }
 
     template <class P, class S>
@@ -919,6 +1242,10 @@ namespace visilib
 
             bool earlyBlocked = false;
             splitWithAllSilhouetteEdges(workingArray, toDelete, edges, shadows, earlyBlocked);
+            if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
+            {
+                splitWithOutline(workingArray, toDelete, aSilhouette, earlyBlocked);
+            }
 
             /* The survivors of a pass run to its end are on one side of every plane of the
             occluder: the classification below asks them that question no more. A pass given
@@ -1188,6 +1515,11 @@ namespace visilib
             std::map<const SilhouetteMeshFace *, FaceShadow> shadows;
             collectFaceShadows(myPolyhedron, edges, shadows);
             filterUnreachableFaces(shadows, myPolyhedron, beam, edges);
+
+            // the coordinates are floats: a vertex this close to a side is taken on it, but by an exact arithmetic
+            mOutlinePlanes.clear();
+            mOutlinePlaneOfVertices.clear();
+            mOutline.build(mySilhouette->getMeshFaces(), mySilhouette->getSilhouetteFaces(), mUnreachableFaces, MathIsExact<S>::value ? 0.0 : 1e-6);
 
             std::vector<int> intersectedPolytopes;
             classifyAllPolytopes(edges, complex, myPolyhedron, intersectedPolytopes, mySilhouette);

@@ -80,6 +80,10 @@ namespace visilib
     {
     public:
 
+        /** @brief The margin of a representative line (see RepresentativeLine) under which its cast, in floats, may hit a face
+        its cell only touches*/
+        static constexpr double cGrazingMargin = 1e-6;
+
         /** @brief  Compute if a point is inside a convex polygon */
         static bool isPointInsidePolygon(const GeometryConvexPolygon& aPolygon, const MathVector3d& aPoint, double tolerance);
 

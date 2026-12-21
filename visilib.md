@@ -246,8 +246,21 @@ the set of cells:
   in the query's list), never whole geometries: a pass subtracts one patch;
 - `isBlockedBySilhouette`: the representative line cast against the faces of the patch only
   (`getSilhouetteFaces()`). A patch is bounded by every edge a query line can cross between it and the rest of its
-  mesh (potential silhouette edges, border edges), all in its pass, so a cell split by them meets it wholly or not
-  at all. Another patch of the same geometry is not cut into the cell yet and would answer wrongly;
+  mesh (potential silhouette edges, border edges), all in its pass, so the lines of a split cell that can be moved
+  into one another all meet it, or all miss it. Another patch of the same geometry is not cut into the cell yet and
+  would answer wrongly;
+- `SilhouetteOutline` / `getOutlinePosition` / `splitWithOutline`: the line cast answers for its own family of lines,
+  and a cell (a polytope cut by the quadric) can hold several, that no line of the cell joins. Before the cell is
+  dropped as blocked, the outline of the patch (the closed loops of the edges its faces walk one way only; the
+  edges of the silhouette may leave gaps, outside of the shaft) must agree. A cell on the same side of every edge of
+  a loop has it wound around its lines: all blocked, proved. Otherwise the cell is cut by diagonals of the loop, until
+  the triangles of a fan are each crossed by all its lines or by none: a winding number that is not zero proves the
+  cell blocked, zero proves nothing (a line can cross a patch twice, in opposite ways) and leaves the answer to the line cast.
+  The vertices within 1e-6 of a side of the outline are left out (the subdivided sides, rounded to floats); only those exactly on
+  it for the exact arithmetics. The diagonals are not registered as occluder edges: they give no discontinuity. Not
+  used for a directional or a point light, whose cells are convex sets of lines;
+- a line cast from within 1e-6 of the boundary of its cell (`MathGeometry::cGrazingMargin`) may hit, in floats, a face the
+  cell only touches: such a hit yields to the outline, and in `validateLeafPolytope` to a leaf witness that sees;
 - `splitWithAllSilhouetteEdges` / `treatIntersectedPolytopes`: the cells the occluder intersects are split by its
   edges; children blocked or empty are dropped (`earlyBlocked`), a pass that blocked nothing is reverted;
 - at the end, each surviving cell is checked with `validateLeafPolytope` against the full scene, then
@@ -524,8 +537,9 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   seen under more than 140 degrees along the segment, or pierced by its line, is first cut by planes through the
   segment, each a split of the tree (the hyperplane of a parallel to the segment). Width 0.7 of the length: at 0.01,
   the aperture finder left up to 35% of the lines of a receiver undecided and lost up to 89%; at 0.7 at most 1.4%.
-  What remains is not rounding (GMP_RATIONAL has it too) nor the segment (a quad light there has it too): the
-  sequential solver marks some visible lines hidden (open; light 1 of `checkBakeSegment`, up to 0.43 of the light at a point).
+  The sequential solver used to mark visible lines hidden there (light 1 of `checkBakeSegment`, up to 0.43 of the
+  light at a point, a quad light too): one line answered for cells of several families. Fixed by the outline (section 4.2),
+  0.0015 at most now.
   Light: the integral of cos / r^2 along the segment (`MathLineForms::getSegmentIrradiance`),
   not on the scale of the form factor. Checked against brute force by `SceneBakeTest`. The arcs come from the
   segment's own query, which finds hardly any and fails on some receivers (open): the tree is then kept without them.
@@ -613,18 +627,22 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   over every triangle 1.0; image mean 0.2248 vs 0.2325). The sequential solver's tree is right there. Not
   investigated: a visible cell of the AF ending as HIDDEN (dropped without a verdict, then `finish`) or a split the
   tree does not see. The random-point checks of 7.2 missed it (the streak is thin); the Monte Carlo image finds it.
+- Pieces of a split cell are dropped when `containsRealLines()` is false, that is when no edge of the polytope crosses the
+  quadric; some hold real lines all the same (up to 82 sampled visible lines in one piece). In the sequential solver on
+  `degenerate_occlusion_fusion`, about 0.2% of the lines are wrongly hidden by it. `SolverCellFamiliesTest`
+  allows for one such cell (GMP_RATIONAL without the silhouettes). The aperture finder uses the same
+  test. Open.
 - SINGLE_TRIANGLE_03/04 planar checks (silhouettes on) reported missing arcs from the Fig. 3 rejection until
   the two-phase refactor (36 failing lines of ShadowDiscontinuityTest). They all pass since Phase 2 replays the
   cells against the final registry (section 1.1): 0 missing and 0 spurious points. For example, SINGLE_TRIANGLE_04
   at phi=0.3 went from 35 to 51 arcs (291/867 points missing before). The in-query extraction read each aperture
   finder cell against the registry as it was at certification, before the later pieces of its edges were
   registered.
-- Cracked cubes symmetry, wide light (0.631), sequential with GEOMETRY_ID: since the patch candidates, one EEE arc
-  and a corner of one quadrant are lost (69 arcs instead of 74; ray sampling stays symmetric). Cause found: a cell
-  of the crack split by a patch whose pieces are all UNDEFINED (representative line outside the piece) is reverted
-  as if nothing were blocked; the cell left straddling the patch ends in a mixed leaf, and the leaf witness drops it.
-  Keeping the split for an undecided piece fixes the case but blows up the hidden objects scene; classifying the
-  piece with a `findLeafWitness` line instead loses more arcs (those lines graze the edges). Open.
+- Cracked cubes symmetry, wide light (0.631), sequential with GEOMETRY_ID: the patch candidates lost one EEE arc and a
+  corner of one quadrant (69 arcs). Fixed by the outline (section 4.2): 76 arcs, symmetric. The revert of a pass whose
+  pieces are all UNDEFINED, the cause found then, is still there: a cell left straddling a patch ends in a mixed leaf,
+  and the leaf witness drops it. Keeping the split for an undecided piece blows up the hidden objects scene;
+  classifying the piece with a `findLeafWitness` line instead loses more arcs (those lines graze the edges).
 - degenerate_hairline_slot (SolverOrderingTest): ray sampling answers HIDDEN, expected VISIBLE; the same before the
   patch candidates (527c7de), an order dependence of the slot_off_axis_01 family.
 - NOISY_CUBE arcs depended on the previous queries in the process; probably the silhouette cache collision (fixed in

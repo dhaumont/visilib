@@ -2056,6 +2056,14 @@ namespace visilib
         std::set<SilhouetteMeshFace*> intersectedFaces;
         bool hit = findSceneIntersection(centerLine.first, centerLine.second, intersectedFaces);
 
+        /* A line this close to the boundary of the leaf may hit, in the floats of the cast, a face the leaf only touches
+        (an exact arithmetic calls it inside, however close): another line of the leaf may prove it visible. */
+        if (hit && myRepresentative.insideCell && myRepresentative.margin < MathGeometry::cGrazingMargin
+            && findLeafWitness(aPolytope, polyhedron) == 1)
+        {
+            return 1;
+        }
+
         return hit ? 0 : 1;
     }
 

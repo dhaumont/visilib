@@ -94,6 +94,7 @@ const TestDefinition cTests[] =
     { "SolverFatRayTest", &SolverFatRayTest },
     { "SolverExcludedFacesTest", &SolverExcludedFacesTest },
     { "SolverClipOccludersTest", &SolverClipOccludersTest },
+    { "SolverCellFamiliesTest", &SolverCellFamiliesTest },
     { "SolverEdgeCases", &SolverEdgeCases },
     { "DegenerateSceneGeometryTest", &DegenerateSceneGeometryTest },
     { "SolverDegenerateTests", &SolverDegenerateTests },

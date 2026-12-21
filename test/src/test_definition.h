@@ -47,6 +47,7 @@ bool SolverConsistencyTest(std::string&);
 bool SolverFatRayTest(std::string&);
 bool SolverExcludedFacesTest(std::string&);
 bool SolverClipOccludersTest(std::string&);
+bool SolverCellFamiliesTest(std::string&);
 bool MathFaceBvhTest(std::string&);
 bool SolverEdgeCases(std::string&);
 bool SolverDegenerateTests(std::string&);
