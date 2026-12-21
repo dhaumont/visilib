@@ -1671,6 +1671,20 @@ bool MathLazyRationalTest(std::string&)
 		LAZY_CHECK(L::getStatistics().intervalDecisions == before + 1);
 		LAZY_CHECK(b.hasInterval());
 	}
+
+	{//a value out of a cancellation, wider in double than itself: decided by MPFI, which narrows its double interval
+		const L big(1e8), small(1e-8);
+		const L x = (big + small) - big; // the double interval is about [-3e-8, 3e-8]
+		LAZY_CHECK(x.lower() < 0.0 && x.upper() > 0.0);
+		// to_double does not take the middle of that interval (about 0) but the MPFI one
+		LAZY_CHECK(std::fabs(x.to_double() - 1e-8) < 1e-20);
+		LAZY_CHECK(x > L(0.0));
+		LAZY_CHECK(x.lower() > 0.0 && x.upper() < 2e-8);
+		// a division by it, and the nodes built from it, are bounded in double
+		const L q = L(1.0) / x;
+		LAZY_CHECK(std::isfinite(q.lower()) && std::isfinite(q.upper()));
+		LAZY_CHECK(q > L(9.9e7) && q < L(1.01e8));
+	}
 #endif
 #undef LAZY_CHECK
 #endif
@@ -1839,6 +1853,22 @@ static bool checkLazyFloat(const char* aName)
 		LAZY_CHECK(!x.hasOperands());
 		LAZY_CHECK(encloses(x, q));
 	}
+
+#ifdef ENABLE_MPFI
+	{//a value out of a cancellation, wider in double than itself: decided by MPFI, which narrows its double interval
+		const L big(1e8), small(1e-8);
+		const L x = (big + small) - big; // the double interval is about [-3e-8, 3e-8]
+		LAZY_CHECK(x.lower() < 0.0 && x.upper() > 0.0);
+		// to_double does not take the middle of that interval (about 0) but the MPFI one
+		LAZY_CHECK(std::fabs(x.to_double() - 1e-8) < 1e-20);
+		LAZY_CHECK(x > L(0.0));
+		LAZY_CHECK(x.lower() > 0.0 && x.upper() < 2e-8);
+		// a division by it, and the nodes built from it, are bounded in double
+		const L q = L(1.0) / x;
+		LAZY_CHECK(std::isfinite(q.lower()) && std::isfinite(q.upper()));
+		LAZY_CHECK(q > L(9.9e7) && q < L(1.01e8));
+	}
+#endif
 
 	{//the tolerance: a leaf holding that of F
 		const L tolerance = MathArithmetic<L>::Tolerance();

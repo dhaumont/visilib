@@ -51,7 +51,10 @@ that value:
   interval, computed with it: the bounds in round to nearest, widened by one ulp each (round to nearest errs by at most
   half an ulp), so that the interval always contains the real value of the expression;
 - a comparison the double intervals cannot decide asks the MPFI intervals (cIntervalPrecision bits), computed on
-  demand from those of the operands and kept: a node holds one only once a comparison asked for it. Without MPFI
+  demand from those of the operands and kept: a node holds one only once a comparison asked for it. The double
+  intervals of the two nodes are then narrowed to their MPFI ones, so that the nodes built from them later start from
+  tight double intervals (a value out of a cancellation, wider in double than itself, would otherwise make every
+  expression built on it undecidable in double: a division by it is unbounded). Without MPFI
   (ENABLE_MPFI undefined), this stage is left out and the values of the arithmetic decide; the answers are the same, the
   comparisons close to a tie cost more (an evaluation of their expression);
 - a comparison those cannot decide either (an exact zero, or a difference beyond their precision) asks the values of
@@ -196,6 +199,8 @@ struct MathLazy
     /** @brief The precision, in bits, of the MPFI intervals.*/
     static constexpr mpfr_prec_t cIntervalPrecision = 256;
 #endif
+    /** @brief The relative width below which the middle of the double interval is taken as the value (see to_double).*/
+    static constexpr double cNarrowWidth = 1e-12;
 
     MathLazy() : mNode(zero())
     {
@@ -260,6 +265,8 @@ struct MathLazy
         }
 #ifdef ENABLE_MPFI
         const int interval = mpfi_cmp(intervalOf(a.mNode), intervalOf(b.mNode));
+        narrowToInterval(*a.mNode, intervalOf(a.mNode));
+        narrowToInterval(*b.mNode, intervalOf(b.mNode));
         if (interval != 0 && !mpfi_nan_p(intervalOf(a.mNode)) && !mpfi_nan_p(intervalOf(b.mNode)))
         {
             getStatistics().intervalDecisions++;
@@ -297,8 +304,9 @@ struct MathLazy
     }
 
     /** @brief A double close to the value: the value of the arithmetic rounded when it is known, otherwise the middle
-    of the double interval, or of the MPFI interval when the double one is unbounded, or the value of the arithmetic
-    rounded when neither is bounded.*/
+    of the double interval when it is narrow (cNarrowWidth relative), or the middle of the MPFI interval, or the value of
+    the arithmetic rounded when the MPFI interval is unbounded. The middle of a wide double interval says little: that
+    of [-w, w] is 0, whatever the value.*/
     double to_double() const
     {
         const Node& n = *mNode;
@@ -306,7 +314,7 @@ struct MathLazy
         {
             return Traits::toDouble(*n.exact);
         }
-        if (std::isfinite(n.lo) && std::isfinite(n.hi))
+        if (std::isfinite(n.lo) && std::isfinite(n.hi) && n.hi - n.lo <= cNarrowWidth * std::max(std::fabs(n.lo), std::fabs(n.hi)))
         {
             return n.lo == n.hi ? n.lo : 0.5 * n.lo + 0.5 * n.hi;
         }
@@ -464,6 +472,27 @@ private:
         setAround(*n, v);
         return n;
     }
+
+#ifdef ENABLE_MPFI
+    /** @brief Narrow the double interval of the node to anInterval, its MPFI interval, rounded outward: both enclose
+    the real value, so does their intersection.*/
+    static void narrowToInterval(Node& n, mpfi_srcptr anInterval)
+    {
+        if (mpfi_nan_p(anInterval))
+        {
+            return;
+        }
+        mpfr_t bound;
+        mpfr_init2(bound, cIntervalPrecision);
+        mpfi_get_left(bound, anInterval);
+        const double lo = mpfr_get_d(bound, MPFR_RNDD);
+        mpfi_get_right(bound, anInterval);
+        const double hi = mpfr_get_d(bound, MPFR_RNDU);
+        mpfr_clear(bound);
+        n.lo = std::max(n.lo, lo);
+        n.hi = std::min(n.hi, hi);
+    }
+#endif
 
     /** @brief A node of the expression, with its double interval.*/
     static std::shared_ptr<Node> makeNode(Operation anOperation, const std::shared_ptr<Node>& a, const std::shared_ptr<Node>& b)

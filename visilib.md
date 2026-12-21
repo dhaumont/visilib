@@ -311,6 +311,14 @@ fixed in d1d6314, which was another loss of arcs the rejection exposed).
     the float). `MathLazyGmpFloatTest`/`MathLazyMpfrTest` check bit-for-bit agreement on random DAGs;
     `LazyFloatAgreementTest` compares the answers on VisibilityTest configurations (not in the VisibilityTest matrix).
   - One thread-local `MathLazyStatistics` for all three feeds the `LAZY_*_COUNT` collectors.
+  - A comparison decided by MPFI narrows both nodes' double intervals to their MPFI ones: a value out of a cancellation
+    is wider in double than itself, and without it everything built on it stays undecidable in double (the
+    `1 / (|o1| + |o2|)` of `MathGeometry::interpolate` was unbounded, and so every vertex split from it).
+    `to_double` takes the middle of the double interval only when it is narrow (1e-12 relative), the MPFI middle
+    otherwise (that of [-w, w] is 0, whatever the value).
+  - Measured on model_cone (2026-12-20): LAZY_RATIONAL 36 s where GMP_RATIONAL times out at 60 s; the lazy floats
+    are about 2-3x slower than eager (LAZY_GMP_FLOAT 2.1 s vs 0.7 s). A lazy node (~65 ns) already costs more than the
+    665-bit mpf operation it defers (~48 ns): the lazy floats cannot win, they are kept as an opt-in.
 - `math_integer_predicates.h`: occluders and sources snapped to an integer grid; exact predicates on 128-bit integers
   between input lines.
 - `math_sos.h`: Simulation of Simplicity (Edelsbrunner–Mücke) for the CSG in exact arithmetic: each hyperplane gets a
