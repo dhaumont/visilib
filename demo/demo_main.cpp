@@ -623,6 +623,26 @@ namespace visilibDemo
             mEnlargedGround = polygon;
             return polygon;
         }
+        /* The ground enlarged as prepareBake enlarges it (getEnlargedGround, kept per case), for an image that reads no
+        bake; aGiven, the ground of the light, when it cannot be. */
+        std::vector<MathVector3d> getImageGround(const std::vector<MathVector3d>& aGiven)
+        {
+            const DemoConfiguration& c = mDemoConfiguration;
+            // the ground of the bake: the receiver polygon, as prepareBake takes it
+            std::vector<MathVector3d> given;
+            for (size_t i = 0; i + 2 < v1.size(); i += 3)
+                given.push_back(MathVector3d(v1[i], v1[i + 1], v1[i + 2]));
+            DemoReceiverPatch patch;
+            if (meshContainer == nullptr || v0.empty() || !DemoReceiverGrouping::makePatch(given, patch))
+                return aGiven;
+            if (mEnlargedGroundKey == c.caseFileName())
+                return mEnlargedGround;
+            DemoSceneTriangles triangles;
+            triangles.build(*meshContainer);
+            const VisibilityExactQueryConfiguration config = DemoSceneBaker::makeConfiguration(makeQueryConfiguration(), c.extractsShadow(), c.extractsDiscontinuities());
+            return getEnlargedGround(triangles, patch, config);
+        }
+
         std::string mSplitMessage;          /* what the geometry split did, shown under its combo */
         bool mSplitGeometryScene = false;   /* the scene was built with its geometry split, at mSplitGeometrySize */
         double mSplitGeometrySize = 0.0;
@@ -764,9 +784,10 @@ namespace visilibDemo
         }
 
         /* A bake on disk freezes every setting of its name and hash (DemoConfiguration::caseFileName,
-        DemoSceneBaker::computeHash): the scene, the light, the aperture and Monte Carlo, the receivers, split and
-        extract, the solver and its arithmetic. Clear bake deletes it and frees them. What only shapes a run (threads,
-        budget, retry, backface culling), the display, the ray tracing and the mode stay free. */
+        DemoSceneBaker::computeHash): the occluder transform, the light, the aperture and Monte Carlo, the receivers,
+        split and extract, the solver and its arithmetic. Clear bake deletes it and frees them. What only shapes a run
+        (threads, budget, retry, backface culling), the display, the ray tracing and the mode stay free, and so does the
+        geometry, frozen only while a bake runs: another geometry is another bake. */
         bool isBakeLocked() const
         {
             return mDemoConfiguration.usesBake() && mBakeOnDisk;
@@ -1073,13 +1094,18 @@ namespace visilibDemo
             mRenderer->setBackfaceCulling(scene && mDemoConfiguration.sceneBackfaceCulling);
             if (scene)
             {
-                // the ground as baked (enlarged when the bake enlarged it), Monte Carlo included when a bake of these
-                // settings is loaded; else as given
+                /* The ground as baked (enlarged when the bake enlarged it), Monte Carlo included when a bake of these
+                settings is loaded; else enlarged as the bake would enlarge it (Monte Carlo, Lazy and Soft shadow volume
+                need no bake, split ground or not); the ambient occlusion takes it as given. */
                 std::vector<MathVector3d> ground;
                 if (mDemoConfiguration.hasSceneGround())
                 {
-                    const bool loaded = mBake != nullptr && mBakeName == mDemoConfiguration.caseFileName() && !mDemoConfiguration.isAmbientOcclusion();
-                    ground = loaded ? mBake->getGroundPolygon(0) : light.getReceiver();
+                    const bool ambient = mDemoConfiguration.isAmbientOcclusion();
+                    const bool loaded = mBake != nullptr && mBakeName == mDemoConfiguration.caseFileName() && !ambient;
+                    if (loaded)
+                        ground = mBake->getGroundPolygon(0);
+                    else if (!ambient && mDemoConfiguration.isReceiverEnlarged())
+                        ground = getImageGround(light.getReceiver());
                     if (ground.size() < 3)
                         ground = light.getReceiver();
                 }
@@ -2405,9 +2431,11 @@ namespace visilibDemo
             DemoConfiguration& c = mDemoConfiguration;
             if (!sectionHeader("Scene", DemoConfiguration::SECTION_SCENE, true, true))
                 return;
-            // the scene of the bake: frozen while it is on disk (the headers still fold)
+            /* The geometry is part of the name of the bake: another one is another bake, which leaves the one on disk as
+            it is. Frozen only while a bake runs; the transform below stays frozen by the bake on disk (the headers
+            still fold). */
             const bool locked = isBakeLocked();
-            ImGui::BeginDisabled(locked);
+            ImGui::BeginDisabled(mBaker.isRunning());
 
             /* The descriptions of the occluder folder, listed once and again on demand: a scene written to the
             folder while the demo runs shows up on Rescan. */
