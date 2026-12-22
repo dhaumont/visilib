@@ -3,8 +3,8 @@
   "filename": "../abacus.obj",
   "format": "obj",
   "size": 1.0,
-  "rotationX": 0.0,
-  "rotationY": 0.0,
+  "rotationX": 1.5707964,
+  "rotationY": -1.5707964,
   "rotationZ": 0.0,
   "fitToUnitBox": true
 }

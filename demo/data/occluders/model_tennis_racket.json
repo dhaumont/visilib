@@ -3,8 +3,8 @@
   "filename": "../tennis-racket.obj",
   "format": "obj",
   "size": 1.0,
-  "rotationX": 0.0,
+  "rotationX": 0.7853982,
   "rotationY": 0.0,
-  "rotationZ": 0.0,
+  "rotationZ": -1.5707964,
   "fitToUnitBox": true
 }

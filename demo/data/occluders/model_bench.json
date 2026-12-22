@@ -3,8 +3,8 @@
   "filename": "../bench.glb",
   "format": "glb",
   "size": 1.0,
-  "rotationX": 0.0,
-  "rotationY": 0.0,
+  "rotationX": -1.5707964,
+  "rotationY": 3.1415927,
   "rotationZ": 0.0,
   "fitToUnitBox": true
 }
