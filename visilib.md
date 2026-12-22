@@ -571,6 +571,49 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   record, stale hash), `MathSplitTreeTest` (write/read round trip, three kinds), `agent_verification/scene_check.cpp`
   (image against Monte Carlo, and each tree at its centroid against 256 shadow rays).
 
+### 7.4 Lazy trees: soft shadows and ambient occlusion (lazyvisibility.pdf, analyticao.pdf)
+
+Exact at each point without a query nor a CSG: `VisibilityLazyTree` (`visibility_lazy_tree.h`) is a BSP tree of the lines
+from a polygon (the **anchor**: the light, or the lit surface for the ambient occlusion), whose hyperplanes are those of
+the occluder edges, grown where the points asked need it. A point pushes the convex fragment of its lines (of the light,
+or of a half cube of directions) down the tree; a leaf with occluders left takes one, is replaced by the chain of its
+edges, and gives the others to the new leaves by the signs of the lines anchor vertex -> occluder vertex (Theorem 1).
+- **Two corrections to the papers.** An occluder whose plane cuts the anchor is crossed in both directions: two inside
+  cells (every edge form negative, or every one positive), not one. And the tree decides on lines, so the occluders are
+  cut to the front of the surface, and to its side of the light (`VisibilityLazyOccluders`,
+  `visibility_lazy_occluders.h`; the clipped polygons keep the lines of the whole edges).
+- **What keeps the trees small** (the papers always grow): an occluder no line of the fragment crosses is not inserted;
+  a leaf is settled for all its lines only after `cMissedShare` x n fragments met none of its n occluders. For the ambient
+  occlusion, the depth is decided for the point too (`AmbientPoint`): stop at a hit within the radius along the whole
+  fragment, ignore what is behind a hit or out of the radius, insert the nearest first. Without these a tree of a few
+  dozen occluders had 1e5 nodes.
+- `VisibilityLazyShadow` (`visibility_lazy_shadow.h`): `reset(scene, light, surface, normal)`, `light(x, n)`. A segment
+  light is an anchor of two vertices: no strip. The surface must be on one side of the plane of the light.
+- `VisibilityLazyAmbientOcclusion` (`visibility_lazy_ambient_occlusion.h`): `getOcclusion(x)`. The radius is an exact sphere:
+  `MathLineForms::getFormFactorInSphere` has the closed form of the arcs where it cuts the plane of an occluder. Where
+  several occluders are hit, the fragment is cut where two are at the same distance (linear in the direction), so
+  crossing triangles are exact. The falloff, 1 - sqrt(t / radius), is the mean of the occlusion over nested radii, by
+  Gauss-Legendre: the one approximation, about 1e-4.
+- The scene is a prepared `GeometryOccluderSet`, only read; one object per thread. Doubles only.
+- **Renderer** (`DemoRayTracer::LAZY`, `shadeLazyPoints`): the points of a band of rows, grouped by triangle, side seen and
+  side of the light plane, cut into groups of at most 256 points; for the ambient occlusion also of at most 0.1 radius
+  (larger ones meet many more occluders, and get much slower). Each group has its tree.
+- **Demo**: the scene mode's Method "Lazy"; the fourth mode, "Ambient occlusion" (`DemoConfiguration::AMBIENT_OCCLUSION`,
+  a scene mode too: `isSceneRendering`; `usesBake` tells whether a bake plays a part), with Lazy, Split tree and Monte
+  Carlo.
+- **Ambient occlusion by split trees**: the leaves of a split tree tell no distance, so its radius is a **box**, the
+  rectangle of the receiver grown by the radius, and as high. Each of its five faces plays the light of a query
+  (`DemoSceneBaker::getAmbientTiles`), or each of their tiles with "Split large polygons: Hemisphere" (the answer is the
+  same). The light index of the bake records numbers them; each patch has its own count. The side faces start 1e-4
+  radius above the surface. The box reaches farther than the sphere: the images differ from the two others by design.
+  Most where a large occluder is nearly at the radius: a ground 0.19 under a cube, radius 0.2, is 0.94 open in the
+  sphere, 0.4 in the box.
+- Checks: `LazyShadowTest` (against the light cut by every triangle in turn, 1e-14; planes cutting the light, contact,
+  segment light), `LazyAmbientOcclusionTest` (closed form of a ceiling, rays), `AmbientOcclusionBakeTest` (the trees against the
+  lazy tree in the box, whole faces against tiles, stop and resume); `agent_verification/lazy_check.cpp` (images and
+  times against Monte Carlo). Monte Carlo with Embree skips the occluders nearer than 1e-5 of the scene: a pixel near a
+  contact can differ, the lazy value being right.
+
 ## 8. Demo, tests, case files
 
 - Demo: `demo/demo_main.cpp` (ImGui/GLUT), scenes in `demo/demo_helper.cpp` (`createLightingScene`,
@@ -703,3 +746,11 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   SEQ. In `SceneBakeTest`'s split check, the outer corners of the corner tiles get 0.41 from the AF, against 0.494
   from SEQ, the whole ground and ray sampling. Not investigated; it may share a cause with the triangulation
   dependence above.
+- **Thin cells lost by the sequential solver, found by the ambient occlusion** (2026-12-21, `AmbientOcclusionBakeTest`: three
+  triangles over a quad, the sources the faces of the box around each receiver). At 129 of 150 points the trees of the
+  whole faces, those of the faces cut in tiles and the lazy tree of 7.4 agree to 1e-6 (mostly 1e-9). At the 21 others,
+  one of the two bakes is off, by up to 1e-3, where the other agrees with the lazy tree. Which points changes with the
+  precision, the useless edge rejection and the silhouette optimization. Not investigated.
+- **The aperture finder's trees are wrong in that same scene**: 105 of the 150 points, by up to 0.47 of the hemisphere (the
+  lazy tree, the sequential solver and rays agree there). The ambient occlusion mode runs the sequential solver by
+  default. Not investigated; the lazy tree is a cheap reference for it.

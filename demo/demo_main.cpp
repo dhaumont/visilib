@@ -684,13 +684,36 @@ namespace visilibDemo
                 }
             }
             std::shared_ptr<DemoBakedScene> bake = std::make_shared<DemoBakedScene>();
-            bake->setPatches(std::move(patches), triangles.size(), 1);
-
             aJob = DemoSceneBaker::Job();
-            aJob.light = v0;
+            if (c.isAmbientOcclusion())
+            {
+                // no light: each side of a receiver has a query per tile of the box around it
+                aJob.ambientOcclusion = true;
+                aJob.radius = c.getAmbientRadius();
+                aJob.hemisphereEdge = c.splitsHemisphere() ? c.sceneHemisphereSize : 0.0;
+                std::vector<size_t> tiles;
+                double total = 0.0;
+                for (const DemoReceiverPatch& patch : patches)
+                {
+                    const double count = DemoSceneBaker::getAmbientTileCount(patch, aJob.radius, aJob.hemisphereEdge);
+                    total += count;
+                    tiles.push_back(total > 2e6 ? 0 : size_t(count));
+                }
+                if (total > 2e6)
+                {
+                    mBakeMessage = "the hemisphere split would make too many queries: raise its maximum edge";
+                    return false;
+                }
+                bake->setPatches(std::move(patches), triangles.size(), tiles);
+            }
+            else
+            {
+                bake->setPatches(std::move(patches), triangles.size(), 1);
+                aJob.light = v0;
+            }
             aJob.config = config;
             aJob.groundSplit = c.hasSceneGround() && c.splitsGround();
-            aJob.hash = DemoSceneBaker::computeHash(triangles, *bake, aJob.light, aJob.config);
+            aJob.hash = DemoSceneBaker::computeHash(triangles, *bake, aJob);
             aJob.path = getBakePath();
             aJob.maximumSeconds = c.sceneMaxSeconds;
             aJob.retryFailed = mBakeRetryFailed;
@@ -737,7 +760,7 @@ namespace visilibDemo
         void refreshBakeOnDisk()
         {
             std::error_code error;
-            mBakeOnDisk = mDemoConfiguration.isSceneRendering() && std::filesystem::exists(getBakePath(), error);
+            mBakeOnDisk = mDemoConfiguration.usesBake() && std::filesystem::exists(getBakePath(), error);
         }
 
         /* A bake on disk freezes every setting of its name and hash (DemoConfiguration::caseFileName,
@@ -746,7 +769,7 @@ namespace visilibDemo
         budget, retry, backface culling), the display, the ray tracing and the mode stay free. */
         bool isBakeLocked() const
         {
-            return mDemoConfiguration.isSceneRendering() && mBakeOnDisk;
+            return mDemoConfiguration.usesBake() && mBakeOnDisk;
         }
 
         /* Bake the receivers of the current settings, resuming from their file. */
@@ -800,7 +823,10 @@ namespace visilibDemo
                     ImGui::TextDisabled("Clear bake to bake again");
                 return;
             }
-            const DemoBakedScene::Counts counts = mBake->getCounts(0, mDemoConfiguration.sceneBackfaceCulling);
+            // the ambient occlusion counts its queries, one per tile of each side, the scene rendering its sides
+            const bool ambient = mDemoConfiguration.isAmbientOcclusion();
+            const char* unit = ambient ? "queries" : "receiver sides";
+            const DemoBakedScene::Counts counts = mBake->getCounts(ambient ? DemoBakedScene::cAllLights : 0, mDemoConfiguration.sceneBackfaceCulling);
             if (mBaker.isRunning())
             {
                 char text[200];
@@ -816,14 +842,14 @@ namespace visilibDemo
                     }
                 }
                 if (!queries.empty())
-                    snprintf(text, sizeof(text), "%zu / %zu receiver sides (%zu receivers in view first), %zu queries on %zu threads, the longest receiver %zu for %.1f s",
-                        counts.getDone(), counts.total, mBaker.getInsideCount(), queries.size(), mBaker.getThreadCount(), longestPatch, longest);
+                    snprintf(text, sizeof(text), "%zu / %zu %s (%zu receivers in view first), %zu queries on %zu threads, the longest receiver %zu for %.1f s",
+                        counts.getDone(), counts.total, unit, mBaker.getInsideCount(), queries.size(), mBaker.getThreadCount(), longestPatch, longest);
                 else
-                    snprintf(text, sizeof(text), "%zu / %zu receiver sides (%zu receivers in view first)", counts.getDone(), counts.total, mBaker.getInsideCount());
+                    snprintf(text, sizeof(text), "%zu / %zu %s (%zu receivers in view first)", counts.getDone(), counts.total, unit, mBaker.getInsideCount());
                 ImGui::ProgressBar(counts.total > 0 ? float(counts.getDone()) / float(counts.total) : 0.0f, ImVec2(-FLT_MIN, 0), text);
             }
-            ImGui::Text("%zu receivers, %zu / %zu sides baked (%zu done, %zu unlit, %zu timed out, %zu failed), %.1f s of queries",
-                mBake->getPatches().size(), counts.getDone(), counts.total, counts.trees, counts.unlit, counts.timedOut, counts.failed, counts.seconds);
+            ImGui::Text("%zu receivers, %zu / %zu %s baked (%zu done, %zu unlit, %zu timed out, %zu failed), %.1f s of queries",
+                mBake->getPatches().size(), counts.getDone(), counts.total, ambient ? "queries" : "sides", counts.trees, counts.unlit, counts.timedOut, counts.failed, counts.seconds);
             if (mDemoConfiguration.extractsDiscontinuities())
                 ImGui::Text("%zu shadow discontinuities", counts.arcs);
             if (mBakeName != name)
@@ -838,13 +864,19 @@ namespace visilibDemo
             DemoConfiguration& c = mDemoConfiguration;
             if (!sectionHeader("Scene rendering", DemoConfiguration::SECTION_SCENE_RENDERING, true))
                 return;
-            ImGui::TextDisabled("one exact query per receiver, baked to disk, then ray traced (see complete_scene.md)");
+            const bool bakes = c.usesBake();   // else the lazy or the Monte Carlo ambient occlusion: no query, nothing to bake
+            if (!bakes)
+                ImGui::TextDisabled("no bake: the image is computed from the scene");
+            else if (c.isAmbientOcclusion())
+                ImGui::TextDisabled("exact queries from each receiver to the box around it, baked to disk, then ray traced");
+            else
+                ImGui::TextDisabled("one exact query per receiver, baked to disk, then ray traced (see complete_scene.md)");
             const bool baking = mBaker.isRunning();
             ImGui::BeginDisabled(baking);
             // the choices that make the bake: frozen while it is on disk (see isBakeLocked)
             ImGui::BeginDisabled(isBakeLocked());
             const char* groupings[] = { DemoReceiverGrouping::typeName(DemoReceiverGrouping::PER_TRIANGLE), DemoReceiverGrouping::typeName(DemoReceiverGrouping::PLANAR_PATCHES) };
-            if (ImGui::Combo("Receivers", &c.sceneGrouping, groupings, IM_ARRAYSIZE(groupings)))
+            if (bakes && ImGui::Combo("Receivers", &c.sceneGrouping, groupings, IM_ARRAYSIZE(groupings)))
                 forceDisplay = true;
             /* The receivers baked: the geometry and the ground, the geometry, or the ground only (the geometry then gets
             the flat shading, as in the shadow mode). */
@@ -865,11 +897,30 @@ namespace visilibDemo
                 ImGui::EndCombo();
             }
             /* Split large polygons: the scene triangles (the scene is built again with them split), the ground (cut into
-            tiles), or both, so that no receiver query is too large. Each split has a bake of its own. */
+            tiles), and, for the ambient occlusion, the hemisphere (the faces of the box of each receiver), so that no
+            query is too large. Each split has a bake of its own. */
+            if (bakes)
             {
-                const char* splits[] = { "None", "Geometry", "Ground", "Ground + geometry" };
                 const bool geometryBefore = c.splitsGeometry();
-                if (ImGui::Combo("Split large polygons", &c.sceneSplit, splits, IM_ARRAYSIZE(splits)))
+                const int splitBefore = c.sceneSplit;
+                std::string preview;
+                auto addName = [&preview](bool aSplit, const char* aName)
+                {
+                    if (aSplit)
+                        preview += (preview.empty() ? "" : " + ") + std::string(aName);
+                };
+                addName(c.splitsGeometry(), "Geometry");
+                addName(c.splitsGround(), "Ground");
+                addName(c.splitsHemisphere(), "Hemisphere");
+                if (ImGui::BeginCombo("Split large polygons", preview.empty() ? "None" : preview.c_str()))
+                {
+                    ImGui::CheckboxFlags("Geometry##split", &c.sceneSplit, DemoConfiguration::SPLIT_GEOMETRY);
+                    ImGui::CheckboxFlags("Ground##split", &c.sceneSplit, DemoConfiguration::SPLIT_GROUND);
+                    if (c.isAmbientOcclusion())
+                        ImGui::CheckboxFlags("Hemisphere##split", &c.sceneSplit, DemoConfiguration::SPLIT_HEMISPHERE);
+                    ImGui::EndCombo();
+                }
+                if (c.sceneSplit != splitBefore)
                 {
                     forceDisplay = true;
                     if (c.splitsGeometry() != geometryBefore)
@@ -877,7 +928,22 @@ namespace visilibDemo
                     DemoSceneBaker::Job job;
                     prepareBake(false, job);
                 }
-                if (c.sceneSplit != DemoConfiguration::SPLIT_NONE)
+                if (c.splitsHemisphere())
+                {
+                    float size = float(c.sceneHemisphereSize);
+                    if (ImGui::SliderFloat("Hemisphere maximum edge", &size, 0.005f, 10.0f, "%.3f", ImGuiSliderFlags_Logarithmic))
+                        c.sceneHemisphereSize = std::max(1e-4, double(size));
+                    if (ImGui::IsItemDeactivatedAfterEdit())
+                    {
+                        forceDisplay = true;
+                        DemoSceneBaker::Job job;
+                        prepareBake(false, job);
+                    }
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip("The longest edge of the tiles of the five faces around each receiver, in scene units:\n"
+                                          "each tile has its own query. The ambient occlusion is the same for any size.");
+                }
+                if (c.splitsGeometry() || c.splitsGround())
                 {
                     float size = float(c.sceneSplitSize);
                     if (ImGui::SliderFloat("Maximum edge", &size, 0.005f, 10.0f, "%.3f", ImGuiSliderFlags_Logarithmic))
@@ -903,7 +969,7 @@ namespace visilibDemo
             /* What the query of each receiver extracts: the split tree that lights the ray-traced image (the shadow), the
             shadow discontinuities drawn in the 3D view, or both. Each choice has a bake of its own. */
             const char* extracts[] = { "shadow", "discontinuity", "shadow+discontinuity" };
-            if (ImGui::Combo("Extract", &c.sceneExtract, extracts, IM_ARRAYSIZE(extracts)))
+            if (!c.isAmbientOcclusion() && ImGui::Combo("Extract", &c.sceneExtract, extracts, IM_ARRAYSIZE(extracts)))
             {
                 forceDisplay = true;
                 // the bake of the new settings, when there is one
@@ -921,7 +987,12 @@ namespace visilibDemo
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Only the front side of each receiver (the winding of its triangles) is baked and shown,\n"
                                   "in the 3D view and in the ray-traced image. Off, a bake adds the back sides to the same file.");
-            if (ImGui::InputDouble("Max seconds per receiver", &c.sceneMaxSeconds, 1.0, 10.0, "%.1f"))
+            if (!bakes)
+            {
+                ImGui::EndDisabled();
+                return;
+            }
+            if (ImGui::InputDouble(c.isAmbientOcclusion() ? "Max seconds per query" : "Max seconds per receiver", &c.sceneMaxSeconds, 1.0, 10.0, "%.1f"))
                 c.sceneMaxSeconds = std::max(0.0, c.sceneMaxSeconds);
             ImGui::SameLine();
             ImGui::TextDisabled("(0: none)");
@@ -943,8 +1014,8 @@ namespace visilibDemo
         {
             /* Without the shadows the light alone is read, as by Monte Carlo (no tree, no bake, no shadow ray): the
             image needs no query. */
-            const bool shadows = mDemoConfiguration.display.softShadowShadows;
-            const bool monteCarlo = !shadows || mDemoConfiguration.display.softShadowMethod == DemoRayTracer::MONTE_CARLO;
+            const bool shadows = mDemoConfiguration.hasImageShadows();
+            const bool monteCarlo = !shadows || mDemoConfiguration.getImageMethod() != DemoRayTracer::SPLIT_TREE;   // or lazy: no bake either
             const bool scene = mDemoConfiguration.isSceneRendering();
             visilib::VisibilityLightGeometry light;
             std::shared_ptr<const DemoBakedScene> bake;
@@ -1007,12 +1078,16 @@ namespace visilibDemo
                 std::vector<MathVector3d> ground;
                 if (mDemoConfiguration.hasSceneGround())
                 {
-                    const bool loaded = mBake != nullptr && mBakeName == mDemoConfiguration.caseFileName();
+                    const bool loaded = mBake != nullptr && mBakeName == mDemoConfiguration.caseFileName() && !mDemoConfiguration.isAmbientOcclusion();
                     ground = loaded ? mBake->getGroundPolygon(0) : light.getReceiver();
                     if (ground.size() < 3)
                         ground = light.getReceiver();
                 }
                 mRenderer->setScene(light, ground, bake, mDemoConfiguration.display.softShadowSamples, mDemoConfiguration.hasSceneGeometry());
+                if (shadows && mDemoConfiguration.getImageMethod() == DemoRayTracer::LAZY)
+                    mRenderer->setLazy();
+                if (mDemoConfiguration.isAmbientOcclusion())
+                    mRenderer->setAmbientOcclusion(mDemoConfiguration.getAmbientRadius(), mDemoConfiguration.display.ambientFalloff);
             }
             else if (monteCarlo)
                 mRenderer->setLight(light, mDemoConfiguration.display.softShadowSamples);
@@ -1100,25 +1175,90 @@ namespace visilibDemo
             mImageHeight = mRenderer->getHeight();
         }
 
-        /* The settings of the soft shadow image, its progress and the split tree it is lit with. */
-        void drawSoftShadowSection()
+        /* The shadows of the image, and their method: the shadow mode has no lazy one. */
+        void drawSoftShadowMethod()
         {
             DemoDisplayOptions& d = mDemoConfiguration.display;
-            if (!sectionHeader("Soft shadow image", DemoConfiguration::SECTION_SOFT_SHADOW, false))
-                return;
             ImGui::TextDisabled("the receiver lit through the split tree of the exact query (lazy visibility, Mora et al. 2012)");
-            // each change traces the image again (see the Ray tracing menu)
             // off: the surfaces lit by the whole light, without the split tree or shadow rays (no query or bake needed)
             if (ImGui::Checkbox("Shadows", &d.softShadowShadows))
                 requestRender();
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Off: every surface gets the whole light in front of it; the split tree and the shadow rays are not used");
             ImGui::BeginDisabled(!d.softShadowShadows);
-            const char* methods[] = { "Split tree (exact)", "Monte Carlo" };
-            if (ImGui::Combo("Method", &d.softShadowMethod, methods, IM_ARRAYSIZE(methods)))
+            // the order of DemoRayTracer::Method
+            const char* methods[] = { "Split tree (exact)", "Monte Carlo", "Lazy" };
+            int method = mDemoConfiguration.getImageMethod();
+            if (ImGui::Combo("Method", &method, methods, mDemoConfiguration.isSceneRendering() ? 3 : 2))
+            {
+                d.softShadowMethod = method;
                 requestRender();
+            }
+            if (mDemoConfiguration.isSceneRendering() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Split tree: from the bake of one exact query per receiver.\n"
+                                  "Monte Carlo: shadow rays to samples of the light, no bake.\n"
+                                  "Lazy: exact, no bake: each point grows the part of the tree it needs (Mora et al. 2012).");
             ImGui::EndDisabled();
-            const bool monteCarlo = d.softShadowShadows && d.softShadowMethod == DemoRayTracer::MONTE_CARLO;
+        }
+
+        /* The method of the ambient occlusion, its radius and its falloff. */
+        void drawAmbientOcclusionMethod()
+        {
+            DemoDisplayOptions& d = mDemoConfiguration.display;
+            const char* methods[] = { "Lazy", "Split tree (exact)", "Monte Carlo" };
+            const int values[] = { DemoRayTracer::LAZY, DemoRayTracer::SPLIT_TREE, DemoRayTracer::MONTE_CARLO };
+            int method = d.softShadowMethod == DemoRayTracer::LAZY ? 0 : d.softShadowMethod == DemoRayTracer::SPLIT_TREE ? 1 : 2;
+            if (ImGui::Combo("Method", &method, methods, IM_ARRAYSIZE(methods)))
+            {
+                d.softShadowMethod = values[method];
+                requestRender();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Lazy: exact within the radius, no bake: each point grows the part of the tree it needs.\n"
+                                  "Split tree: exact queries from each receiver to the box around it, baked to disk; the box holds\n"
+                                  "the points within the radius of the receiver, so it reaches a little farther than the two others.\n"
+                                  "Monte Carlo: rays over the hemisphere, no bake.");
+            const bool splitTree = d.softShadowMethod == DemoRayTracer::SPLIT_TREE;
+            // the radius is in the name of the bake: frozen while it is on disk
+            ImGui::BeginDisabled(isBakeLocked());
+            float radius = float(mDemoConfiguration.ambientRadius);
+            if (ImGui::SliderFloat("Radius##ambient", &radius, 0.01f, 2.0f, "%.3f", ImGuiSliderFlags_Logarithmic))
+            {
+                mDemoConfiguration.ambientRadius = std::max(1e-4, double(radius));
+                if (!splitTree)
+                    requestRender();
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit() && splitTree)
+                forceDisplay = true;
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("The occluders farther than it do not count, in units of the global scaling");
+            // the leaves of the split trees are open or blocked, without a distance
+            ImGui::BeginDisabled(splitTree);
+            bool falloff = d.ambientFalloff && !splitTree;
+            if (ImGui::Checkbox("Falloff", &falloff))
+            {
+                d.ambientFalloff = falloff;
+                requestRender();
+            }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("An occluder at the distance t weighs 1 - sqrt(t / radius) instead of 1.\nNot through the split trees, which do not know the distance.");
+        }
+
+        /* The settings of the soft shadow image, its progress and the split tree it is lit with. */
+        void drawSoftShadowSection()
+        {
+            DemoDisplayOptions& d = mDemoConfiguration.display;
+            const bool ambient = mDemoConfiguration.isAmbientOcclusion();
+            if (!sectionHeader(ambient ? "Ambient occlusion" : "Soft shadow image", DemoConfiguration::SECTION_SOFT_SHADOW, ambient))
+                return;
+            if (ambient)
+                drawAmbientOcclusionMethod();
+            else
+                drawSoftShadowMethod();
+            // each change traces the image again (see the Ray tracing menu)
+            const bool monteCarlo = mDemoConfiguration.hasImageShadows() && mDemoConfiguration.getImageMethod() == DemoRayTracer::MONTE_CARLO;
             if (monteCarlo && ImGui::InputInt("Samples per point", &d.softShadowSamples, 16, 64))
             {
                 d.softShadowSamples = std::max(1, std::min(4096, d.softShadowSamples));
@@ -1133,7 +1273,7 @@ namespace visilibDemo
                 requestRender();
             }
             const char* shadings[] = { "Irradiance", "Visibility ratio" };
-            if (ImGui::Combo("Shading", &d.softShadowShading, shadings, IM_ARRAYSIZE(shadings)))
+            if (!ambient && ImGui::Combo("Shading", &d.softShadowShading, shadings, IM_ARRAYSIZE(shadings)))
                 mImageDirty = true;
 
             const bool scene = mDemoConfiguration.isSceneRendering();
@@ -1156,7 +1296,14 @@ namespace visilibDemo
             if (mRenderer != nullptr && !isRendering())
             {
                 const DemoRayTracer::Statistics& r = mRenderer->getStatistics();
-                if (mRenderer->getMethod() == DemoRayTracer::MONTE_CARLO)
+                if (mRenderer->getMethod() == DemoRayTracer::LAZY)
+                {
+                    ImGui::Text("Image %dx%d, %d rays per pixel (lazy) in %.2f s, %.1f nodes visited per receiver ray", mRenderer->getWidth(), mRenderer->getHeight(),
+                        mRenderer->getSupersampling() * mRenderer->getSupersampling(), r.seconds, r.meanVisited);
+                    if (r.lazyTrees > 0)
+                        ImGui::Text("%zu trees, of %.1f occluders and %.0f nodes on average", r.lazyTrees, double(r.lazyOccluders) / double(r.lazyTrees), double(r.lazyNodes) / double(r.lazyTrees));
+                }
+                else if (mRenderer->getMethod() == DemoRayTracer::MONTE_CARLO)
                     ImGui::Text("Image %dx%d, %d rays per pixel (Monte Carlo, %d samples) in %.2f s, %zu shadow rays (%.1f M/s)", mRenderer->getWidth(), mRenderer->getHeight(),
                         mRenderer->getSupersampling() * mRenderer->getSupersampling(), mRenderer->getSamples(), r.seconds, r.shadowRays,
                         r.seconds > 0.0 ? 1e-6 * double(r.shadowRays) / r.seconds : 0.0);
@@ -1239,7 +1386,7 @@ namespace visilibDemo
         {
             // the scene mode enlarges the ground only, when it is baked
             const DemoConfiguration& c = mDemoConfiguration;
-            const bool enlarged = c.isShadowDiscontinuity() || (c.isSceneRendering() && c.hasSceneGround());
+            const bool enlarged = c.isShadowDiscontinuity() || (c.isSceneRendering() && c.hasSceneGround() && !c.isAmbientOcclusion());
             if (!enlarged || occluderSet == nullptr || v0.empty() || v1.empty())
                 return v1;
             std::vector<float> source, displayed;
@@ -1355,7 +1502,7 @@ namespace visilibDemo
         {
             const DemoConfiguration& c = mDemoConfiguration;
             if (!mBaker.isRunning() || !c.isSceneRendering() || mBake == nullptr || mBakeName != c.caseFileName()
-                || !c.display.softShadowShadows || c.display.softShadowMethod == DemoRayTracer::MONTE_CARLO)
+                || !c.hasImageShadows() || c.getImageMethod() != DemoRayTracer::SPLIT_TREE)
             {
                 return;
             }
@@ -1387,7 +1534,7 @@ namespace visilibDemo
 
             /* The animation moves the light once the query of its last position is answered, and computes the new
             position: each step is computed in full, but the interface is not frozen meanwhile. */
-            if (animated && !isQueryRunning() && !mComputeRequested && !isBakeLocked())
+            if (animated && !mDemoConfiguration.isAmbientOcclusion() && !isQueryRunning() && !mComputeRequested && !isBakeLocked())
             {
                 stepAnimation();
                 mComputeRequested = true;
@@ -1415,7 +1562,7 @@ namespace visilibDemo
             if (mBaker.poll())
             {
                 const std::string error = mBaker.getError();
-                const DemoBakedScene::Counts counts = mBake != nullptr ? mBake->getCounts(0, mDemoConfiguration.sceneBackfaceCulling) : DemoBakedScene::Counts();
+                const DemoBakedScene::Counts counts = mBake != nullptr ? mBake->getCounts(DemoBakedScene::cAllLights, mDemoConfiguration.sceneBackfaceCulling) : DemoBakedScene::Counts();
                 std::cout << "Bake: " << counts.getDone() << " of " << counts.total << " receivers" << (error.empty() ? "" : ", ") << error << std::endl;
                 if (!error.empty())
                     mBakeMessage = error;
@@ -1657,7 +1804,7 @@ namespace visilibDemo
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
 
             std::string text;
-            const bool split = mDemoConfiguration.display.softShadowShadows && mDemoConfiguration.display.softShadowMethod != DemoRayTracer::MONTE_CARLO;
+            const bool split = mDemoConfiguration.hasImageShadows() && mDemoConfiguration.getImageMethod() == DemoRayTracer::SPLIT_TREE;
             if (mDemoConfiguration.display.rayTracing == DemoDisplayOptions::RAY_TRACING_OFF)
                 text = "Ray tracing is off";
             else if (isRendering())
@@ -2077,7 +2224,8 @@ namespace visilibDemo
             /* The main button: Bake (or Stop bake) in the scene rendering mode, else Compute (or Interrupt while a query
             runs). With the split view, the Ray tracing menu beside it: the image is traced again on its own. */
             const bool split = isSplitView();
-            const bool scene = mDemoConfiguration.isSceneRendering();
+            // a bake in progress keeps its Stop button, whatever the method chosen meanwhile
+            const bool scene = mDemoConfiguration.usesBake() || (mDemoConfiguration.isSceneRendering() && mBaker.isRunning());
             refreshBakeOnDisk();
             // the row: the main button, Clear bake in the scene mode, the Ray tracing menu with the split view
             const int columns = 1 + (scene ? 1 : 0) + (split ? 1 : 0);
@@ -2113,7 +2261,7 @@ namespace visilibDemo
                     stopQuery(false);
                 }
             }
-            else if (ImGui::Button("Compute##compute", buttonSize))
+            else if (ImGui::Button(mDemoConfiguration.isAmbientOcclusion() ? "Render##compute" : "Compute##compute", buttonSize))
             {
                 requestCompute();
             }
@@ -2125,9 +2273,9 @@ namespace visilibDemo
             drawModeChoice();
             if (isBakeLocked() && !mBaker.isRunning())
                 ImGui::TextDisabled("settings frozen by the bake on disk: Clear bake to change them");
-            if (mDemoConfiguration.isSceneRendering())
+            if (scene)
                 drawBakeStatus();
-            else
+            else if (!mDemoConfiguration.isSceneRendering())
                 drawStatus();
             if (!mStatusMessage.empty())
                 ImGui::TextWrapped("%s", mStatusMessage.c_str());
@@ -2166,11 +2314,19 @@ namespace visilibDemo
         {
             DemoConfiguration& c = mDemoConfiguration;
             int mode = int(c.mode);
-            bool modeChanged = ImGui::RadioButton("From-region visibility", &mode, DemoConfiguration::REGION_VISIBILITY);
-            ImGui::SameLine();
-            modeChanged |= ImGui::RadioButton("Shadow discontinuity", &mode, DemoConfiguration::SHADOW_DISCONTINUITY);
-            ImGui::SameLine();
-            modeChanged |= ImGui::RadioButton("Scene rendering", &mode, DemoConfiguration::SCENE_RENDERING);
+            bool modeChanged = false;
+            const char* names[] = { "From-region visibility", "Shadow discontinuity", "Scene rendering", "Ambient occlusion" };
+            static_assert(IM_ARRAYSIZE(names) == DemoConfiguration::MODE_COUNT, "one name per mode");
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            for (int i = 0; i < DemoConfiguration::MODE_COUNT; i++)
+            {
+                // on the line of the previous one, unless the pane is too narrow for it
+                const float width = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(names[i]).x;
+                if (i > 0 && ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right)
+                    ImGui::SameLine();
+                modeChanged |= ImGui::RadioButton(names[i], &mode, i);
+            }
             if (modeChanged && mode != int(c.mode))
             {
                 c.setMode(DemoConfiguration::Mode(mode));
@@ -2355,18 +2511,22 @@ namespace visilibDemo
         void drawQueryLight()
         {
             DemoConfiguration& c = mDemoConfiguration;
-            if (!sectionHeader("Query: light", DemoConfiguration::SECTION_QUERY_LIGHT, true))
+            const bool lit = !c.isAmbientOcclusion();   // no light: the ground alone
+            if (!sectionHeader(lit ? "Query: light" : "Ground", DemoConfiguration::SECTION_QUERY_LIGHT, true))
                 return;
 
             const float twoPi = 2.0f * (float)M_PI;
             if (active_source > 1)
                 active_source = 0;
-            ImGui::RadioButton("Light", &active_source, 0); ImGui::SameLine();
-            ImGui::RadioButton("Receiver", &active_source, 1);
+            if (lit)
+            {
+                ImGui::RadioButton("Light", &active_source, 0); ImGui::SameLine();
+                ImGui::RadioButton("Receiver", &active_source, 1);
+            }
             // the light and the receiver of the bake: frozen while it is on disk
             ImGui::BeginDisabled(isBakeLocked());
 
-            if (active_source == 0)
+            if (active_source == 0 && lit)
             {
                 const char* light_items[] = { "Area", "Point", "Directional" };
                 int light = int(c.lightKind);
@@ -2782,7 +2942,7 @@ namespace visilibDemo
 
                 ImGui::Separator();
                 // they move the light: not while a bake on disk freezes it
-                ImGui::BeginDisabled(isQueryRunning() || isBakeLocked());
+                ImGui::BeginDisabled(isQueryRunning() || isBakeLocked() || mDemoConfiguration.isAmbientOcclusion());
                 if (ImGui::Button("step")) {
                     // one step of the animation, computed
                     animated = false;
@@ -2839,6 +2999,8 @@ namespace visilibDemo
             drawn as that one point, as a source of a single vertex would be, rather than as the polygon it
             stands for. The query itself still receives the polygon. */
             std::vector<float> source = v0;
+            if (mDemoConfiguration.isAmbientOcclusion())
+                source.clear();   // no light
             if (mDemoConfiguration.getLightType() == VisibilityLightType::POINT && v0.size() > 3)
             {
                 const size_t count = v0.size() / 3;
@@ -3003,8 +3165,8 @@ namespace visilibDemo
                 for (size_t p = 0; p < patches.size(); p++)
                 {
                     // the side most baked: a tree on either side shows as a tree (with the culling, the front side alone)
-                    const DemoBakeStatus front = mBake->getEntry(0, p, DemoBakedScene::FRONT).status;
-                    const DemoBakeStatus back = culling ? front : mBake->getEntry(0, p, DemoBakedScene::BACK).status;
+                    const DemoBakeStatus front = mBake->getStatus(p, DemoBakedScene::FRONT);
+                    const DemoBakeStatus back = culling ? front : mBake->getStatus(p, DemoBakedScene::BACK);
                     const DemoBakeStatus status = front == DemoBakeStatus::TREE || back == DemoBakeStatus::TREE ? DemoBakeStatus::TREE
                         : front == DemoBakeStatus::PENDING || back == DemoBakeStatus::PENDING ? DemoBakeStatus::PENDING
                         : front == DemoBakeStatus::UNLIT && back == DemoBakeStatus::UNLIT ? DemoBakeStatus::UNLIT : DemoBakeStatus::FAILED;
@@ -3291,7 +3453,7 @@ namespace visilibDemo
         size_t mLastEdgeCount = 0;
         bool mComputeRequested = false;       // Compute was asked for: the query starts at the next frame it can
         bool mStale = false;                  // the settings changed since the last query: its results are withdrawn
-        float mComputePaneHeight = 95.0f;     // the height of the top pane, set by its splitter
+        float mComputePaneHeight = 118.0f;    // the height of the top pane, set by its splitter
         float mEtaAnimation = 0.0f;           // the phase of the tilt of the polygons in the region animation
 
         std::shared_ptr<const visilib::VisibilitySplitTree> mSplitTree; // the split tree of the last complete exact shadow query

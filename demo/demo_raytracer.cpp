@@ -20,9 +20,15 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include "demo_raytracer.h"
 
+#include "demo_helper.h"
+#include "visibility_lazy_ambient_occlusion.h"
+#include "visibility_lazy_shadow.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
 #include <limits>
 #include <random>
 #include <thread>
@@ -43,6 +49,14 @@ namespace visilibDemo
 
         /* The tiles of the image: square, of this many pixels a side. */
         const int cTileSide = 8;
+
+        /* Lazy: the view rays of a band of tiles (their points wait in memory), and the points of a group. */
+        const size_t cBandSamples = 2000000;
+        const size_t cGroupPoints = 256;
+        /* Lazy ambient occlusion: the largest side of a group, in radii. The occluders of a point are around it, not in one
+        direction as for a light: a larger group meets many more, and its tree cuts the hemisphere of each point by the
+        edges of all of them. */
+        const double cGroupExtent = 0.1;
     }
 
     void DemoRayTracer::setTree(std::shared_ptr<const VisibilitySplitTree> aTree)
@@ -66,6 +80,7 @@ namespace visilibDemo
         mLightGeometry = aLightGeometry;
         mMethod = aBake != nullptr ? SPLIT_TREE : MONTE_CARLO;
         mSceneMode = true;
+        mAmbient = false;
         mTree = nullptr;
         mEntries.clear();
         mPatchNormals.clear();
@@ -77,7 +92,11 @@ namespace visilibDemo
             for (size_t p = 0; p < aBake->getPatches().size(); p++)
             {
                 for (size_t side = 0; side < DemoBakedScene::SIDE_COUNT; side++)
-                    mEntries.push_back(aBake->getEntry(0, p, side));
+                {
+                    mEntries.push_back(std::vector<DemoBakeEntry>());
+                    for (size_t light = 0; light < aBake->getLightCount(p); light++)
+                        mEntries.back().push_back(aBake->getEntry(light, p, side));
+                }
                 mPatchNormals.push_back(aBake->getPatches()[p].normal);
             }
             mTrianglePatches = aBake->getTrianglePatches();
@@ -138,6 +157,13 @@ namespace visilibDemo
         mSamples = std::max(1, aSamples);
     }
 
+    void DemoRayTracer::setAmbientOcclusion(double aRadius, bool aFalloff)
+    {
+        mAmbient = true;
+        mRadius = std::max(aRadius, 1e-30);
+        mFalloff = aFalloff;
+    }
+
     int DemoRayTracer::findGroundPatch(const MathVector3d& aPoint) const
     {
         const GroundTiles& tiles = mGroundTiles;
@@ -174,6 +200,8 @@ namespace visilibDemo
     void DemoRayTracer::setTriangles(std::vector<MathVector3d> someTriangles)
     {
         mTriangles = std::move(someTriangles);
+        mLazyOccluders.reset();
+        mLazyMeshes.reset();
         mCaster.build(mTriangles, mEmbree, mPacketWidth);
         mOffset = mTriangles.size() < 3 ? 1e-9 : 1e-7 * std::max(1e-30, mCaster.getDiagonal());
     }
@@ -352,6 +380,46 @@ namespace visilibDemo
         }
     }
 
+    void DemoRayTracer::addAmbientSamples(const MathVector3d& x, const MathVector3d& n, size_t aView, Tile& aTile) const
+    {
+        // sqrt(N) x sqrt(N) jittered strata of a disc, lifted to the hemisphere: the density of the directions is the cosine
+        LightEstimate& estimate = aTile.estimates[aView];
+        estimate.sampled = true;
+        estimate.unoccluded = 1.0;
+        MathVector3d u, v;
+        DemoReceiverGrouping::getBasis(n, u, v);
+        std::mt19937 generator(aTile.seeds[aView]);
+        std::uniform_real_distribution<double> uniform(0.0, 1.0);
+        const int side = std::max(1, int(std::lround(std::sqrt(double(mSamples)))));
+        for (int i = 0; i < side; i++)
+        {
+            for (int j = 0; j < side; j++)
+            {
+                const double r2 = (i + uniform(generator)) / side;
+                const double angle = 2.0 * M_PI * (j + uniform(generator)) / side;
+                const double r = std::sqrt(r2);
+                estimate.weights += 1.0;
+                aTile.shadowRays.add(x, (u * (r * std::cos(angle)) + v * (r * std::sin(angle)) + n * std::sqrt(1.0 - r2)) * mRadius, 1.0);
+                aTile.shadowViews.push_back(aView);
+                aTile.shadowWeights.push_back(1.0);
+            }
+        }
+    }
+
+    MathVector3d DemoRayTracer::getSurfaceNormal(int aHit) const
+    {
+        MathVector3d normal(0, 0, 0);
+        if (aHit >= 0)
+            normal = MathVector3d::cross(mTriangles[3 * size_t(aHit) + 1] - mTriangles[3 * size_t(aHit)], mTriangles[3 * size_t(aHit) + 2] - mTriangles[3 * size_t(aHit)]);
+        else if (mAmbient)
+            for (size_t i = 1; i + 1 < mGround.size(); i++)
+                normal += MathVector3d::cross(mGround[i] - mGround[0], mGround[i + 1] - mGround[0]);
+        else
+            normal = mLight.getReceiverNormal();
+        const double length = normal.getNorm();
+        return length > 0.0 ? normal * (1.0 / length) : MathVector3d(0, 0, 0);
+    }
+
     void DemoRayTracer::shadeSample(const MathVector3d& point, int hit, const MathVector3d& unit, size_t aView, Tile& aTile, size_t& aVisited) const
     {
         Sample& sample = aTile.samples[aView];
@@ -443,21 +511,56 @@ namespace visilibDemo
         aSample.unoccluded = float(unoccluded);
     }
 
+    void DemoRayTracer::openFromTrees(const std::vector<DemoBakeEntry>& someEntries, const MathVector3d& x, const MathVector3d& n, float aFlatShade, Sample& aSample, size_t& aVisited) const
+    {
+        // every tile is needed: one not baked yet gives the flat shading, one timed out or failed leaves it unresolved
+        aSample.kind = RECEIVER;
+        for (const DemoBakeEntry& entry : someEntries)
+        {
+            if (entry.status == DemoBakeStatus::TIMED_OUT || entry.status == DemoBakeStatus::FAILED)
+            {
+                aSample.kind = UNRESOLVED;
+                return;
+            }
+            if (entry.status == DemoBakeStatus::PENDING || (entry.status == DemoBakeStatus::TREE && entry.tree == nullptr))
+                aSample.kind = SURFACE;
+        }
+        if (aSample.kind == SURFACE)
+        {
+            aSample.shade = aFlatShade;
+            return;
+        }
+        double visible = 0.0, undecided = 0.0;
+        VisibilitySplitTree::Fragments fragments;
+        for (const DemoBakeEntry& entry : someEntries)
+        {
+            if (entry.status != DemoBakeStatus::TREE)
+                continue;   // the back of a one-sided patch: closed
+            entry.tree->queryFromPoint(x, fragments, true);
+            aVisited += fragments.visited;
+            for (const std::vector<MathVector3d>& fragment : fragments.visible)
+                visible += getFrontFormFactor(x, n, fragment);
+            for (const std::vector<MathVector3d>& fragment : fragments.undecided)
+                undecided += getFrontFormFactor(x, n, fragment);
+        }
+        aSample.visible = float(std::min(1.0, visible));
+        aSample.undecided = float(undecided);
+        aSample.unoccluded = 1.0f;
+    }
+
     void DemoRayTracer::shadeSceneSample(const MathVector3d& aPoint, int aHit, const MathVector3d& aUnit, size_t aView, Tile& aTile, size_t& aVisited) const
     {
         Sample& aSample = aTile.samples[aView];
         // the normal of the surface, on the side the view ray meets
-        MathVector3d normal = aHit == -2 ? mLight.getReceiverNormal()
-            : MathVector3d::cross(mTriangles[3 * aHit + 1] - mTriangles[3 * aHit], mTriangles[3 * aHit + 2] - mTriangles[3 * aHit]);
-        const double length = normal.getNorm();
-        if (!(length > 0.0))
+        MathVector3d normal = getSurfaceNormal(aHit);
+        if (normal.isZero(0.0))
         {
             aSample.kind = SURFACE;
             aSample.shade = 0.2f;
             return;
         }
-        normal = normal * (1.0 / length);
-        if (normal.dot(aUnit) > 0.0)
+        const bool back = normal.dot(aUnit) > 0.0;
+        if (back)
             normal = normal * -1.0;
 
         // the ground only: the triangles get the flat shading (a bake without them has no patch for them either)
@@ -468,8 +571,29 @@ namespace visilibDemo
             return;
         }
 
+        auto addLazyPoint = [&](unsigned char aSide, double anUnoccluded)
+        {
+            LazyPoint point;
+            point.position = aPoint;
+            point.hit = aHit;
+            point.side = aSide;
+            point.pixel = aTile.pixels[aView];
+            point.unoccluded = float(anUnoccluded);
+            aTile.lazyPoints.push_back(point);
+        };
+        if (mAmbient && mMethod != SPLIT_TREE)   // with a bake, see below
+        {
+            aSample.kind = RECEIVER;
+            aSample.unoccluded = 1.0f;
+            if (mMethod == LAZY)
+                addLazyPoint(back ? 1 : 0, 1.0);
+            else
+                addAmbientSamples(aPoint + normal * mOffset, normal, aView, aTile);
+            return;
+        }
+
         // no shadow: the whole light in front of the side met, without a tree or a shadow ray
-        if (!mShadows)
+        if (!mShadows && !mAmbient)
         {
             aSample.kind = RECEIVER;
             aSample.unoccluded = float(getUnoccluded(aPoint, normal));
@@ -477,7 +601,18 @@ namespace visilibDemo
             return;
         }
 
-        if (mMethod == MONTE_CARLO)
+        if (mMethod == LAZY && mLight.getKind() == VisibilityLightType::AREA)
+        {
+            const double unoccluded = getUnoccluded(aPoint, normal);
+            aSample.kind = RECEIVER;
+            aSample.unoccluded = float(unoccluded);
+            const bool beyond = mLight.getSource().size() > 2 && mLight.getSourceNormal().dot(aPoint - mLight.getSource()[0]) < 0.0;
+            if (unoccluded > 0.0)
+                addLazyPoint((unsigned char)((back ? 1 : 0) | (beyond ? 2 : 0)), unoccluded);
+            return;
+        }
+
+        if (mMethod != SPLIT_TREE)
         {
             const double unoccluded = getUnoccluded(aPoint, normal);
             aSample.kind = RECEIVER;
@@ -488,10 +623,17 @@ namespace visilibDemo
 
         const int patch = aHit == -2 ? findGroundPatch(aPoint) : (size_t(aHit) < mTrianglePatches.size() ? mTrianglePatches[size_t(aHit)] : -1);
         // the side of the patch the view ray meets has its own tree
-        static const DemoBakeEntry cPending;
+        static const std::vector<DemoBakeEntry> cPending(1);
         const bool known = patch >= 0 && size_t(patch) < mPatchNormals.size();
         const size_t side = known && mPatchNormals[size_t(patch)].dot(normal) < 0.0 ? DemoBakedScene::BACK : DemoBakedScene::FRONT;
-        const DemoBakeEntry& entry = known ? mEntries[DemoBakedScene::SIDE_COUNT * size_t(patch) + side] : cPending;
+        const std::vector<DemoBakeEntry>& entries = known && !mEntries[DemoBakedScene::SIDE_COUNT * size_t(patch) + side].empty()
+            ? mEntries[DemoBakedScene::SIDE_COUNT * size_t(patch) + side] : cPending;
+        if (mAmbient)
+        {
+            openFromTrees(entries, aPoint, normal, float(0.2 + 0.6 * std::fabs(normal.dot(aUnit))), aSample, aVisited);
+            return;
+        }
+        const DemoBakeEntry& entry = entries[0];
         switch (entry.status)
         {
         case DemoBakeStatus::TREE:
@@ -670,11 +812,21 @@ namespace visilibDemo
         }
 
         // 3. Monte Carlo: the shadow rays of all the points cast together, the free ones summed back to their point
-        mCaster.castOccluded(aTile.shadowRays);
         aRays += aTile.shadowRays.size();
-        for (size_t k = 0; k < aTile.shadowRays.size(); k++)
-            if (aTile.shadowRays.hits[k] == 0)
-                aTile.estimates[aTile.shadowViews[k]].free += aTile.shadowWeights[k];
+        if (mAmbient && mFalloff)
+        {
+            // the ambient occlusion with its falloff: an occluder leaves open the square root of its share of the radius
+            mCaster.castClosest(aTile.shadowRays);
+            for (size_t k = 0; k < aTile.shadowRays.size(); k++)
+                aTile.estimates[aTile.shadowViews[k]].free += aTile.shadowRays.hits[k] < 0 ? 1.0 : std::sqrt(std::max(0.0, std::min(1.0, aTile.shadowRays.ends[k])));
+        }
+        else
+        {
+            mCaster.castOccluded(aTile.shadowRays);
+            for (size_t k = 0; k < aTile.shadowRays.size(); k++)
+                if (aTile.shadowRays.hits[k] == 0)
+                    aTile.estimates[aTile.shadowViews[k]].free += aTile.shadowWeights[k];
+        }
         for (size_t s = 0; s < aTile.samples.size(); s++)
         {
             const LightEstimate& estimate = aTile.estimates[s];
@@ -710,6 +862,159 @@ namespace visilibDemo
         }
     }
 
+    void DemoRayTracer::shadeLazyPoints(std::vector<LazyPoint>& somePoints, std::atomic<float>& aProgress, float aBegin, float anEnd, const std::atomic<bool>& aStop)
+    {
+        // the points of one triangle, seen from one side and on one side of the light, next to one another
+        std::sort(somePoints.begin(), somePoints.end(), [](const LazyPoint& a, const LazyPoint& b)
+        {
+            return a.hit != b.hit ? a.hit < b.hit : (a.side != b.side ? a.side < b.side : a.pixel < b.pixel);
+        });
+        typedef std::pair<size_t, size_t> Range;
+        std::vector<Range> ranges;   // the work left, the last one first
+        for (size_t begin = 0; begin < somePoints.size();)
+        {
+            size_t end = begin + 1;
+            while (end < somePoints.size() && somePoints[end].hit == somePoints[begin].hit && somePoints[end].side == somePoints[begin].side)
+                end++;
+            ranges.push_back(Range(begin, end));
+            begin = end;
+        }
+        std::stable_sort(ranges.begin(), ranges.end(), [](const Range& a, const Range& b) { return a.second - a.first < b.second - b.first; });
+
+        std::mutex mutex;
+        std::condition_variable changed;
+        size_t working = 0;   // the ranges some thread is on: it may give back halves of them
+        std::atomic<size_t> done(0);
+        const bool segment = mLight.getSource().size() == 2;
+
+        auto shade = [&](const Range& aRange, visilib::VisibilityLazyShadow& aShadow, visilib::VisibilityLazyAmbientOcclusion& anAmbient, const MathVector3d& n,
+            const std::vector<MathVector3d>& aSurface, Statistics& aStatistics)
+        {
+            VisibilityLazyTree& tree = mAmbient ? anAmbient.getTree() : aShadow.getTree();
+            if (mAmbient)
+                anAmbient.reset(*mLazyOccluders, aSurface, n, mRadius, mFalloff);
+            else
+                aShadow.reset(*mLazyOccluders, mLight.getSource(), aSurface, n);
+            for (size_t i = aRange.first; i < aRange.second && !aStop; i++)
+            {
+                LazyPoint& point = somePoints[i];
+                if (mAmbient)
+                {
+                    point.visible = float(1.0 - anAmbient.getOcclusion(point.position));
+                }
+                else
+                {
+                    const VisibilitySplitTree::Lighting lighting = aShadow.light(point.position, n);
+                    point.visible = lighting.unoccluded > 0.0 ? float(std::min(1.0, lighting.visible / lighting.unoccluded) * point.unoccluded) : 0.0f;
+                }
+                const size_t count = ++done;
+                if ((count & 255) == 0)
+                    aProgress = aBegin + (anEnd - aBegin) * float(count) / float(somePoints.size());
+            }
+            aStatistics.lazyTrees++;
+            aStatistics.lazyOccluders += tree.getOccluderCount();
+            aStatistics.lazyNodes += tree.getStatistics().nodes;
+            aStatistics.meanVisited += double(tree.getStatistics().visited);
+        };
+
+        auto work = [&](Statistics& aStatistics)
+        {
+            VisibilityLazyShadow shadow;
+            VisibilityLazyAmbientOcclusion ambient;
+            std::unique_lock<std::mutex> lock(mutex);
+            while (true)
+            {
+                changed.wait(lock, [&] { return !ranges.empty() || working == 0 || aStop; });
+                if (ranges.empty() || aStop)
+                    return;
+                const Range range = ranges.back();
+                ranges.pop_back();
+                working++;
+                lock.unlock();
+
+                // the rectangle of the points in the plane of the surface
+                const LazyPoint& first = somePoints[range.first];
+                const MathVector3d n = getSurfaceNormal(first.hit) * ((first.side & 1) != 0 ? -1.0 : 1.0);
+                const MathVector3d origin = first.position;
+                MathVector3d u, v;
+                DemoReceiverGrouping::getBasis(n, u, v);
+                double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+                for (size_t i = range.first; i < range.second; i++)
+                {
+                    const MathVector3d d = somePoints[i].position - origin;
+                    u0 = std::min(u0, d.dot(u));
+                    u1 = std::max(u1, d.dot(u));
+                    v0 = std::min(v0, d.dot(v));
+                    v1 = std::max(v1, d.dot(v));
+                }
+                if (range.second - range.first > cGroupPoints || (mAmbient && range.second - range.first > 1 && std::max(u1 - u0, v1 - v0) > cGroupExtent * mRadius))
+                {
+                    // too many, or too far apart: two halves, across the longer side
+                    const size_t middle = (range.first + range.second) / 2;
+                    const MathVector3d axis = u1 - u0 > v1 - v0 ? u : v;
+                    std::nth_element(somePoints.begin() + long(range.first), somePoints.begin() + long(middle), somePoints.begin() + long(range.second),
+                        [&axis](const LazyPoint& a, const LazyPoint& b) { return a.position.dot(axis) < b.position.dot(axis); });
+                    lock.lock();
+                    ranges.push_back(Range(range.first, middle));
+                    ranges.push_back(Range(middle, range.second));
+                    working--;
+                    changed.notify_all();
+                    continue;
+                }
+                // a little wider than the points, which are then inside; the part of it on their side of the light
+                const double margin = 1e-9 * std::max(u1 - u0, v1 - v0);
+                std::vector<MathVector3d> surface;
+                if (margin > 0.0)
+                {
+                    u0 -= margin;
+                    u1 += margin;
+                    v0 -= margin;
+                    v1 += margin;
+                    surface = { origin + u * u0 + v * v0, origin + u * u1 + v * v0, origin + u * u1 + v * v1, origin + u * u0 + v * v1 };
+                    if (!mAmbient && !segment)
+                        surface = clipInFront(surface, mLight.getSource()[0], mLight.getSourceNormal() * ((first.side & 2) != 0 ? -1.0 : 1.0));
+                }
+                if (surface.size() >= 3)
+                {
+                    shade(range, shadow, ambient, n, surface, aStatistics);
+                }
+                else
+                {
+                    // a single point, or points along the plane of the light: a tree for each
+                    for (size_t i = range.first; i < range.second && !aStop; i++)
+                        shade(Range(i, i + 1), shadow, ambient, n, { somePoints[i].position }, aStatistics);
+                }
+                lock.lock();
+                working--;
+                if (working == 0 && ranges.empty())
+                    changed.notify_all();
+            }
+        };
+        const int threads = std::max(1, int(std::thread::hardware_concurrency()));
+        std::vector<Statistics> statistics(static_cast<size_t>(threads));
+        std::vector<std::thread> workers;
+        for (int w = 0; w < threads; w++)
+            workers.emplace_back([&, w]() { work(statistics[size_t(w)]); });
+        for (std::thread& worker : workers)
+            worker.join();
+        for (const Statistics& s : statistics)
+        {
+            mStatistics.lazyTrees += s.lazyTrees;
+            mStatistics.lazyOccluders += s.lazyOccluders;
+            mStatistics.lazyNodes += s.lazyNodes;
+            mStatistics.meanVisited += s.meanVisited;
+        }
+
+        if (aStop)
+            return;
+        for (const LazyPoint& point : somePoints)
+        {
+            Pixel& pixel = mPixels[size_t(point.pixel)];
+            pixel.visible += point.visible;
+            pixel.ratio += point.unoccluded > 0.0f ? point.visible / point.unoccluded : 0.0f;
+        }
+    }
+
     void DemoRayTracer::render(const visilib::DemoCamera& aCamera, int aWidth, std::atomic<float>& aProgress, const std::atomic<bool>& aStop)
     {
         const auto start = std::chrono::steady_clock::now();
@@ -723,26 +1028,65 @@ namespace visilibDemo
         const int tilesX = (mWidth + cTileSide - 1) / cTileSide, tilesY = (mHeight + cTileSide - 1) / cTileSide;
         const int tileCount = tilesX * tilesY;
         const int threads = std::max(1, int(std::thread::hardware_concurrency()));
-        std::atomic<int> nextTile(0), tilesDone(0);
         std::vector<size_t> visited(threads, 0), rays(threads, 0);
-        std::vector<std::thread> workers;
-        for (int w = 0; w < threads; w++)
+        const bool lazy = mSceneMode && mMethod == LAZY && (mAmbient || (mShadows && mLight.getKind() == VisibilityLightType::AREA));
+        if (lazy && mLazyOccluders == nullptr)
         {
-            workers.emplace_back([&, w]()
+            std::vector<float> vertices;
+            std::vector<int> indices;
+            for (const MathVector3d& p : mTriangles)
             {
-                Tile tile;
-                for (int t = nextTile++; t < tileCount && !aStop; t = nextTile++)
-                {
-                    const int x0 = (t % tilesX) * cTileSide, y0 = (t / tilesX) * cTileSide;
-                    traceTile(aCamera, x0, y0, std::min(mWidth, x0 + cTileSide), std::min(mHeight, y0 + cTileSide), tile, visited[w], rays[w]);
-                    aProgress = float(++tilesDone) / float(tileCount);
-                }
-            });
+                vertices.insert(vertices.end(), { float(p.x), float(p.y), float(p.z) });
+                indices.push_back(int(indices.size()));
+            }
+            mLazyMeshes.reset(new HelperTriangleMeshContainer());
+            if (!indices.empty())
+                mLazyMeshes->add(new HelperTriangleMesh(vertices, indices));
+            mLazyOccluders.reset(DemoHelper::createOccluderSet(mLazyMeshes.get()));
         }
-        for (std::thread& worker : workers)
-            worker.join();
+        // the lazy method takes the rows of tiles by bands, lighting the points of a band together; the others, all at once
+        const size_t rowSamples = size_t(mWidth) * size_t(cTileSide) * size_t(mSupersampling) * size_t(mSupersampling);
+        const int bandRows = lazy ? int(std::max<size_t>(1, std::min<size_t>(size_t(tilesY), cBandSamples / std::max<size_t>(1, rowSamples)))) : tilesY;
+        for (int row = 0; row < tilesY && !aStop; row += bandRows)
+        {
+            const int endTile = std::min(tilesY, row + bandRows) * tilesX;
+            const float begin = float(row * tilesX) / float(tileCount), end = float(endTile) / float(tileCount);
+            const float share = lazy ? 0.05f : 1.0f;   // the part of the time of a band its view rays are given
+            const auto bandStart = std::chrono::steady_clock::now();
+            std::atomic<int> nextTile(row * tilesX), tilesDone(0);
+            std::vector<std::vector<LazyPoint>> points(static_cast<size_t>(threads));
+            std::vector<std::thread> workers;
+            for (int w = 0; w < threads; w++)
+            {
+                workers.emplace_back([&, w]()
+                {
+                    Tile tile;
+                    for (int t = nextTile++; t < endTile && !aStop; t = nextTile++)
+                    {
+                        const int x0 = (t % tilesX) * cTileSide, y0 = (t / tilesX) * cTileSide;
+                        traceTile(aCamera, x0, y0, std::min(mWidth, x0 + cTileSide), std::min(mHeight, y0 + cTileSide), tile, visited[w], rays[w]);
+                        aProgress = begin + (end - begin) * share * float(++tilesDone) / float(endTile - row * tilesX);
+                    }
+                    points[size_t(w)].swap(tile.lazyPoints);
+                });
+            }
+            for (std::thread& worker : workers)
+                worker.join();
+            if (lazy)
+            {
+                std::vector<LazyPoint> all;
+                for (std::vector<LazyPoint>& some : points)
+                {
+                    all.insert(all.end(), some.begin(), some.end());
+                    std::vector<LazyPoint>().swap(some);
+                }
+                mStatistics.viewSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - bandStart).count();
+                shadeLazyPoints(all, aProgress, begin + (end - begin) * share, end, aStop);
+            }
+        }
+        aProgress = 1.0f;
 
-        size_t total = 0, receiverRays = 0;
+        size_t total = size_t(mStatistics.meanVisited), receiverRays = 0;
         for (size_t v : visited)
             total += v;
         for (size_t r : rays)

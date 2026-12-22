@@ -100,6 +100,96 @@ namespace visilibDemo
         return DemoBakeFile::hash(bytes.str());
     }
 
+    uint64_t DemoSceneBaker::computeHash(const DemoSceneTriangles& someTriangles, const DemoBakedScene& aScene, const Job& aJob)
+    {
+        const uint64_t hash = computeHash(someTriangles, aScene, aJob.light, aJob.config);
+        if (!aJob.ambientOcclusion)
+            return hash;
+        std::ostringstream bytes(std::ios::binary);
+        HelperBinaryStream::write(bytes, hash);
+        HelperBinaryStream::write(bytes, uint8_t(0xE4));
+        HelperBinaryStream::write(bytes, aJob.radius);
+        HelperBinaryStream::write(bytes, aJob.hemisphereEdge);
+        return DemoBakeFile::hash(bytes.str());
+    }
+
+    namespace
+    {
+        /* The box of the ambient occlusion: the rectangle of a patch along the basis of its plane, grown by the radius. */
+        struct AmbientBox
+        {
+            MathVector3d u, v;
+            double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+
+            AmbientBox(const DemoReceiverPatch& aPatch, double aRadius)
+            {
+                DemoReceiverGrouping::getBasis(aPatch.normal, u, v);
+                for (size_t i = 0; i < aPatch.polygon.size(); i++)
+                {
+                    const double pu = aPatch.polygon[i].dot(u), pv = aPatch.polygon[i].dot(v);
+                    u0 = i == 0 ? pu : std::min(u0, pu);
+                    u1 = i == 0 ? pu : std::max(u1, pu);
+                    v0 = i == 0 ? pv : std::min(v0, pv);
+                    v1 = i == 0 ? pv : std::max(v1, pv);
+                }
+                u0 -= aRadius;
+                u1 += aRadius;
+                v0 -= aRadius;
+                v1 += aRadius;
+            }
+        };
+
+        /* The parts of an edge cut so that none is longer than aMaximum (0: one). */
+        double getPartCount(double aLength, double aMaximum)
+        {
+            return aMaximum > 0.0 ? std::max(1.0, std::ceil(aLength / aMaximum - 1e-9)) : 1.0;
+        }
+    }
+
+    double DemoSceneBaker::getAmbientTileCount(const DemoReceiverPatch& aPatch, double aRadius, double anEdge)
+    {
+        const AmbientBox box(aPatch, aRadius);
+        const double nu = getPartCount(box.u1 - box.u0, anEdge), nv = getPartCount(box.v1 - box.v0, anEdge), nh = getPartCount(aRadius, anEdge);
+        return nu * nv + 2.0 * (nu + nv) * nh;
+    }
+
+    std::vector<std::vector<MathVector3d>> DemoSceneBaker::getAmbientTiles(const DemoReceiverPatch& aPatch, size_t aSide, double aRadius, double anEdge)
+    {
+        std::vector<std::vector<MathVector3d>> tiles;
+        if (aPatch.polygon.empty())
+            return tiles;
+        const AmbientBox box(aPatch, aRadius);
+        const MathVector3d n = aSide == DemoBakedScene::BACK ? aPatch.normal * -1.0 : aPatch.normal;
+        const MathVector3d base = aPatch.normal * aPatch.normal.dot(aPatch.polygon[0]);
+        const MathVector3d center = base + box.u * (0.5 * (box.u0 + box.u1)) + box.v * (0.5 * (box.v0 + box.v1)) + n * (0.5 * aRadius);
+        // the rectangle of sides a and b from o, its parts turned toward the center of the box
+        auto add = [&](const MathVector3d& o, const MathVector3d& a, const MathVector3d& b)
+        {
+            const int na = int(getPartCount(a.getNorm(), anEdge)), nb = int(getPartCount(b.getNorm(), anEdge));
+            const bool inward = MathVector3d::cross(a, b).dot(center - o) > 0.0;
+            for (int i = 0; i < na; i++)
+            {
+                for (int j = 0; j < nb; j++)
+                {
+                    auto at = [&](int s, int t) { return o + a * (double(s) / na) + b * (double(t) / nb); };
+                    if (inward)
+                        tiles.push_back({ at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1) });
+                    else
+                        tiles.push_back({ at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j) });
+                }
+            }
+        };
+        const MathVector3d corner = base + box.u * box.u0 + box.v * box.v0;
+        const MathVector3d alongU = box.u * (box.u1 - box.u0), alongV = box.v * (box.v1 - box.v0);
+        const MathVector3d low = corner + n * (cAmbientGap * aRadius), up = n * ((1.0 - cAmbientGap) * aRadius);
+        add(corner + n * aRadius, alongU, alongV);
+        add(low, alongU, up);
+        add(low + alongV, alongU, up);
+        add(low, alongV, up);
+        add(low + alongU, alongV, up);
+        return tiles;
+    }
+
     bool DemoSceneBaker::isUnlit(const DemoReceiverPatch& aPatch, size_t aSide, const std::vector<float>& aLight, bool aDirectional)
     {
         if ((aPatch.oneSided && aSide == DemoBakedScene::BACK) || aPatch.polygon.empty())
@@ -228,7 +318,7 @@ namespace visilibDemo
     bool DemoSceneBaker::start(std::shared_ptr<DemoBakedScene> aScene, const Job& aJob)
     {
         poll();
-        if (isRunning() || aScene == nullptr || aJob.light.empty() || aJob.triangles == nullptr)
+        if (isRunning() || aScene == nullptr || (aJob.light.empty() && !aJob.ambientOcclusion) || aJob.triangles == nullptr)
             return false;
         mScene = aScene;
         mJob = aJob;
@@ -402,11 +492,35 @@ namespace visilibDemo
         return true;
     }
 
-    bool DemoSceneBaker::bakeSide(size_t aPatch, size_t aSide, double aTolerance, size_t aSlot, DemoBakeEntry& anEntry)
+    bool DemoSceneBaker::bakeSide(size_t aPatch, size_t aSide, size_t aTile, double aTolerance, size_t aSlot, DemoBakeEntry& anEntry)
     {
         const DemoReceiverPatch& patch = mScene->getPatches()[aPatch];
         anEntry = DemoBakeEntry();
         std::vector<float> receiver = getReceiver(patch, aSide);
+        if (mJob.ambientOcclusion)
+        {
+            const std::vector<std::vector<MathVector3d>> tiles = getAmbientTiles(patch, aSide, mJob.radius, mJob.hemisphereEdge);
+            if ((patch.oneSided && aSide == DemoBakedScene::BACK) || aTile >= tiles.size())
+            {
+                anEntry.status = DemoBakeStatus::UNLIT;
+                return !mStop;
+            }
+            std::vector<float> source;
+            for (const MathVector3d& p : tiles[aTile])
+                for (double x : { p.x, p.y, p.z })
+                    source.push_back(float(x));
+            double seconds = 0.0;
+            const std::shared_ptr<VisibilityQueryResult> result = runQuery(source, receiver, mJob.config, aPatch, aSlot, seconds);
+            anEntry.seconds = float(seconds);
+            if (mStop)
+                return false;
+            anEntry.tree = result->getSplitTree();
+            anEntry.status = result->isComplete() && anEntry.tree != nullptr && anEntry.tree->isValid() ? DemoBakeStatus::TREE
+                : mJob.maximumSeconds > 0.0 && seconds >= mJob.maximumSeconds ? DemoBakeStatus::TIMED_OUT : DemoBakeStatus::FAILED;
+            if (anEntry.status != DemoBakeStatus::TREE)
+                anEntry.tree = nullptr;
+            return true;
+        }
         const bool directional = mJob.config.getLightType() == VisibilityLightType::DIRECTIONAL;
         if (isUnlit(patch, aSide, mJob.light, directional) || isBehindLight(mJob.light, receiver, aTolerance, directional))
         {
@@ -489,7 +603,6 @@ namespace visilibDemo
 #if ENABLE_GMP
         MathGmpFloat::set_default_precision(MathArithmetic<MathGmpFloat>::bitsCount());
 #endif
-        const size_t light = 0;
         const std::vector<DemoReceiverPatch>& patches = mScene->getPatches();
         // the tolerance of the clipping: the scene is turned in floats, its coplanar faces are so to the float rounding
         double extent = 0.0;
@@ -505,7 +618,11 @@ namespace visilibDemo
         a split ground are ground too), then the largest receivers first (their queries tend to be the longest, and
         started last they would leave the other workers idle at the end). A new view needs a new bake: the order is made
         here only. */
-        std::vector<std::pair<size_t, size_t>> work;
+        struct Work
+        {
+            size_t patch, side, light;   /* the light: 0, or the tile of the ambient occlusion */
+        };
+        std::vector<Work> work;
         std::vector<double> areas(patches.size(), 0.0);
         std::vector<bool> inside(patches.size(), true);
         std::vector<double> depths(patches.size(), 0.0);
@@ -520,20 +637,23 @@ namespace visilibDemo
             bool pending = false;
             for (size_t side = 0; side < (mJob.frontOnly ? size_t(1) : DemoBakedScene::SIDE_COUNT); side++)
             {
-                const DemoBakeStatus status = mScene->getEntry(light, p, side).status;
-                if (status == DemoBakeStatus::PENDING || (mJob.retryFailed && (status == DemoBakeStatus::TIMED_OUT || status == DemoBakeStatus::FAILED)))
+                for (size_t light = 0; light < mScene->getLightCount(p); light++)
                 {
-                    work.push_back(std::make_pair(p, side));
-                    pending = true;
+                    const DemoBakeStatus status = mScene->getEntry(light, p, side).status;
+                    if (status == DemoBakeStatus::PENDING || (mJob.retryFailed && (status == DemoBakeStatus::TIMED_OUT || status == DemoBakeStatus::FAILED)))
+                    {
+                        work.push_back(Work{ p, side, light });
+                        pending = true;
+                    }
                 }
             }
             if (pending && inside[p])
                 insideCount++;
         }
         mInsideCount = insideCount;
-        std::stable_sort(work.begin(), work.end(), [&](const std::pair<size_t, size_t>& a, const std::pair<size_t, size_t>& b)
+        std::stable_sort(work.begin(), work.end(), [&](const Work& a, const Work& b)
         {
-            const size_t pa = a.first, pb = b.first;
+            const size_t pa = a.patch, pb = b.patch;
             if (inside[pa] != inside[pb])
                 return bool(inside[pa]);
             if (inside[pa])
@@ -574,9 +694,9 @@ namespace visilibDemo
                 const size_t w = next++;
                 if (w >= work.size())
                     break;
-                const size_t p = work[w].first, side = work[w].second;
+                const size_t p = work[w].patch, side = work[w].side, light = work[w].light;
                 DemoBakeEntry entry;
-                if (!bakeSide(p, side, tolerance, aSlot, entry))
+                if (!bakeSide(p, side, light, tolerance, aSlot, entry))
                     break;
                 std::lock_guard<std::mutex> lock(mFileMutex);
                 if (mStop)

@@ -74,6 +74,10 @@ set(VisibilitySrc
 	visibility_ray.h
     visibility_light_type.h
     visibility_cell_status.h
+    visibility_lazy_tree.h
+    visibility_lazy_occluders.h
+    visibility_lazy_shadow.h
+    visibility_lazy_ambient_occlusion.h
     )
 
 set(SilhouetteSrc

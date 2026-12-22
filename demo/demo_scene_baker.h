@@ -61,6 +61,11 @@ namespace visilibDemo
     to the receiver lie in the slab: what is out of it blocks none of them, and is cut away. The faces of the patch, on
     its plane, go with it.
 
+    The bake of the ambient occlusion (Job::ambientOcclusion) has no light. The queries of a side run to the box of the
+    points around the patch within a radius: its rectangle grown by the radius, and as high. Each of its five faces, or
+    each of their tiles, plays the light (see getAmbientTiles). The lines from the patch that reach them free are the open
+    part of its hemisphere: the same for any split of the faces, which only makes the sources smaller.
+
     The occluders are the whole scene in one occluder set, made at the start of the bake (its connectivity, its face
     hierarchy, and its Embree scene with Embree) and shared by the workers: a query only reads it, the clip being in the
     faces of the query. */
@@ -74,7 +79,10 @@ namespace visilibDemo
             std::vector<float> light;                           /* the light polygon of the query (a point light: one vertex) */
             visilib::VisibilityExactQueryConfiguration config;  /* the settings of the queries */
             std::shared_ptr<const DemoSceneTriangles> triangles; /* the scene triangles, in the order of the patches */
-            double maximumSeconds = 0.0;                        /* the budget per receiver, 0 for none */
+            double maximumSeconds = 0.0;                        /* the budget per receiver (per tile of the box: ambient occlusion), 0 for none */
+            bool ambientOcclusion = false;                      /* the light is not read: see the class */
+            double radius = 0.0;                                /* of the ambient occlusion */
+            double hemisphereEdge = 0.0;                        /* the longest edge of the tiles of the box (0: its five faces) */
             bool retryFailed = false;                           /* query again the patches TIMED_OUT or FAILED */
             bool frontOnly = false;                             /* backface culling: the FRONT sides alone, the BACK ones left PENDING */
             bool groundSplit = false;                           /* the ground patches are tiles, enlarged before the split when asked: no query enlarges its own */
@@ -95,6 +103,17 @@ namespace visilibDemo
         /* The hash of what the trees depend on: the scene triangles, the patches, the light and the query settings. */
         static uint64_t computeHash(const DemoSceneTriangles& someTriangles, const DemoBakedScene& aScene, const std::vector<float>& aLight,
             const visilib::VisibilityExactQueryConfiguration& aConfiguration);
+        /* The same for a job, whose ambient occlusion and its settings enter it. */
+        static uint64_t computeHash(const DemoSceneTriangles& someTriangles, const DemoBakedScene& aScene, const Job& aJob);
+
+        /* The faces of the box of the ambient occlusion around a side of a patch, turned toward it, cut into tiles no edge
+        of which is longer than anEdge (0: the faces themselves). The four side faces start a little above the plane of
+        the patch: a source may not touch it. What they leave out, at grazing angles, is 1e-8
+        of the hemisphere. */
+        static std::vector<std::vector<visilib::MathVector3d>> getAmbientTiles(const DemoReceiverPatch& aPatch, size_t aSide, double aRadius, double anEdge);
+        /* Their number, the same for both sides, without making them (a double: it may be huge). */
+        static double getAmbientTileCount(const DemoReceiverPatch& aPatch, double aRadius, double anEdge);
+        static constexpr double cAmbientGap = 1e-4;   /* the start of the side faces, in radii */
 
         /* Whether the light is wholly behind a side of a patch (a light vertex on its plane counts as behind), or the
         side is the back of a one-sided patch. A directional light (aDirectional, aLight its center) lights the sides
@@ -153,9 +172,9 @@ namespace visilibDemo
     private:
         void run();
 
-        /* The bake of one side of one patch: its record, or false when stopped (the query is dropped). aSlot is the
-        worker's, in mCurrent. */
-        bool bakeSide(size_t aPatch, size_t aSide, double aTolerance, size_t aSlot, DemoBakeEntry& anEntry);
+        /* The bake of one side of one patch, for the light, or for the tile aTile of the ambient occlusion: its record, or
+        false when stopped (the query is dropped). aSlot is the worker's, in mCurrent. */
+        bool bakeSide(size_t aPatch, size_t aSide, size_t aTile, double aTolerance, size_t aSlot, DemoBakeEntry& anEntry);
 
         /* A query of the bake, from aLight to aReceiver, in what is left of the budget of the receiver: aSeconds is the time
         its queries have taken, this one added. */

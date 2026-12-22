@@ -363,11 +363,15 @@ void DemoHelper::configureDemoConfiguration(const std::string& name, DemoConfigu
 
 const char* DemoConfiguration::modeName(Mode aMode)
 {
-    return aMode == SHADOW_DISCONTINUITY ? "SHADOW DISCONTINUITY" : aMode == SCENE_RENDERING ? "SCENE RENDERING" : "REGION VISIBILITY";
+    return aMode == SHADOW_DISCONTINUITY ? "SHADOW DISCONTINUITY" : aMode == SCENE_RENDERING ? "SCENE RENDERING" : aMode == AMBIENT_OCCLUSION ? "AMBIENT OCCLUSION" : "REGION VISIBILITY";
 }
 
 VisibilityLightType DemoConfiguration::getLightType() const
 {
+    if (isAmbientOcclusion())
+    {
+        return VisibilityLightType::AREA;   // the sources are the faces of the boxes around the receivers
+    }
     if (isLightingLayout())
     {
         switch (lightKind)
@@ -457,17 +461,29 @@ DemoConfiguration DemoConfiguration::defaultsFor(Mode aMode)
         d.enlargedReceiver = true;
         d.display.stabbingLines = false;
     }
+    else if (aMode == AMBIENT_OCCLUSION)
+    {
+        d.solverType = VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER;
+        d.display.stabbingLines = false;
+        d.display.softShadowMethod = 2;   // lazy: neither a bake nor noise
+        d.scaling1 = 1.0f;                // the ground: no shadow enlarges it
+    }
     return d;
 }
 
 void DemoConfiguration::setMode(Mode aMode)
 {
     const DemoConfiguration d = defaultsFor(aMode);
+    // the ground at the default size of the mode left takes that of the new one
+    if (scaling1 == defaultsFor(mode).scaling1)
+        scaling1 = d.scaling1;
     mode = aMode;
     solverType = d.solverType;
     enlargedReceiver = d.enlargedReceiver;
     display.samplingLines = d.display.samplingLines;
     display.stabbingLines = d.display.stabbingLines;
+    if (aMode == AMBIENT_OCCLUSION)
+        display.softShadowMethod = d.display.softShadowMethod;
 }
 
 void DemoConfiguration::resetSection(Section section)
@@ -529,6 +545,8 @@ void DemoConfiguration::resetSection(Section section)
         display.softShadowSamples = d.display.softShadowSamples;
         display.softShadowSupersampling = d.display.softShadowSupersampling;
         display.softShadowShadows = d.display.softShadowShadows;
+        display.ambientFalloff = d.display.ambientFalloff;
+        ambientRadius = d.ambientRadius;
         display.rayTracing = d.display.rayTracing;
         break;
     case SECTION_SCENE_RENDERING:
@@ -538,6 +556,7 @@ void DemoConfiguration::resetSection(Section section)
         sceneBackfaceCulling = d.sceneBackfaceCulling;
         sceneSplit = d.sceneSplit;
         sceneSplitSize = d.sceneSplitSize;
+        sceneHemisphereSize = d.sceneHemisphereSize;
         sceneMaxSeconds = d.sceneMaxSeconds;
         sceneThreads = d.sceneThreads;
         break;
@@ -863,7 +882,7 @@ std::string DemoConfiguration::jsonString() const
     root["enlargedReceiver"] = enlargedReceiver;
     root["shadowArcs"] = shadowArcs;
     root["formFactor"] = formFactor;
-    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "receivers", sceneReceivers }, { "extract", sceneExtract }, { "backfaceCulling", sceneBackfaceCulling }, { "split", sceneSplit }, { "splitSize", sceneSplitSize }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
+    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "receivers", sceneReceivers }, { "extract", sceneExtract }, { "backfaceCulling", sceneBackfaceCulling }, { "split", sceneSplit }, { "splitSize", sceneSplitSize }, { "hemisphereSize", sceneHemisphereSize }, { "ambientRadius", ambientRadius }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
 
     root["monteCarlo"] = monteCarlo;
     root["minimumApertureEnabled"] = minimumApertureEnabled;
@@ -899,7 +918,7 @@ std::string DemoConfiguration::jsonString() const
     view["display"] = flags;
     view["softShadow"] = { { "shading", display.softShadowShading },
         { "method", display.softShadowMethod }, { "samples", display.softShadowSamples },
-        { "supersampling", display.softShadowSupersampling }, { "shadows", display.softShadowShadows }, { "rayTracing", display.rayTracing } };
+        { "supersampling", display.softShadowSupersampling }, { "shadows", display.softShadowShadows }, { "falloff", display.ambientFalloff }, { "rayTracing", display.rayTracing } };
     if (hasViewMatrix)
     {
         view["matrix"] = viewMatrix;
@@ -931,7 +950,7 @@ std::string DemoConfiguration::caseFileName() const
     const DemoConfiguration d = defaultsFor(mode);
 
     std::ostringstream file;
-    file << (mode == SHADOW_DISCONTINUITY ? "shadow" : mode == SCENE_RENDERING ? "scene" : "region") << "__" << (occluders.empty() ? std::string("none") : tolowerCopy(occluders));
+    file << (mode == SHADOW_DISCONTINUITY ? "shadow" : mode == SCENE_RENDERING ? "scene" : mode == AMBIENT_OCCLUSION ? "ao" : "region") << "__" << (occluders.empty() ? std::string("none") : tolowerCopy(occluders));
 
     auto segment = [&file](bool differs, const std::string& tag, const std::string& value)
     {
@@ -954,25 +973,29 @@ std::string DemoConfiguration::caseFileName() const
     else
     {
         static const char* lights[] = { "area", "point", "dir" };
-        segment(lightKind != d.lightKind, "", lights[int(lightKind)]);
-        segment(lightKind != VisibilityLightType::POINT && (areaLightVertexCount != d.areaLightVertexCount || scaling0 != d.scaling0),
+        const bool lit = !isAmbientOcclusion();   // the ambient occlusion has no light
+        segment(lit && lightKind != d.lightKind, "", lights[int(lightKind)]);
+        segment(lit && lightKind != VisibilityLightType::POINT && (areaLightVertexCount != d.areaLightVertexCount || scaling0 != d.scaling0),
             "l", pair(std::to_string(areaLightVertexCount), fileNameTag(scaling0)));
-        segment(sourceTheta != d.sourceTheta || sourcePhi != d.sourcePhi || sourceRadius != d.sourceRadius,
+        segment(lit && (sourceTheta != d.sourceTheta || sourcePhi != d.sourcePhi || sourceRadius != d.sourceRadius),
             "st", pair(pair(fileNameTag(sourceTheta), fileNameTag(sourcePhi)), fileNameTag(sourceRadius)));
         segment(vertexCount1 != d.vertexCount1 || scaling1 != d.scaling1 || receiverRotation != d.receiverRotation,
             "rc", pair(pair(std::to_string(vertexCount1), fileNameTag(scaling1)), fileNameTag(receiverRotation)));
         segment(occluderHeight != d.occluderHeight, "oh", fileNameTag(occluderHeight));
-        if (mode == SCENE_RENDERING)
+        segment(isAmbientOcclusion() && ambientRadius != d.ambientRadius, "rad", fileNameTag(ambientRadius));
+        if (isSceneRendering())
         {
             segment(sceneGrouping != d.sceneGrouping, "grp", std::to_string(sceneGrouping));
-            segment(sceneExtract != d.sceneExtract, "ext", std::to_string(sceneExtract));
+            segment(lit && sceneExtract != d.sceneExtract, "ext", std::to_string(sceneExtract));
             // the names of before for the geometry with or without the ground
             segment(sceneReceivers != d.sceneReceivers, "gnd", sceneReceivers == SCENE_GEOMETRY ? "0" : sceneReceivers == SCENE_GROUND_ONLY ? "only" : "1");
             // the split: a bake of its own (its triangles, its patches and its tiles differ)
-            segment(sceneSplit != SPLIT_NONE, "split", pair(std::to_string(sceneSplit), fileNameTag(sceneSplitSize)));
+            const int split = sceneSplit & (SPLIT_GEOMETRY | SPLIT_GROUND);
+            segment(split != SPLIT_NONE, "split", pair(std::to_string(split), fileNameTag(sceneSplitSize)));
+            segment(splitsHemisphere(), "hemi", fileNameTag(sceneHemisphereSize));
         }
-        // the scene mode always enlarges its ground (see isReceiverEnlarged): the flag is not part of its name
-        segment(enlargedReceiver != d.enlargedReceiver && mode != SCENE_RENDERING, "enl", enlargedReceiver ? "1" : "0");
+        // the scene mode always enlarges its ground, the ambient occlusion never (see isReceiverEnlarged): the flag is not part of their names
+        segment(enlargedReceiver != d.enlargedReceiver && !isSceneRendering(), "enl", enlargedReceiver ? "1" : "0");
         if (mode == SHADOW_DISCONTINUITY)
         {
             segment(shadowArcs != d.shadowArcs, "arc", shadowArcs ? "1" : "0");
@@ -1199,6 +1222,14 @@ void DemoConfiguration::readConfig(const std::string& filename)
         readNumber(scene, "splitSize", sceneSplitSize);
         if (!(sceneSplitSize > 0.0))
             sceneSplitSize = DemoConfiguration().sceneSplitSize;
+        sceneHemisphereSize = DemoConfiguration().sceneHemisphereSize;
+        readNumber(scene, "hemisphereSize", sceneHemisphereSize);
+        if (!(sceneHemisphereSize > 0.0))
+            sceneHemisphereSize = DemoConfiguration().sceneHemisphereSize;
+        ambientRadius = DemoConfiguration().ambientRadius;
+        readNumber(scene, "ambientRadius", ambientRadius);
+        if (!(ambientRadius > 0.0))
+            ambientRadius = DemoConfiguration().ambientRadius;
         readNumber(scene, "maxSeconds", sceneMaxSeconds);
         sceneMaxSeconds = std::max(0.0, sceneMaxSeconds);
         readNumber(scene, "threads", sceneThreads);
@@ -1233,6 +1264,8 @@ mode, it opens in ortho. */
             readNumber(image, "samples", display.softShadowSamples);
             readNumber(image, "supersampling", display.softShadowSupersampling);
             readBool(image, "shadows", display.softShadowShadows);
+            display.ambientFalloff = false;
+            readBool(image, "falloff", display.ambientFalloff);
             readNumber(image, "rayTracing", display.rayTracing);
             display.rayTracing = std::max(0, std::min(int(DemoDisplayOptions::RAY_TRACING_COUNT) - 1, display.rayTracing));
 #ifndef EMBREE
@@ -1240,7 +1273,7 @@ mode, it opens in ortho. */
                 display.rayTracing = DemoDisplayOptions::RAY_TRACING_DEFAULT;
 #endif
             display.softShadowSupersampling = std::max(1, std::min(8, display.softShadowSupersampling));
-            display.softShadowMethod = std::max(0, std::min(1, display.softShadowMethod));
+            display.softShadowMethod = std::max(0, std::min(2, display.softShadowMethod));
             display.softShadowSamples = std::max(1, std::min(4096, display.softShadowSamples));
             display.softShadowShading = std::max(0, std::min(1, display.softShadowShading));
         }
@@ -1449,7 +1482,7 @@ std::vector<std::string> DemoHelper::listTestCaseFiles(const std::string& folder
     if (!withLightingLayout)
     {
         files.erase(std::remove_if(files.begin(), files.end(),
-            [](const std::string& name) { return name.find(cLightingTag) != std::string::npos || name.compare(0, 8, "shadow__") == 0; }), files.end());
+            [](const std::string& name) { return name.find(cLightingTag) != std::string::npos || name.compare(0, 8, "shadow__") == 0 || name.compare(0, 4, "ao__") == 0; }), files.end());
     }
     return files;
 }

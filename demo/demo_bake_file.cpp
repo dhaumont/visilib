@@ -42,11 +42,19 @@ namespace visilibDemo
         mPatches = anOther.mPatches;
         mTrianglePatches = anOther.mTrianglePatches;
         mGroundPatches = anOther.mGroundPatches;
+        mFirst = anOther.mFirst;
+        mLightCount = anOther.mLightCount;
         mEntries = anOther.mEntries;
         mRevision = anOther.mRevision;
     }
 
     void DemoBakedScene::setPatches(std::vector<DemoReceiverPatch> somePatches, size_t aTriangleCount, size_t aLightCount)
+    {
+        const std::vector<size_t> counts(somePatches.size(), aLightCount);
+        setPatches(std::move(somePatches), aTriangleCount, counts);
+    }
+
+    void DemoBakedScene::setPatches(std::vector<DemoReceiverPatch> somePatches, size_t aTriangleCount, const std::vector<size_t>& someLightCounts)
     {
         std::lock_guard<std::mutex> lock(mMutex);
         mPatches = std::move(somePatches);
@@ -62,23 +70,50 @@ namespace visilibDemo
                     mTrianglePatches[t] = int(p);
             }
         }
-        mEntries.assign(aLightCount, std::vector<DemoBakeEntry>(SIDE_COUNT * mPatches.size()));
+        mFirst.assign(1, 0);
+        mLightCount = 0;
+        for (size_t p = 0; p < mPatches.size(); p++)
+        {
+            mFirst.push_back(mFirst.back() + someLightCounts[p]);
+            mLightCount = std::max(mLightCount, someLightCounts[p]);
+        }
+        mEntries.assign(SIDE_COUNT * mFirst.back(), DemoBakeEntry());
+    }
+
+    size_t DemoBakedScene::getIndex(size_t aLight, size_t aPatch, size_t aSide) const
+    {
+        return aLight < getLightCount(aPatch) && aSide < SIDE_COUNT ? SIDE_COUNT * (mFirst[aPatch] + aLight) + aSide : mEntries.size();
+    }
+
+    DemoBakeStatus DemoBakedScene::getStatus(size_t aPatch, size_t aSide) const
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        DemoBakeStatus status = DemoBakeStatus::PENDING;
+        for (size_t light = 0; light < getLightCount(aPatch); light++)
+        {
+            const DemoBakeStatus s = mEntries[getIndex(light, aPatch, aSide)].status;
+            if (s == DemoBakeStatus::PENDING)
+                return s;
+            if (light == 0 || s == DemoBakeStatus::TIMED_OUT || s == DemoBakeStatus::FAILED)
+                status = s;
+        }
+        return status;
     }
 
     DemoBakeEntry DemoBakedScene::getEntry(size_t aLight, size_t aPatch, size_t aSide) const
     {
         std::lock_guard<std::mutex> lock(mMutex);
-        const size_t index = SIDE_COUNT * aPatch + aSide;
-        return aLight < mEntries.size() && aSide < SIDE_COUNT && index < mEntries[aLight].size() ? mEntries[aLight][index] : DemoBakeEntry();
+        const size_t index = getIndex(aLight, aPatch, aSide);
+        return index < mEntries.size() ? mEntries[index] : DemoBakeEntry();
     }
 
     void DemoBakedScene::setEntry(size_t aLight, size_t aPatch, size_t aSide, const DemoBakeEntry& anEntry)
     {
         std::lock_guard<std::mutex> lock(mMutex);
-        const size_t index = SIDE_COUNT * aPatch + aSide;
-        if (aLight < mEntries.size() && aSide < SIDE_COUNT && index < mEntries[aLight].size())
+        const size_t index = getIndex(aLight, aPatch, aSide);
+        if (index < mEntries.size())
         {
-            mEntries[aLight][index] = anEntry;
+            mEntries[index] = anEntry;
             mRevision++;
         }
     }
@@ -86,10 +121,14 @@ namespace visilibDemo
     void DemoBakedScene::getTraces(size_t aLight, std::vector<ShadowDiscontinuityTrace>& someTraces) const
     {
         std::lock_guard<std::mutex> lock(mMutex);
-        if (aLight >= mEntries.size())
-            return;
-        for (const DemoBakeEntry& entry : mEntries[aLight])
-            someTraces.insert(someTraces.end(), entry.traces.begin(), entry.traces.end());
+        for (size_t p = 0; p < mPatches.size(); p++)
+        {
+            for (size_t side = 0; side < SIDE_COUNT && aLight < getLightCount(p); side++)
+            {
+                const std::vector<ShadowDiscontinuityTrace>& traces = mEntries[getIndex(aLight, p, side)].traces;
+                someTraces.insert(someTraces.end(), traces.begin(), traces.end());
+            }
+        }
     }
 
     size_t DemoBakedScene::getRevision() const
@@ -121,14 +160,15 @@ namespace visilibDemo
     {
         std::lock_guard<std::mutex> lock(mMutex);
         Counts counts;
-        if (aLight >= mEntries.size())
-            return counts;
-        for (size_t i = 0; i < mEntries[aLight].size(); i++)
+        size_t patch = 0;
+        for (size_t i = 0; i < mEntries.size(); i++)
         {
-            // the entries of a patch are its sides in turn, FRONT first
-            if (aFrontOnly && i % SIDE_COUNT != FRONT)
+            // the entries of a light of a patch are its sides in turn, FRONT first
+            while (i / SIDE_COUNT >= mFirst[patch + 1])
+                patch++;
+            if ((aFrontOnly && i % SIDE_COUNT != FRONT) || (aLight != cAllLights && i / SIDE_COUNT != mFirst[patch] + aLight))
                 continue;
-            const DemoBakeEntry& entry = mEntries[aLight][i];
+            const DemoBakeEntry& entry = mEntries[i];
             counts.total++;
             switch (entry.status)
             {

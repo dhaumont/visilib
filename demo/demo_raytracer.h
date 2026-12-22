@@ -24,6 +24,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <memory>
 #include <vector>
 
+#include "visilib.h"
+#include "geometry_occluder_set.h"
+#include "helper_triangle_mesh_container.h"
 #include "math_vector_3.h"
 #include "demo_camera.h"
 #include "visibility_light_geometry.h"
@@ -50,7 +53,16 @@ namespace visilibDemo
     The scene rendering mode (setScene) lights every triangle of the scene, and the ground: through the split trees of
     a bake (DemoBakedScene), or by Monte Carlo. A surface is lit on the side the view ray meets it, by the part of the
     light in front of that side. A directional light (see visilib::VisibilityLightGeometry) lights every surface past
-    its plane that faces its rays: each patch of the bake has its own light, the patch projected onto that plane. */
+    its plane that faces its rays: each patch of the bake has its own light, the patch projected onto that plane.
+
+    LAZY, in the scene mode: the exact visible part again, without a query. The points of the view rays are gathered
+    first, a band of rows of tiles at a time, in groups of neighbours on one triangle; each group then grows a tree of
+    its own (see visilib::VisibilityLazyShadow), and drops it. A point or a directional light has a single line per
+    point: its shadow ray, as in Monte Carlo.
+
+    The ambient occlusion (setAmbientOcclusion, in the scene mode) shows the openness of the surfaces in the place of
+    their light: LAZY by visilib::VisibilityLazyAmbientOcclusion, MONTE_CARLO by cosine weighted rays, SPLIT_TREE through
+    the trees of a bake of its own, to the tiles of a box around each patch (see DemoSceneBaker). */
     class DemoRayTracer
     {
     public:
@@ -63,7 +75,8 @@ namespace visilibDemo
         enum Method
         {
             SPLIT_TREE,
-            MONTE_CARLO
+            MONTE_CARLO,
+            LAZY
         };
 
         struct Statistics
@@ -73,7 +86,11 @@ namespace visilibDemo
             size_t undecidedPixels = 0;     /* receiver pixels some of whose light was left undecided */
             size_t viewRays = 0;
             double meanVisited = 0.0;       /* tree nodes per view ray meeting the receiver (split tree) */
-            size_t shadowRays = 0;          /* the rays cast to the light (Monte Carlo) */
+            size_t shadowRays = 0;          /* the rays cast to the light, or for the ambient occlusion (Monte Carlo) */
+            size_t lazyTrees = 0;           /* lazy: the groups of points, each with its tree */
+            size_t lazyOccluders = 0;       /* the occluders of these trees, summed */
+            size_t lazyNodes = 0;           /* the nodes they grew, summed */
+            double viewSeconds = 0.0;       /* lazy: the part of the time before the trees (the view rays, the groups) */
             double seconds = 0.0;
             bool embree = false;            /* the rays were cast with Embree (else the BVH of the demo) */
             int packetWidth = 1;            /* the rays cast at once (see DemoRayCaster) */
@@ -95,6 +112,14 @@ namespace visilibDemo
         out or failed is drawn unresolved); without, by Monte Carlo with aSamples. */
         void setScene(const visilib::VisibilityLightGeometry& aLight, std::vector<visilib::MathVector3d> aGround, std::shared_ptr<const DemoBakedScene> aBake, int aSamples,
             bool aLightGeometry = true);
+
+        /* The lazy method, in the place of that of setScene, called before (see LAZY). */
+        void setLazy() { mMethod = LAZY; }
+
+        /* The ambient occlusion in the place of the light, after setScene: the occluders nearer than aRadius count,
+        weighted by 1 - sqrt(distance / aRadius) with aFalloff. The image is the openness, in both shadings. Neither is
+        read with a bake, which must be one of the ambient occlusion: its trees tell no distance. */
+        void setAmbientOcclusion(double aRadius, bool aFalloff);
 
         /* The rays cast with Embree when the demo is built with it (the default), else with the BVH of the demo; aPacketWidth
         forces the width of the Embree packets (0: the native one). Before setTriangles, or it builds again. */
@@ -172,6 +197,16 @@ namespace visilibDemo
             double weights = 0.0;
             double free = 0.0;
         };
+        /* A point the lazy method lights after its view ray: it waits for the others of its group. */
+        struct LazyPoint
+        {
+            visilib::MathVector3d position;
+            int hit = -1;                 /* the triangle, -2 the ground */
+            unsigned char side = 0;       /* bit 0: the side of the normal of the triangle the view ray meets; bit 1: that of the plane of the light it is on */
+            int pixel = 0;
+            float unoccluded = 0.0f;
+            float visible = 0.0f;         /* the result */
+        };
         /* The work of one thread on one tile: its view rays and their samples, and the shadow rays of their points
         (each with its view ray and its weight). Kept from tile to tile, so that it is allocated once. */
         struct Tile
@@ -187,9 +222,16 @@ namespace visilibDemo
             std::vector<double> shadowWeights;
             DemoRayBatch passRays;              /* backface culling: the view rays cast again beyond a back face */
             std::vector<size_t> passing, passingNext;
+            std::vector<LazyPoint> lazyPoints;  /* lazy: the points of all the tiles of the thread in the band, not of this one only */
         };
 
         /* The tile of pixels [x0, x1) x [y0, y1): the view rays, cast, their shadow rays, cast, then the pixels. */
+        /* The normal of the triangle aHit (-2: the ground), of unit length, by its winding; null when it is degenerate. */
+        visilib::MathVector3d getSurfaceNormal(int aHit) const;
+        /* Lazy: light the points, by groups (see LAZY); aProgress goes from aBegin to anEnd. */
+        void shadeLazyPoints(std::vector<LazyPoint>& somePoints, std::atomic<float>& aProgress, float aBegin, float anEnd, const std::atomic<bool>& aStop);
+        /* Monte Carlo: the rays of the ambient occlusion from x of normal n. */
+        void addAmbientSamples(const visilib::MathVector3d& x, const visilib::MathVector3d& n, size_t aView, Tile& aTile) const;
         void traceTile(const visilib::DemoCamera& aCamera, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays);
         /* The view rays of the tile cast: the closest triangle of each in its hits (-1 for none) and its t in its ends
         (the end given, for none), checked in double; with backface culling, the first front face. */
@@ -220,7 +262,9 @@ namespace visilibDemo
         int mSamples = 64;
         bool mSceneMode = false;
         std::vector<visilib::MathVector3d> mGround;              /* scene mode: the ground polygon (empty without) */
-        std::vector<DemoBakeEntry> mEntries;                      /* scene mode, SPLIT_TREE: the bake, per patch and side (copied: no lock) */
+        std::vector<std::vector<DemoBakeEntry>> mEntries;         /* scene mode, SPLIT_TREE: the bake, per patch and side, for each of its lights (copied: no lock) */
+        /* The ambient occlusion at x of normal n through the trees of a side of a patch. */
+        void openFromTrees(const std::vector<DemoBakeEntry>& someEntries, const visilib::MathVector3d& x, const visilib::MathVector3d& n, float aFlatShade, Sample& aSample, size_t& aVisited) const;
         std::vector<visilib::MathVector3d> mPatchNormals;         /* the normal of each patch: its FRONT side */
         std::vector<int> mTrianglePatches;                        /* the patch of each triangle */
         int mGroundPatch = -1;                                    /* scene mode: the ground patch, when it is a single one */
@@ -244,6 +288,12 @@ namespace visilibDemo
         bool mLightGeometry = true;                               /* scene mode: the triangles are lit too (else only the ground; the triangles get the flat shading) */
         double mOffset = 0.0;                                     /* scene mode, Monte Carlo: the shadow rays leave the surface this far */
         int mSupersampling = 1;
+        bool mAmbient = false;                                    /* see setAmbientOcclusion */
+        double mRadius = 0.0;
+        bool mFalloff = false;
+        /* Lazy: the occluder set of the triangles, made by the first render that needs it (the meshes outlive the set). */
+        std::unique_ptr<visilib::HelperTriangleMeshContainer> mLazyMeshes;
+        std::unique_ptr<visilib::GeometryOccluderSet> mLazyOccluders;
         std::vector<Pixel> mPixels;
         int mWidth = 0, mHeight = 0;
         Statistics mStatistics;

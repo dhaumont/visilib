@@ -190,6 +190,79 @@ namespace visilib
             return std::fabs(sum) / (2.0 * M_PI);
         }
 
+        /** @brief The form factor from the origin, of normal n, to the part of a convex polygon within the distance aRadius:
+        the polygon lies in the plane w.p = 1. Its boundary is made of pieces of its edges, whose terms are Lambert's, and
+        of arcs of the circle where the sphere cuts the plane: with c the center of the circle, m its unit axis and v the
+        vectors from c, the integral of p x dp along an arc is c x (v1 - v0) + |v|^2 angle m, over the squared radius.*/
+        static double getFormFactorInSphere(const MathVector3d& n, const MathVector3d& w, double aRadius, const std::vector<MathVector3d>& aPolygon)
+        {
+            const double squared = w.dot(w);
+            const double rho2 = squared > 0.0 ? aRadius * aRadius - 1.0 / squared : 0.0;
+            if (!(rho2 > 0.0))
+            {
+                return 0.0;   // the plane is beyond the sphere
+            }
+            const MathVector3d c = w * (1.0 / squared);
+            const MathVector3d m = w * (1.0 / std::sqrt(squared));
+            const double rho = std::sqrt(rho2);
+            const double inverse = 1.0 / (aRadius * aRadius);
+            double sum = 0.0;
+            // the arc facing the piece from c + va to c + vb, out of the circle
+            auto addArc = [&](const MathVector3d& va, const MathVector3d& vb)
+            {
+                const double la = va.getNorm(), lb = vb.getNorm();
+                if (!(la > 0.0) || !(lb > 0.0))
+                {
+                    return;
+                }
+                const double angle = std::atan2(m.dot(MathVector3d::cross(va, vb)), va.dot(vb));
+                sum += inverse * (n.dot(MathVector3d::cross(c, vb * (rho / lb) - va * (rho / la))) + rho2 * angle * n.dot(m));
+            };
+            for (size_t i = 0; i < aPolygon.size(); i++)
+            {
+                const MathVector3d va = aPolygon[i] - c;
+                const MathVector3d vb = aPolygon[(i + 1) % aPolygon.size()] - c;
+                const MathVector3d e = vb - va;
+                // the part [s0, s1] of the edge in the circle
+                const double ee = e.dot(e);
+                if (!(ee > 0.0))
+                {
+                    continue;
+                }
+                const double half = va.dot(e) / ee;
+                const double discriminant = half * half - (va.dot(va) - rho2) / ee;
+                double s0 = 1.0, s1 = 0.0;
+                if (discriminant > 0.0)
+                {
+                    const double root = std::sqrt(discriminant);
+                    s0 = std::max(0.0, -half - root);
+                    s1 = std::min(1.0, -half + root);
+                }
+                if (!(s0 < s1))
+                {
+                    addArc(va, vb);
+                    continue;
+                }
+                const MathVector3d v0 = va + e * s0, v1 = va + e * s1;
+                if (s0 > 0.0)
+                {
+                    addArc(va, v0);
+                }
+                const MathVector3d a = c + v0, b = c + v1;
+                const MathVector3d x = MathVector3d::cross(a, b);
+                const double length = x.getNorm();
+                if (length > 0.0)
+                {
+                    sum += std::atan2(length, a.dot(b)) * n.dot(x) / length;
+                }
+                if (s1 < 1.0)
+                {
+                    addArc(v1, vb);
+                }
+            }
+            return std::fabs(sum) / (2.0 * M_PI);
+        }
+
         /** @brief What a point q of normal n receives from the segment light from a to b: the integral of cos / r^2 along
         it, a point light (see VisibilityLightGeometry::getUnoccluded) spread over the segment. With p the foot of q's
         perpendicular to the line, u its direction and s the abscissa from p, the integral of n.(p + s u) / |p + s u|^3.*/

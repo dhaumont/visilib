@@ -56,7 +56,10 @@ namespace visilibDemo
 
     A side of a patch is the side its normal points to (FRONT) or the other one (BACK). Each side has its own query:
     the light reaches a side only from the part of the light in front of it (the query clips the light to the front of
-    the receiver), and a light the plane of the patch cuts lights both. A one-sided patch has no BACK to light. */
+    the receiver), and a light the plane of the patch cuts lights both. A one-sided patch has no BACK to light.
+
+    The bake of the ambient occlusion has no light: the lights of a patch are the tiles of the box around it (see
+    DemoSceneBaker::getAmbientTiles), whose number is its own. */
     class DemoBakedScene
     {
     public:
@@ -67,13 +70,18 @@ namespace visilibDemo
         /* The receivers, for aTriangleCount scene triangles and aLightCount lights, all pending. */
         void setPatches(std::vector<DemoReceiverPatch> somePatches, size_t aTriangleCount, size_t aLightCount);
 
+        /* The same, aLightCounts[p] lights for the patch p. */
+        void setPatches(std::vector<DemoReceiverPatch> somePatches, size_t aTriangleCount, const std::vector<size_t>& someLightCounts);
+
         const std::vector<DemoReceiverPatch>& getPatches() const { return mPatches; }
         /* The patch of each scene triangle (-1 for none: a degenerate triangle), and the ground's: one patch, or its
         tiles when the ground is split (none without a ground). */
         const std::vector<int>& getTrianglePatches() const { return mTrianglePatches; }
         const std::vector<size_t>& getGroundPatches() const { return mGroundPatches; }
         bool isGroundPatch(size_t aPatch) const { return aPatch < mPatches.size() && mPatches[aPatch].ground; }
-        size_t getLightCount() const { return mEntries.size(); }
+        /* The largest number of lights of a patch, and that of one. */
+        size_t getLightCount() const { return mLightCount; }
+        size_t getLightCount(size_t aPatch) const { return aPatch < mPatches.size() ? mFirst[aPatch + 1] - mFirst[aPatch] : 0; }
 
         /* The ground polygon as the bake of aLight lit it: the receiver of its tree (enlarged when the bake enlarged
         it, see DemoSceneBaker), else the ground patch as given; a split ground: the convex hull of its tiles (enlarged
@@ -90,13 +98,18 @@ namespace visilibDemo
         DemoBakeEntry getEntry(size_t aLight, size_t aPatch, size_t aSide) const;
         void setEntry(size_t aLight, size_t aPatch, size_t aSide, const DemoBakeEntry& anEntry);
 
+        /* The status of a side for all its lights: PENDING when one is, else TIMED_OUT or FAILED when one is. */
+        DemoBakeStatus getStatus(size_t aPatch, size_t aSide) const;
+
         /* The shadow discontinuities of every side baked for aLight, appended to someTraces. */
         void getTraces(size_t aLight, std::vector<visilib::ShadowDiscontinuityTrace>& someTraces) const;
 
         /* Bumped by every setEntry: whoever shows the bake reads it again when it changed. */
         size_t getRevision() const;
 
-        /* The counts of the sides of the patches (two per patch, or their FRONT sides alone with aFrontOnly). */
+        /* The counts of the sides of the patches (two per patch, or their FRONT sides alone with aFrontOnly), for the light
+        aLight, or for every light of each with cAllLights. */
+        static constexpr size_t cAllLights = size_t(-1);
         struct Counts
         {
             size_t total = 0, trees = 0, unlit = 0, timedOut = 0, failed = 0;
@@ -110,7 +123,11 @@ namespace visilibDemo
         std::vector<DemoReceiverPatch> mPatches;
         std::vector<int> mTrianglePatches;
         std::vector<size_t> mGroundPatches;
-        std::vector<std::vector<DemoBakeEntry>> mEntries;   /* [light][2 patch + side] */
+        std::vector<size_t> mFirst;                         /* the lights of the patches before each, and one past the last */
+        size_t mLightCount = 0;
+        /* The index of an entry, or the number of entries when there is none. */
+        size_t getIndex(size_t aLight, size_t aPatch, size_t aSide) const;
+        std::vector<DemoBakeEntry> mEntries;                /* [2 (first[patch] + light) + side] */
         size_t mRevision = 0;
         mutable std::mutex mMutex;
     };

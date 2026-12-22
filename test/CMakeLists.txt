@@ -28,6 +28,7 @@ set(Tests
     ./src/test_shadow.cpp
     ./src/test_image.cpp
     ./src/test_scene.cpp
+    ./src/test_lazy.cpp
     ./src/test_assets.cpp
     ./src/test_image_file.cpp
     ./src/test_trace_log.cpp

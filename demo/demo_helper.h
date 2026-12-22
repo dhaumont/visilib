@@ -67,7 +67,8 @@ namespace visilibDemo
         bool cullSourceBackFaces = false;     /* draw the query polygons from their front side only */
         /* The ray-traced image of the shadow mode, lit through the split tree of the query (see DemoRayTracer). */
         int softShadowShading = 0;            /* 0: irradiance, 1: visibility ratio (DemoRayTracer::Shading) */
-        int softShadowMethod = 0;             /* 0: the split tree of the query (exact), 1: Monte Carlo (DemoRayTracer::Method) */
+        int softShadowMethod = 0;             /* 0: the split tree of the query (exact), 1: Monte Carlo, 2: lazy, not in the shadow mode (DemoRayTracer::Method, see getImageMethod) */
+        bool ambientFalloff = false;          /* the ambient occlusion mode: the occluders weigh less with their distance (not through the split trees) */
         int softShadowSamples = 64;           /* Monte Carlo: the points of the light per receiver point */
         int softShadowSupersampling = 1;      /* the view rays per pixel: this many squared, on a grid (1 to 8) */
         bool softShadowShadows = true;        /* off: the surfaces lit by the whole light, no split tree nor shadow ray read (DemoRayTracer::setShadows) */
@@ -107,16 +108,19 @@ namespace visilibDemo
             default: return "NONE";
             }
         }
-        /* The three modes of the demo (see gui.md). From-region visibility: is any line from the source polygon S to
+        /* The four modes of the demo (see gui.md). From-region visibility: is any line from the source polygon S to
         the receiver polygon R left unblocked, in the x layout of the test cases, the query stopping at the first
         aperture. Shadow discontinuity: the arcs of the shadow of the occluders on the receiver, in the lighting
         layout, every visible cell searched. Scene rendering: the direct light on every polygon of the scene of the
-        lighting layout, one exact query per receiver baked to disk, then ray traced (see complete_scene.md). */
+        lighting layout, one exact query per receiver baked to disk, then ray traced (see complete_scene.md). Ambient
+        occlusion: the same scene without a light, each point by the part of its hemisphere the occluders within a radius
+        leave open; a scene mode too (isSceneRendering), with a bake of its own. */
         enum Mode
         {
             REGION_VISIBILITY,
             SHADOW_DISCONTINUITY,
             SCENE_RENDERING,
+            AMBIENT_OCCLUSION,
             MODE_COUNT
         };
         Mode mode = REGION_VISIBILITY;
@@ -154,9 +158,9 @@ namespace visilibDemo
         }
         /* The shadow mode traces the arcs on the receiver polygon, or on the whole plane of the receiver. */
         bool enlargedReceiver = false;
-        /* Whether the receiver is enlarged: always in the scene rendering mode (its ground holds every shadow), else as
-        enlargedReceiver says. */
-        bool isReceiverEnlarged() const { return mode == SCENE_RENDERING || enlargedReceiver; }
+        /* Whether the receiver is enlarged: always in the scene rendering mode (its ground holds every shadow), never in
+        the ambient occlusion mode (no light, no shadow to hold), else as enlargedReceiver says. */
+        bool isReceiverEnlarged() const { return mode == SCENE_RENDERING || (mode != AMBIENT_OCCLUSION && enlargedReceiver); }
 
         /* The shadow mode traces the shadow discontinuities (with the form factor), or, off, records only the split
         tree of the query, from which the soft shadow image is lit: the very query the scene rendering mode bakes for
@@ -179,20 +183,26 @@ namespace visilibDemo
         shadow discontinuities (drawn in the 3D view, as in the shadow mode), or both. The order of the "Extract" combo. */
         enum SceneExtract { EXTRACT_SHADOW, EXTRACT_DISCONTINUITY, EXTRACT_SHADOW_AND_DISCONTINUITY, SCENE_EXTRACT_COUNT };
         int sceneExtract = EXTRACT_SHADOW;
-        bool extractsShadow() const { return sceneExtract != EXTRACT_DISCONTINUITY; }
-        bool extractsDiscontinuities() const { return sceneExtract != EXTRACT_SHADOW; }
+        bool extractsShadow() const { return isAmbientOcclusion() || sceneExtract != EXTRACT_DISCONTINUITY; }
+        bool extractsDiscontinuities() const { return !isAmbientOcclusion() && sceneExtract != EXTRACT_SHADOW; }
         /* Backface culling: only the front side of each receiver (along its normal, the winding of its triangles) is
         baked and shown, in the 3D view and in the ray-traced image. Not part of the case name: the same bake file holds
         both sides, the back sides baked once the culling is off. */
         bool sceneBackfaceCulling = true;
         /* Split large polygons: the scene triangles (their edges halved until none is longer than sceneSplitSize, the
         planar patches kept under it too), the ground (cut into tiles of that side), or both, so that no receiver query
-        is too large. The order of the "Split large polygons" combo. */
-        enum SceneSplit { SPLIT_NONE, SPLIT_GEOMETRY, SPLIT_GROUND, SPLIT_GROUND_AND_GEOMETRY, SCENE_SPLIT_COUNT };
+        is too large; in the ambient occlusion mode, the hemisphere too: the five faces of the box around each receiver,
+        the sources of its queries, cut into tiles of their own size. Bits, those of the "Split large polygons" boxes. */
+        enum SceneSplit { SPLIT_NONE = 0, SPLIT_GEOMETRY = 1, SPLIT_GROUND = 2, SPLIT_HEMISPHERE = 4, SCENE_SPLIT_COUNT = 8 };
         int sceneSplit = SPLIT_NONE;
-        double sceneSplitSize = 0.1;   /* the longest edge, in scene units */
-        bool splitsGeometry() const { return sceneSplit == SPLIT_GEOMETRY || sceneSplit == SPLIT_GROUND_AND_GEOMETRY; }
-        bool splitsGround() const { return sceneSplit == SPLIT_GROUND || sceneSplit == SPLIT_GROUND_AND_GEOMETRY; }
+        double sceneSplitSize = 0.1;        /* the longest edge, in scene units */
+        double sceneHemisphereSize = 0.2;   /* that of the hemisphere */
+        bool splitsGeometry() const { return (sceneSplit & SPLIT_GEOMETRY) != 0; }
+        bool splitsGround() const { return (sceneSplit & SPLIT_GROUND) != 0; }
+        bool splitsHemisphere() const { return isAmbientOcclusion() && (sceneSplit & SPLIT_HEMISPHERE) != 0; }
+        /* The radius of the ambient occlusion, in units of globalScaling: the occluders farther than it do not count. */
+        double ambientRadius = 0.2;
+        double getAmbientRadius() const { return ambientRadius * globalScaling; }
         double sceneMaxSeconds = 0.0;
         int sceneThreads = 0;   /* the worker threads of the bake (0: one per core); not part of the case name (the trees do not depend on it) */
 
@@ -265,8 +275,16 @@ namespace visilibDemo
         statistics from the queries, the bake's many workers included. On by default. */
         bool silent = true;
         /* What the mode and the settings make of the query. */
-        bool isLightingLayout() const { return mode == SHADOW_DISCONTINUITY || mode == SCENE_RENDERING; }
-        bool isSceneRendering() const { return mode == SCENE_RENDERING; }
+        bool isLightingLayout() const { return mode == SHADOW_DISCONTINUITY || isSceneRendering(); }
+        /* The modes that show the whole scene, through a bake or without: the scene rendering and the ambient occlusion. */
+        bool isSceneRendering() const { return mode == SCENE_RENDERING || mode == AMBIENT_OCCLUSION; }
+        bool isAmbientOcclusion() const { return mode == AMBIENT_OCCLUSION; }
+        /* The method of the image, as DemoRayTracer::Method: the shadow mode has no lazy one, and takes its split tree. */
+        int getImageMethod() const { return display.softShadowMethod == 2 && !isSceneRendering() ? 0 : display.softShadowMethod; }
+        /* Whether the image has shadows: the ambient occlusion always has its own. */
+        bool hasImageShadows() const { return isAmbientOcclusion() || display.softShadowShadows; }
+        /* Whether the settings may have a bake: the scene rendering mode, and the ambient occlusion through its split trees. */
+        bool usesBake() const { return mode == SCENE_RENDERING || (isAmbientOcclusion() && getImageMethod() == 0); }
         bool isShadowDiscontinuity() const { return mode == SHADOW_DISCONTINUITY; }
         bool isDetectApertureOnly() const { return mode == REGION_VISIBILITY; }
 
