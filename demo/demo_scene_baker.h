@@ -127,9 +127,15 @@ namespace visilibDemo
         vertices. */
         static visilib::HelperTriangleMeshContainer* createOccluders(const DemoSceneTriangles& someTriangles);
 
-        /* Whether the receiver aReceiver is wholly behind the plane of an area light (within aTolerance): an area light
-        lights its front side only. False for a point light. A directional light (aDirectional) lights what lies past
-        its plane, across its rays through its center. */
+        /* Whether the receiver aReceiver lies in the plane of an area light (within aTolerance): an area light lights
+        both its sides, as the ray tracer reads it (see getLightFacing). False for a point light. A directional light
+        (aDirectional) lights what lies past its plane, across its rays through its center. */
+        /* The light of the query of aReceiver: an area light turned to face it (the side of its centre), since the query
+        lights the front of the light polygon only and the ray tracer both its sides (Monte Carlo weighs |cos| at the
+        light): a receiver behind the light, a wall or the ceiling of a room lit from inside, failed. Else aLight. A
+        receiver across the plane of the light keeps the part on the side of its centre (one query per side of a patch). */
+        static std::vector<float> getLightFacing(const std::vector<float>& aLight, const std::vector<float>& aReceiver, visilib::VisibilityLightType aType);
+
         static bool isBehindLight(const std::vector<float>& aLight, const std::vector<float>& aReceiver, double aTolerance, bool aDirectional = false);
 
         /* Bake the pending patches of aScene (and the timed out or failed ones with retryFailed) into the file, from

@@ -290,6 +290,19 @@ namespace visilibDemo
         return container;
     }
 
+    std::vector<float> DemoSceneBaker::getLightFacing(const std::vector<float>& aLight, const std::vector<float>& aReceiver, VisibilityLightType aType)
+    {
+        const std::vector<MathVector3d> light = toPoints(aLight), receiver = toPoints(aReceiver);
+        if (aType != VisibilityLightType::AREA || light.size() < 3 || receiver.empty()
+            || getNormal(light).dot(getCenter(receiver) - light[0]) >= 0.0)
+            return aLight;
+        std::vector<float> reversed;
+        for (size_t i = light.size(); i-- > 0;)
+            for (double x : { light[i].x, light[i].y, light[i].z })
+                reversed.push_back(float(x));
+        return reversed;
+    }
+
     bool DemoSceneBaker::isBehindLight(const std::vector<float>& aLight, const std::vector<float>& aReceiver, double aTolerance, bool aDirectional)
     {
         const std::vector<MathVector3d> light = toPoints(aLight), receiver = toPoints(aReceiver);
@@ -528,13 +541,14 @@ namespace visilibDemo
             return !mStop;
         }
         GeometryOccluderSet* occluderSet = mOccluderSet;   // shared by the workers, only read
+        const std::vector<float> light = getLightFacing(mJob.light, receiver, mJob.config.getLightType());
         if (patch.ground && mJob.config.enlargedReceiver && !mJob.groundSplit)
         {
             /* The ground enlarged to hold every shadow of the occluders (of the slab), as the shadow mode traces them:
             computed here, in the worker, since it may take long. The tree keeps it as its receiver (see
             DemoBakedScene::getGroundPolygon). */
             const std::vector<float> given = receiver;
-            visilib::computeShadowReceiver(occluderSet, &mJob.light[0], mJob.light.size() / 3, &given[0], given.size() / 3, receiver, mJob.config);
+            visilib::computeShadowReceiver(occluderSet, &light[0], light.size() / 3, &given[0], given.size() / 3, receiver, mJob.config);
             if (receiver.size() < 9)
                 receiver = given;
         }
@@ -560,7 +574,7 @@ namespace visilibDemo
             VisibilityExactQueryConfiguration config = mJob.config;
             if (segment && wantsTree)
                 config.postProcessing = VisibilityExactQueryConfiguration::SHADOW_DISCONTINUITIES;
-            result = runQuery(mJob.light, receiver, config, aPatch, aSlot, seconds);
+            result = runQuery(light, receiver, config, aPatch, aSlot, seconds);
             if (segment && wantsTree)
             {
                 // the arcs of the segment itself: its query fails on some receivers, the tree is kept without them

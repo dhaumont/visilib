@@ -923,11 +923,17 @@ namespace visilib
         size_t i = 1;
         MathVector3d myNormal;
 
+        /* Two edges that make a plane: their cross product long enough, or, for a small polygon, at an angle whose sine
+        is (the absolute test alone takes the edges of a polygon a millimetre wide as aligned: its plane was then made
+        from an axis, the other polygon of a query clipped away behind it). */
         while (edgeNotFound && i < polygon.getVertexCount() - 1)
         {
-            myNormal = MathVector3d::cross(polygon.getVertex(i) - polygon.getVertex(i - 1), polygon.getVertex(i + 1) - polygon.getVertex(i));
-
-            edgeNotFound = (myNormal.getSquaredNorm() < MathArithmetic<double>::Tolerance());
+            const MathVector3d myEdge0 = polygon.getVertex(i) - polygon.getVertex(i - 1);
+            const MathVector3d myEdge1 = polygon.getVertex(i + 1) - polygon.getVertex(i);
+            myNormal = MathVector3d::cross(myEdge0, myEdge1);
+            const double mySquaredNorm = myNormal.getSquaredNorm();
+            edgeNotFound = mySquaredNorm < MathArithmetic<double>::Tolerance()
+                && !(mySquaredNorm > MathArithmetic<double>::Tolerance() * myEdge0.getSquaredNorm() * myEdge1.getSquaredNorm());
             i++;
         }
 
