@@ -48,6 +48,8 @@ namespace visilib
         {
             std::vector<MathVector3d> vertices;
             std::vector<std::pair<MathVector3d, MathVector3d>> lines;
+            std::vector<int> origins;      /**< @brief Edge i is the whole edge origins[i] of the face (from its vertex k to the next), or -1: a part of one, or a cut*/
+            GeometryFaceBvh::Face face{};  /**< @brief The face it comes from*/
         };
 
         /** @brief The planes around the lines from a polygon to another (a segment or a point will do), of unit normal,
@@ -214,6 +216,8 @@ namespace visilib
             const SilhouetteMeshFace& face = (*aScene.getOccluderConnectedFaces(aFace.geometryId))[aFace.face];
             aPolygon.vertices.clear();
             aPolygon.lines.clear();
+            aPolygon.origins.clear();
+            aPolygon.face = aFace;
             if (face.isExcluded())
             {
                 return false;
@@ -226,6 +230,7 @@ namespace visilib
             for (size_t i = 0; i < count; i++)
             {
                 aPolygon.lines.push_back(std::make_pair(aPolygon.vertices[i], aPolygon.vertices[(i + 1) % count]));
+                aPolygon.origins.push_back(int(i));
             }
             std::vector<double> distances;
             for (const MathPlane3d& plane : someCuts)
@@ -266,11 +271,14 @@ namespace visilib
                     {
                         kept.vertices.push_back(a);
                         kept.lines.push_back(da == 0.0 && db < 0.0 ? std::make_pair(nowhere, nowhere) : aPolygon.lines[i]);
+                        // whole only when its other end is kept too
+                        kept.origins.push_back(db >= 0.0 ? aPolygon.origins[i] : -1);
                     }
                     if ((da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0))
                     {
                         kept.vertices.push_back(a + (b - a) * (da / (da - db)));
                         kept.lines.push_back(da > 0.0 ? std::make_pair(nowhere, nowhere) : aPolygon.lines[i]);
+                        kept.origins.push_back(-1);
                     }
                 }
                 for (size_t i = 0; i < kept.vertices.size(); i++)
@@ -286,6 +294,7 @@ namespace visilib
                 }
                 aPolygon.vertices.swap(kept.vertices);
                 aPolygon.lines.swap(kept.lines);
+                aPolygon.origins.swap(kept.origins);
             }
             return true;
         }

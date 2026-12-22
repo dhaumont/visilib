@@ -1086,6 +1086,8 @@ namespace visilibDemo
                 mRenderer->setScene(light, ground, bake, mDemoConfiguration.display.softShadowSamples, mDemoConfiguration.hasSceneGeometry());
                 if (shadows && mDemoConfiguration.getImageMethod() == DemoRayTracer::LAZY)
                     mRenderer->setLazy();
+                else if (shadows && mDemoConfiguration.getImageMethod() == DemoRayTracer::SOFT_SHADOW_VOLUME)
+                    mRenderer->setSoftShadowVolume();
                 if (mDemoConfiguration.isAmbientOcclusion())
                     mRenderer->setAmbientOcclusion(mDemoConfiguration.getAmbientRadius(), mDemoConfiguration.display.ambientFalloff);
             }
@@ -1187,9 +1189,9 @@ namespace visilibDemo
                 ImGui::SetTooltip("Off: every surface gets the whole light in front of it; the split tree and the shadow rays are not used");
             ImGui::BeginDisabled(!d.softShadowShadows);
             // the order of DemoRayTracer::Method
-            const char* methods[] = { "Split tree (exact)", "Monte Carlo", "Lazy" };
+            const char* methods[] = { "Split tree (exact)", "Monte Carlo", "Lazy", "Soft shadow volume" };
             int method = mDemoConfiguration.getImageMethod();
-            if (ImGui::Combo("Method", &method, methods, mDemoConfiguration.isSceneRendering() ? 3 : 2))
+            if (ImGui::Combo("Method", &method, methods, mDemoConfiguration.isSceneRendering() ? 4 : 2))
             {
                 d.softShadowMethod = method;
                 requestRender();
@@ -1197,7 +1199,9 @@ namespace visilibDemo
             if (mDemoConfiguration.isSceneRendering() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Split tree: from the bake of one exact query per receiver.\n"
                                   "Monte Carlo: shadow rays to samples of the light, no bake.\n"
-                                  "Lazy: exact, no bake: each point grows the part of the tree it needs (Mora et al. 2012).");
+                                  "Lazy: exact, no bake: each point grows the part of the tree it needs (Mora et al. 2012).\n"
+                                  "Soft shadow volume: the Monte Carlo image, from the same samples, with one shadow ray per point:\n"
+                                  "the silhouette edges over the light tell the other samples (Laine et al. 2005).");
             ImGui::EndDisabled();
         }
 
@@ -1258,7 +1262,8 @@ namespace visilibDemo
             else
                 drawSoftShadowMethod();
             // each change traces the image again (see the Ray tracing menu)
-            const bool monteCarlo = mDemoConfiguration.hasImageShadows() && mDemoConfiguration.getImageMethod() == DemoRayTracer::MONTE_CARLO;
+            const bool monteCarlo = mDemoConfiguration.hasImageShadows()
+                && (mDemoConfiguration.getImageMethod() == DemoRayTracer::MONTE_CARLO || mDemoConfiguration.getImageMethod() == DemoRayTracer::SOFT_SHADOW_VOLUME);
             if (monteCarlo && ImGui::InputInt("Samples per point", &d.softShadowSamples, 16, 64))
             {
                 d.softShadowSamples = std::max(1, std::min(4096, d.softShadowSamples));
@@ -1303,7 +1308,15 @@ namespace visilibDemo
                     if (r.lazyTrees > 0)
                         ImGui::Text("%zu trees, of %.1f occluders and %.0f nodes on average", r.lazyTrees, double(r.lazyOccluders) / double(r.lazyTrees), double(r.lazyNodes) / double(r.lazyTrees));
                 }
-                else if (mRenderer->getMethod() == DemoRayTracer::MONTE_CARLO)
+                else if (mRenderer->getMethod() == DemoRayTracer::SOFT_SHADOW_VOLUME && r.volumePoints > 0)
+                {
+                    const double points = double(r.volumePoints);
+                    ImGui::Text("Image %dx%d, %d rays per pixel (soft shadow volume, %d samples) in %.2f s, %.3f shadow rays per point", mRenderer->getWidth(), mRenderer->getHeight(),
+                        mRenderer->getSupersampling() * mRenderer->getSupersampling(), mRenderer->getSamples(), r.seconds, double(r.volumeRays) / points);
+                    ImGui::Text("%zu groups, of %.1f faces; %.1f edges tested and %.1f projected per point", r.lazyTrees, double(r.lazyOccluders) / double(std::max<size_t>(1, r.lazyTrees)),
+                        double(r.volumeTested) / points, double(r.volumeProjected) / points);
+                }
+                else if (mRenderer->getMethod() == DemoRayTracer::MONTE_CARLO || mRenderer->getMethod() == DemoRayTracer::SOFT_SHADOW_VOLUME)
                     ImGui::Text("Image %dx%d, %d rays per pixel (Monte Carlo, %d samples) in %.2f s, %zu shadow rays (%.1f M/s)", mRenderer->getWidth(), mRenderer->getHeight(),
                         mRenderer->getSupersampling() * mRenderer->getSupersampling(), mRenderer->getSamples(), r.seconds, r.shadowRays,
                         r.seconds > 0.0 ? 1e-6 * double(r.shadowRays) / r.seconds : 0.0);

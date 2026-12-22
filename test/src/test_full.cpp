@@ -87,6 +87,7 @@ const TestDefinition cTests[] =
     { "LazyShadowTest", &LazyShadowTest },
     { "LazyAmbientOcclusionTest", &LazyAmbientOcclusionTest },
     { "AmbientOcclusionBakeTest", &AmbientOcclusionBakeTest },
+    { "SoftShadowVolumeTest", &SoftShadowVolumeTest },
     { "MathFaceBvhTest", &MathFaceBvhTest },
     { "MathExactToleranceTest", &MathExactToleranceTest },
     { "VisibilityTest", &VisibilityTest },

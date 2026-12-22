@@ -1273,7 +1273,7 @@ mode, it opens in ortho. */
                 display.rayTracing = DemoDisplayOptions::RAY_TRACING_DEFAULT;
 #endif
             display.softShadowSupersampling = std::max(1, std::min(8, display.softShadowSupersampling));
-            display.softShadowMethod = std::max(0, std::min(2, display.softShadowMethod));
+            display.softShadowMethod = std::max(0, std::min(3, display.softShadowMethod));
             display.softShadowSamples = std::max(1, std::min(4096, display.softShadowSamples));
             display.softShadowShading = std::max(0, std::min(1, display.softShadowShading));
         }

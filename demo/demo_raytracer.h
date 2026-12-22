@@ -60,6 +60,11 @@ namespace visilibDemo
     its own (see visilib::VisibilityLazyShadow), and drops it. A point or a directional light has a single line per
     point: its shadow ray, as in Monte Carlo.
 
+    SOFT_SHADOW_VOLUME, in the scene mode: the Monte Carlo image, from the same samples of the light, with one shadow ray
+    per point instead of one per sample (see visilib::VisibilitySoftShadowVolume, Laine et al. 2005): the silhouette edges
+    of the faces in the shaft of the group of the point tell which samples are hidden by as many faces as the one the
+    reference ray is cast to. The groups are those of LAZY; a point or a directional light casts its single shadow ray.
+
     The ambient occlusion (setAmbientOcclusion, in the scene mode) shows the openness of the surfaces in the place of
     their light: LAZY by visilib::VisibilityLazyAmbientOcclusion, MONTE_CARLO by cosine weighted rays, SPLIT_TREE through
     the trees of a bake of its own, to the tiles of a box around each patch (see DemoSceneBaker). */
@@ -76,7 +81,8 @@ namespace visilibDemo
         {
             SPLIT_TREE,
             MONTE_CARLO,
-            LAZY
+            LAZY,
+            SOFT_SHADOW_VOLUME
         };
 
         struct Statistics
@@ -90,6 +96,11 @@ namespace visilibDemo
             size_t lazyTrees = 0;           /* lazy: the groups of points, each with its tree */
             size_t lazyOccluders = 0;       /* the occluders of these trees, summed */
             size_t lazyNodes = 0;           /* the nodes they grew, summed */
+            size_t volumePoints = 0;        /* soft shadow volume: the points classified */
+            size_t volumeTested = 0;        /* the edges tested, summed over the points */
+            size_t volumeProjected = 0;     /* the edges that overlapped the light, summed */
+            size_t volumeRays = 0;          /* the shadow rays cast, summed (one reference, plus one per unsafe sample) */
+            double volumeSeconds[4] = {};   /* the time of the threads: collecting the faces of the groups, drawing the samples, classifying them, casting the rays */
             double viewSeconds = 0.0;       /* lazy: the part of the time before the trees (the view rays, the groups) */
             double seconds = 0.0;
             bool embree = false;            /* the rays were cast with Embree (else the BVH of the demo) */
@@ -115,6 +126,10 @@ namespace visilibDemo
 
         /* The lazy method, in the place of that of setScene, called before (see LAZY). */
         void setLazy() { mMethod = LAZY; }
+
+        /* The soft shadow volume method, in the place of that of setScene, called before (see SOFT_SHADOW_VOLUME): the
+        samples of setScene. Monte Carlo for the ambient occlusion. */
+        void setSoftShadowVolume() { mMethod = SOFT_SHADOW_VOLUME; }
 
         /* The ambient occlusion in the place of the light, after setScene: the occluders nearer than aRadius count,
         weighted by 1 - sqrt(distance / aRadius) with aFalloff. The image is the openness, in both shadings. Neither is
@@ -204,6 +219,7 @@ namespace visilibDemo
             int hit = -1;                 /* the triangle, -2 the ground */
             unsigned char side = 0;       /* bit 0: the side of the normal of the triangle the view ray meets; bit 1: that of the plane of the light it is on */
             int pixel = 0;
+            unsigned seed = 0;            /* soft shadow volume: that of the view ray, for the samples of the light */
             float unoccluded = 0.0f;
             float visible = 0.0f;         /* the result */
         };
@@ -220,6 +236,8 @@ namespace visilibDemo
             DemoRayBatch shadowRays;
             std::vector<size_t> shadowViews;
             std::vector<double> shadowWeights;
+            std::vector<visilib::MathVector3d> lightDirections;   /* the samples of the light of one point (see getLightSamples) */
+            std::vector<double> lightWeights;
             DemoRayBatch passRays;              /* backface culling: the view rays cast again beyond a back face */
             std::vector<size_t> passing, passingNext;
             std::vector<LazyPoint> lazyPoints;  /* lazy: the points of all the tiles of the thread in the band, not of this one only */
@@ -245,6 +263,10 @@ namespace visilibDemo
         void shadeSample(const visilib::MathVector3d& aPoint, int aHit, const visilib::MathVector3d& aUnit, size_t aView, Tile& aTile, size_t& aVisited) const;
         /* The scene mode part of shadeSample. */
         void shadeSceneSample(const visilib::MathVector3d& aPoint, int aHit, const visilib::MathVector3d& aUnit, size_t aView, Tile& aTile, size_t& aVisited) const;
+        /* An area or a segment light: the directions from x of normal n to its samples (to the points themselves: a ray
+        of end 1 reaches them), and their weights, drawn from aSeed. Those of Monte Carlo and of the soft shadow volume. */
+        void getLightSamples(const visilib::MathVector3d& x, const visilib::MathVector3d& n, unsigned aSeed, std::vector<visilib::MathVector3d>& someDirections,
+            std::vector<double>& someWeights) const;
         /* Monte Carlo: the shadow rays from x of normal n to the light, drawn from the seed of the view ray aView. */
         void addLightSamples(const visilib::MathVector3d& x, const visilib::MathVector3d& n, double anUnoccluded, size_t aView, Tile& aTile) const;
         /* The form factor of the part of the light in front of the side n of x (unoccluded), and that of the

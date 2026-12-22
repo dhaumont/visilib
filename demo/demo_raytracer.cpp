@@ -23,6 +23,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "demo_helper.h"
 #include "visibility_lazy_ambient_occlusion.h"
 #include "visibility_lazy_shadow.h"
+#include "visibility_soft_shadow_volume.h"
+#include <array>
+#include <map>
 
 #include <algorithm>
 #include <chrono>
@@ -311,13 +314,27 @@ namespace visilibDemo
             return;
         }
 
+        getLightSamples(x, n, aTile.seeds[aView], aTile.lightDirections, aTile.lightWeights);
+        for (size_t i = 0; i < aTile.lightDirections.size(); i++)
+            add(aTile.lightDirections[i], aTile.lightWeights[i]);
+    }
+
+    void DemoRayTracer::getLightSamples(const MathVector3d& x, const MathVector3d& n, unsigned aSeed, std::vector<MathVector3d>& someDirections, std::vector<double>& someWeights) const
+    {
+        someDirections.clear();
+        someWeights.clear();
+        auto add = [&](const MathVector3d& aDirection, double aWeight)
+        {
+            someDirections.push_back(aDirection);
+            someWeights.push_back(aWeight);
+        };
         if (mLight.getSource().size() == 2)
         {
             // a segment light: N points on its part in front of the surface, one per stratum, weighted by cos / r^2
             const std::vector<MathVector3d> segment = clipSegmentInFront(mLight.getSource(), x, n);
             if (segment.empty())
                 return;
-            std::mt19937 generator(aTile.seeds[aView]);
+            std::mt19937 generator(aSeed);
             std::uniform_real_distribution<double> uniform(0.0, 1.0);
             for (int i = 0; i < mSamples; i++)
             {
@@ -349,7 +366,7 @@ namespace visilibDemo
         }
         if (total <= 0.0)
             return;
-        std::mt19937 generator(aTile.seeds[aView]);
+        std::mt19937 generator(aSeed);
         std::uniform_real_distribution<double> uniform(0.0, 1.0);
         const int side = std::max(1, int(std::lround(std::sqrt(double(mSamples)))));
         for (int i = 0; i < side; i++)
@@ -578,6 +595,7 @@ namespace visilibDemo
             point.hit = aHit;
             point.side = aSide;
             point.pixel = aTile.pixels[aView];
+            point.seed = aTile.seeds[aView];
             point.unoccluded = float(anUnoccluded);
             aTile.lazyPoints.push_back(point);
         };
@@ -601,7 +619,7 @@ namespace visilibDemo
             return;
         }
 
-        if (mMethod == LAZY && mLight.getKind() == VisibilityLightType::AREA)
+        if ((mMethod == LAZY || mMethod == SOFT_SHADOW_VOLUME) && mLight.getKind() == VisibilityLightType::AREA)
         {
             const double unoccluded = getUnoccluded(aPoint, normal);
             aSample.kind = RECEIVER;
@@ -887,9 +905,87 @@ namespace visilibDemo
         std::atomic<size_t> done(0);
         const bool segment = mLight.getSource().size() == 2;
 
-        auto shade = [&](const Range& aRange, visilib::VisibilityLazyShadow& aShadow, visilib::VisibilityLazyAmbientOcclusion& anAmbient, const MathVector3d& n,
+        /* Soft shadow volume: the samples of each point of the group classified, the rays they still need cast together,
+        then the weights of the samples seen summed, as Monte Carlo does with its rays. */
+        struct VolumeWork
+        {
+            VisibilitySoftShadowVolume volume;
+            std::vector<VisibilitySoftShadowVolume::Classification> classifications;
+            std::vector<std::vector<MathVector3d>> directions;
+            std::vector<std::vector<double>> weights;
+            std::vector<MathVector3d> samples;
+            std::vector<char> blocked, visible;
+            DemoRayBatch rays;
+        };
+        auto shadeVolume = [&](const Range& aRange, VolumeWork& aWork, const MathVector3d& n, const std::vector<MathVector3d>& aSurface, Statistics& aStatistics)
+        {
+            auto clock = std::chrono::steady_clock::now();
+            auto lap = [&](int aPhase)
+            {
+                const auto now = std::chrono::steady_clock::now();
+                aStatistics.volumeSeconds[aPhase] += std::chrono::duration<double>(now - clock).count();
+                clock = now;
+            };
+            aWork.volume.reset(*mLazyOccluders, mLight.getSource(), aSurface, n, mOffset);
+            lap(0);
+            const size_t count = aRange.second - aRange.first;
+            aWork.classifications.resize(std::max(aWork.classifications.size(), count));
+            aWork.directions.resize(std::max(aWork.directions.size(), count));
+            aWork.weights.resize(std::max(aWork.weights.size(), count));
+            aWork.rays.clear();
+            for (size_t k = 0; k < count && !aStop; k++)
+            {
+                const LazyPoint& point = somePoints[aRange.first + k];
+                const MathVector3d x = point.position + n * mOffset;   // where the shadow rays of Monte Carlo leave
+                getLightSamples(x, n, point.seed, aWork.directions[k], aWork.weights[k]);
+                aWork.samples.resize(aWork.directions[k].size());
+                for (size_t s = 0; s < aWork.samples.size(); s++)
+                    aWork.samples[s] = x + aWork.directions[k][s];
+                lap(1);
+                VisibilitySoftShadowVolume::Classification& classification = aWork.classifications[k];
+                aWork.volume.classify(x, aWork.samples, classification);
+                lap(2);
+                for (size_t s : classification.rays)
+                    aWork.rays.add(x, aWork.directions[k][s], 1.0);
+                aStatistics.volumeTested += classification.tested;
+                aStatistics.volumeProjected += classification.projected;
+                aStatistics.volumeRays += classification.rays.size();
+            }
+            mCaster.castOccluded(aWork.rays);
+            lap(3);
+            size_t next = 0;
+            for (size_t k = 0; k < count && !aStop; k++)
+            {
+                LazyPoint& point = somePoints[aRange.first + k];
+                const VisibilitySoftShadowVolume::Classification& classification = aWork.classifications[k];
+                aWork.blocked.resize(classification.rays.size());
+                for (size_t i = 0; i < classification.rays.size(); i++)
+                    aWork.blocked[i] = aWork.rays.hits[next++] != 0;
+                VisibilitySoftShadowVolume::resolve(classification, aWork.blocked, aWork.visible);
+                double all = 0.0, seen = 0.0;
+                for (size_t s = 0; s < aWork.weights[k].size(); s++)
+                {
+                    all += aWork.weights[k][s];
+                    seen += aWork.visible[s] ? aWork.weights[k][s] : 0.0;
+                }
+                point.visible = all > 0.0 ? float(point.unoccluded * seen / all) : 0.0f;
+                const size_t finished = ++done;
+                if ((finished & 255) == 0)
+                    aProgress = aBegin + (anEnd - aBegin) * float(finished) / float(somePoints.size());
+            }
+            aStatistics.volumePoints += count;
+            aStatistics.lazyTrees++;
+            aStatistics.lazyOccluders += aWork.volume.getFaceCount();
+        };
+
+        auto shade = [&](const Range& aRange, visilib::VisibilityLazyShadow& aShadow, visilib::VisibilityLazyAmbientOcclusion& anAmbient, VolumeWork& aVolume, const MathVector3d& n,
             const std::vector<MathVector3d>& aSurface, Statistics& aStatistics)
         {
+            if (mMethod == SOFT_SHADOW_VOLUME && !mAmbient)
+            {
+                shadeVolume(aRange, aVolume, n, aSurface, aStatistics);
+                return;
+            }
             VisibilityLazyTree& tree = mAmbient ? anAmbient.getTree() : aShadow.getTree();
             if (mAmbient)
                 anAmbient.reset(*mLazyOccluders, aSurface, n, mRadius, mFalloff);
@@ -921,6 +1017,7 @@ namespace visilibDemo
         {
             VisibilityLazyShadow shadow;
             VisibilityLazyAmbientOcclusion ambient;
+            VolumeWork volume;
             std::unique_lock<std::mutex> lock(mutex);
             while (true)
             {
@@ -976,13 +1073,13 @@ namespace visilibDemo
                 }
                 if (surface.size() >= 3)
                 {
-                    shade(range, shadow, ambient, n, surface, aStatistics);
+                    shade(range, shadow, ambient, volume, n, surface, aStatistics);
                 }
                 else
                 {
                     // a single point, or points along the plane of the light: a tree for each
                     for (size_t i = range.first; i < range.second && !aStop; i++)
-                        shade(Range(i, i + 1), shadow, ambient, n, { somePoints[i].position }, aStatistics);
+                        shade(Range(i, i + 1), shadow, ambient, volume, n, { somePoints[i].position }, aStatistics);
                 }
                 lock.lock();
                 working--;
@@ -1003,6 +1100,13 @@ namespace visilibDemo
             mStatistics.lazyOccluders += s.lazyOccluders;
             mStatistics.lazyNodes += s.lazyNodes;
             mStatistics.meanVisited += s.meanVisited;
+            mStatistics.volumePoints += s.volumePoints;
+            mStatistics.volumeTested += s.volumeTested;
+            mStatistics.volumeProjected += s.volumeProjected;
+            mStatistics.volumeRays += s.volumeRays;
+            for (int phase = 0; phase < 4; phase++)
+                mStatistics.volumeSeconds[phase] += s.volumeSeconds[phase];
+            mStatistics.shadowRays += s.volumeRays;
         }
 
         if (aStop)
@@ -1029,15 +1133,22 @@ namespace visilibDemo
         const int tileCount = tilesX * tilesY;
         const int threads = std::max(1, int(std::thread::hardware_concurrency()));
         std::vector<size_t> visited(threads, 0), rays(threads, 0);
-        const bool lazy = mSceneMode && mMethod == LAZY && (mAmbient || (mShadows && mLight.getKind() == VisibilityLightType::AREA));
+        const bool areaShadows = !mAmbient && mShadows && mLight.getKind() == VisibilityLightType::AREA;
+        const bool lazy = mSceneMode && ((mMethod == LAZY && (mAmbient || areaShadows)) || (mMethod == SOFT_SHADOW_VOLUME && areaShadows));
         if (lazy && mLazyOccluders == nullptr)
         {
+            // the vertices of equal position merged: the faces then know their neighbours (the soft shadow volume skips
+            // the edges between two faces seen from the same side)
             std::vector<float> vertices;
             std::vector<int> indices;
+            std::map<std::array<float, 3>, int> welded;
             for (const MathVector3d& p : mTriangles)
             {
-                vertices.insert(vertices.end(), { float(p.x), float(p.y), float(p.z) });
-                indices.push_back(int(indices.size()));
+                const std::array<float, 3> key{ float(p.x), float(p.y), float(p.z) };
+                const auto found = welded.emplace(key, int(vertices.size() / 3));
+                if (found.second)
+                    vertices.insert(vertices.end(), key.begin(), key.end());
+                indices.push_back(found.first->second);
             }
             mLazyMeshes.reset(new HelperTriangleMeshContainer());
             if (!indices.empty())

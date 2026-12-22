@@ -67,7 +67,7 @@ namespace visilibDemo
         bool cullSourceBackFaces = false;     /* draw the query polygons from their front side only */
         /* The ray-traced image of the shadow mode, lit through the split tree of the query (see DemoRayTracer). */
         int softShadowShading = 0;            /* 0: irradiance, 1: visibility ratio (DemoRayTracer::Shading) */
-        int softShadowMethod = 0;             /* 0: the split tree of the query (exact), 1: Monte Carlo, 2: lazy, not in the shadow mode (DemoRayTracer::Method, see getImageMethod) */
+        int softShadowMethod = 0;             /* 0: the split tree of the query (exact), 1: Monte Carlo, 2: lazy, 3: soft shadow volume; 2 and 3 not in the shadow mode (DemoRayTracer::Method, see getImageMethod) */
         bool ambientFalloff = false;          /* the ambient occlusion mode: the occluders weigh less with their distance (not through the split trees) */
         int softShadowSamples = 64;           /* Monte Carlo: the points of the light per receiver point */
         int softShadowSupersampling = 1;      /* the view rays per pixel: this many squared, on a grid (1 to 8) */
@@ -280,7 +280,15 @@ namespace visilibDemo
         bool isSceneRendering() const { return mode == SCENE_RENDERING || mode == AMBIENT_OCCLUSION; }
         bool isAmbientOcclusion() const { return mode == AMBIENT_OCCLUSION; }
         /* The method of the image, as DemoRayTracer::Method: the shadow mode has no lazy one, and takes its split tree. */
-        int getImageMethod() const { return display.softShadowMethod == 2 && !isSceneRendering() ? 0 : display.softShadowMethod; }
+        /* The method of the image (DemoRayTracer::Method): the shadow mode reads lazy and soft shadow volume as the split
+        tree, the ambient occlusion soft shadow volume as Monte Carlo (it has no light to sample). */
+        int getImageMethod() const
+        {
+            const int method = display.softShadowMethod;
+            if (!isSceneRendering())
+                return method >= 2 ? 0 : method;
+            return isAmbientOcclusion() && method == 3 ? 1 : method;
+        }
         /* Whether the image has shadows: the ambient occlusion always has its own. */
         bool hasImageShadows() const { return isAmbientOcclusion() || display.softShadowShadows; }
         /* Whether the settings may have a bake: the scene rendering mode, and the ambient occlusion through its split trees. */

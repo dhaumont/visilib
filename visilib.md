@@ -614,6 +614,48 @@ edges, and gives the others to the new leaves by the signs of the lines anchor v
   times against Monte Carlo). Monte Carlo with Embree skips the occluders nearer than 1e-5 of the scene: a pixel near a
   contact can differ, the lazy value being right.
 
+### 7.5 Soft shadow volumes for ray tracing (laine2005siggraph_paper.pdf)
+
+The Monte Carlo image with one shadow ray per point instead of one per light sample (Laine et al. 2005).
+`VisibilitySoftShadowVolume` (`visibility_soft_shadow_volume.h`), the scene mode's Method "Soft shadow volume"
+(`DemoRayTracer::SOFT_SHADOW_VOLUME`).
+- `reset(scene, light, surface, normal)` per group of points: the faces in the shaft light ↔ surface, as the lazy
+  shadows collect them (`VisibilityLazyOccluders::collectInShaft`, cut to the front of the surface and to the near side
+  of the light plane). No hemicube: the groups of the lazy renderer play its part.
+- `classify(x, samples)`: each edge of a collected face is clipped to the cone from x over the rectangle R around the
+  samples, projected onto the plane of the light, and integrated along the path from the corner of R up its left side,
+  then right to each sample (the paper's four special rules are the left leg). The count of a sample is its depth
+  complexity, up to a constant. An edge is skipped when the face across it (`SilhouetteMeshFace::getNeighbours`, the
+  renderer welds the vertices) is seen from the same side: their contributions cancel exactly. Every face counts for
+  itself otherwise: triangle soups, open meshes, edges of three faces, faces through the light plane (their cut edge).
+- One reference ray to a safe sample of the lowest safe count: free, the samples of that count are visible; blocked,
+  none is. A segment light is the same in 1D.
+- **Robustness, beyond the paper:** a sample within 1e-9 of the size of R of a projected edge is unsafe; each edge
+  decided near it is a doubtful contribution (±1). It gets its own ray when its count, less its doubts, could be the
+  lowest. Without the doubt count (a ray when within 1 of the lowest, the plan's first idea) a sample near a vertex,
+  or an edge of several faces, came out wrong.
+- The renderer draws the samples with Monte Carlo's sampler (`DemoRayTracer::getLightSamples`, the seed of the view
+  ray) and casts the rays from the same origin: the images agree to float rounding. A point or a directional light
+  casts its single ray; the ambient occlusion reads the method as Monte Carlo.
+- Checks: `SoftShadowVolumeTest` (every sample against a ray: closed meshes, the hand, soups, open and non-manifold
+  meshes, a large plane, faces through the light plane, a segment light, samples within 1e-11 of edges), and
+  `agent_verification/lazy_check.cpp` mode `s` (the image against Monte Carlo with the BVH caster).
+- **Per group, beyond the paper:** a face that holds the whole group (the surface, up to the ray offset) on one side
+  of its plane, well clear of it, is seen from that side by every point; an edge between two such faces seen from the
+  same side never counts, and a face left without an edge that may count is dropped. The faces left are clustered
+  (Morton order, spheres of 8 faces) so that a cluster outside a side of the cone is skipped at once. Within a row of
+  samples sorted by u, an edge that spans the whole row settles the samples clear of it by two binary searches.
+  `model_conference`: 1407 edges tested a point before, 336 after (201 projected), classify 11.3 → 5.3 s of thread time.
+- Measured (2026-12-22, 400×300, 18 threads, the machine shared, best of runs): with the BVH caster the image is
+  Monte Carlo's at every pixel (worst 1.2e-7) on the hand, centerplant and cubes and grid, at 256 and 1024 samples,
+  and with a segment light; with Embree, 1–8 pixels differ by one sample (Embree's 1e-5 margin). Soft shadow volume /
+  Monte Carlo / Lazy, BVH: hand 0.14 / 0.21 / 0.05 s at 256 samples, 0.39 / 0.80 s at 1024; centerplant 0.13 / 0.30 /
+  0.15 s and 0.31 / 1.74 / 0.39 s; cubes and grid 0.22 / 0.20 / 0.09 s and 0.65 / 1.08 s. The gain grows with the
+  samples, as the paper expects, and never reaches Lazy, which needs no ray at all. `model_conference` (124,619
+  triangles, about 1,400 faces a group), Embree, 256 samples: 0.72 / 0.10 / 4.4 s. Embree's packets beat the
+  integration over a few hundred edges a point there; the time is the per-sample work (rows, the integration) and
+  the faces (1.4 s), not the rays.
+
 ## 8. Demo, tests, case files
 
 - Demo: `demo/demo_main.cpp` (ImGui/GLUT), scenes in `demo/demo_helper.cpp` (`createLightingScene`,

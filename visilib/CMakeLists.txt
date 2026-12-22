@@ -78,6 +78,7 @@ set(VisibilitySrc
     visibility_lazy_occluders.h
     visibility_lazy_shadow.h
     visibility_lazy_ambient_occlusion.h
+    visibility_soft_shadow_volume.h
     )
 
 set(SilhouetteSrc
