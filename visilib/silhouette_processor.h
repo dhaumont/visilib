@@ -284,7 +284,7 @@ namespace visilib
                             if (!silhouetteOptimization
                                 || neighbour == -1 || isPotentialSilhouetteEdge(face, const_cast<SilhouetteMeshFace*>(&meshFaces[neighbour])))
                             {
-                                s->addEdge(face, edgeIndex,0);
+                                s->addEdge(face, edgeIndex);
                                 hasNeighbours[edgeIndex] = false;
                             }
                         }

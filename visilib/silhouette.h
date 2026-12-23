@@ -20,7 +20,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <map>
 #include <unordered_set>
+#include <vector>
 #include <fstream>
 #include "geometry_position_type.h"
 #include "math_plucker_6.h"
@@ -37,17 +39,55 @@ namespace visilib
     class PluckerPolytope;
     class SilhouetteMeshFace;
 
-    /** @brief
-   Store a silhouette edge, containing the mesh face and the support hyperplane
-   */
-
-    struct SilhouetteEdge
+    /** @brief The side of a silhouette edge, read from a side of its hyperplane: a hyperplane carried the other way
+    (aSign < 0) swaps the two strict sides.*/
+    inline GeometryPositionType getSignedSide(int aSign, GeometryPositionType aHyperplaneSide)
     {
-        SilhouetteEdge(SilhouetteMeshFace* aFace, size_t anEdgeIndex, size_t anHyperplaneIndex, const SilhouetteFaceTable* someFaces = nullptr)
-            : mEdgeIndex(anEdgeIndex),
+        if (aSign > 0 || aHyperplaneSide == ON_BOUNDARY || aHyperplaneSide == ON_BOTH_SIDES)
+        {
+            return aHyperplaneSide;
+        }
+        return aHyperplaneSide == ON_NEGATIVE_SIDE ? ON_POSITIVE_SIDE : ON_NEGATIVE_SIDE;
+    }
+
+    /** @brief A piece of a silhouette edge: one edge of one face of the occluder mesh. The pieces carry what is known
+    of the mesh (the face, its neighbours); the silhouette edge they belong to is the candidate of the CSG.*/
+    struct SilhouetteMeshEdge
+    {
+        SilhouetteMeshEdge(SilhouetteMeshFace* aFace, size_t anEdgeIndex, const SilhouetteFaceTable* someFaces, size_t anEdge)
+            : mHyperPlaneIndex(0),
+            mHyperPlaneSign(1),
             mFace(aFace),
             mFaces(someFaces),
-            mHyperPlaneIndex(anHyperplaneIndex),
+            mEdgeIndex(anEdgeIndex),
+            mEdge(anEdge),
+            mLine(0),
+            mLineSign(1)
+        {
+        }
+
+        size_t mHyperPlaneIndex;            /**< @brief The hyperplane of the line of the piece, 0 until it is created*/
+        int mHyperPlaneSign;                /**< @brief The orientation of the piece relative to its hyperplane*/
+        SilhouetteMeshFace* mFace;          /**< @brief The face of the mesh the piece is an edge of*/
+        const SilhouetteFaceTable* mFaces;  /**< @brief The faces of the occluder of mFace, as the query sees them: where its neighbours are*/
+        size_t mEdgeIndex;                  /**< @brief The index of the piece among the edges of mFace*/
+        size_t mEdge;                       /**< @brief The index of the silhouette edge the piece belongs to, in its silhouette*/
+        size_t mLine;                       /**< @brief The line of the piece in the line table of the query (see SilhouetteLineTable)*/
+        int mLineSign;                      /**< @brief The orientation of the piece relative to its line*/
+
+        /** @brief The side of the piece, read from a side of its hyperplane*/
+        GeometryPositionType getEdgeSide(GeometryPositionType aHyperplaneSide) const
+        {
+            return getSignedSide(mHyperPlaneSign, aHyperplaneSide);
+        }
+    };
+
+    /** @brief A silhouette edge: the candidate splitting hyperplane of the CSG. It is made of pieces (see
+    SilhouetteMeshEdge), the edges of the mesh lying on the same line with the same orientation.*/
+    struct SilhouetteEdge
+    {
+        SilhouetteEdge()
+            : mHyperPlaneIndex(0),
             mHyperPlaneSign(1),
             mScore(-1.0),
             mIsActive(true)
@@ -55,24 +95,17 @@ namespace visilib
         }
 
         size_t mHyperPlaneIndex;
-        /** @brief The orientation of the edge relative to its hyperplane: -1 when the hyperplane was merged with one
-        carrying the same line the other way (see PluckerPolyhedron::addHyperplane). A side of the edge is the side of the
-        hyperplane times this sign.*/
+        /** @brief The orientation of the edge relative to its hyperplane: -1 when the hyperplane was created for the
+        same line the other way. A side of the edge is the side of the hyperplane times this sign.*/
         int mHyperPlaneSign;
-        SilhouetteMeshFace* mFace;
-        const SilhouetteFaceTable* mFaces;  /**< @brief The faces of the occluder of mFace, as the query sees them: where its neighbours are*/
-        size_t mEdgeIndex;
+        std::vector<size_t> mPieces;        /**< @brief The pieces of the edge, as indices in the mesh edges of its silhouette*/
         double mScore;
         bool mIsActive;
 
         /** @brief The side of the edge, read from a side of its hyperplane*/
         GeometryPositionType getEdgeSide(GeometryPositionType aHyperplaneSide) const
         {
-            if (mHyperPlaneSign > 0 || aHyperplaneSide == ON_BOUNDARY || aHyperplaneSide == ON_BOTH_SIDES)
-            {
-                return aHyperplaneSide;
-            }
-            return aHyperplaneSide == ON_NEGATIVE_SIDE ? ON_POSITIVE_SIDE : ON_NEGATIVE_SIDE;
+            return getSignedSide(mHyperPlaneSign, aHyperplaneSide);
         }
     };
 
@@ -122,13 +155,28 @@ namespace visilib
         /**@brief Return if the given edge of a given faces belongs to the silhouette*/
    //     bool hasEdge(ConnectedMeshElement* face, size_t edgeIndex) const;
 
-        /**@brief Get the edges of the silhouette*/
+        /**@brief Get the edges of the silhouette, the candidates of the CSG*/
         const std::vector<SilhouetteEdge>& getEdges() const { return mEdges; }
 
         std::vector<SilhouetteEdge>& getEdges() { return mEdges; }
 
-        /**@brief Add an edge to the silhouette*/
-        void addEdge(SilhouetteMeshFace* aFace, size_t anEdgeIndex, size_t anHyperplaneIndex);
+        /**@brief Get the pieces of the edges: the edges of the mesh faces*/
+        const std::vector<SilhouetteMeshEdge>& getMeshEdges() const { return mMeshEdges; }
+
+        std::vector<SilhouetteMeshEdge>& getMeshEdges() { return mMeshEdges; }
+
+        /**@brief The piece anIndex of the edge anEdge*/
+        const SilhouetteMeshEdge& getPiece(const SilhouetteEdge& anEdge, size_t anIndex) const { return mMeshEdges[anEdge.mPieces[anIndex]]; }
+
+        SilhouetteMeshEdge& getPiece(const SilhouetteEdge& anEdge, size_t anIndex) { return mMeshEdges[anEdge.mPieces[anIndex]]; }
+
+        /**@brief Add an edge of a mesh face to the silhouette, as an edge of its own*/
+        void addEdge(SilhouetteMeshFace* aFace, size_t anEdgeIndex);
+
+        /**@brief Make the pieces on the same line (SilhouetteMeshEdge::mLine) with the same orientation one edge: the
+        edges are rebuilt from the pieces, in the order of their first piece, all active. Pieces on the same line the
+        other way make another edge: an edge is one side of one hyperplane.*/
+        void mergeCollinearEdges();
 
         void addFace(const SilhouetteMeshFace& face)
         {
@@ -181,7 +229,8 @@ namespace visilib
             return mGeometryId;
         }
     private:
-        std::vector<SilhouetteEdge> mEdges;   /**<@brief The list of edges of the silhouette, encoded as pointer to a face and an edge index in the face*/
+        std::vector<SilhouetteEdge> mEdges;   /**<@brief The edges of the silhouette, each made of pieces of mMeshEdges*/
+        std::vector<SilhouetteMeshEdge> mMeshEdges;   /**<@brief The pieces of the edges: a face and an edge index in the face*/
         std::vector<size_t> mEdgesProcessed;
         std::vector<size_t> mSilhouetteFaces;
         const SilhouetteFaceTable& mMeshFaces;
@@ -190,10 +239,31 @@ namespace visilib
     };
 
 
-    inline void Silhouette::addEdge(SilhouetteMeshFace* aFace, size_t anEdgeIndex, size_t anHyperplaneIndex)
+    inline void Silhouette::addEdge(SilhouetteMeshFace* aFace, size_t anEdgeIndex)
     {
-        mEdges.push_back(SilhouetteEdge(aFace, anEdgeIndex, anHyperplaneIndex, &mMeshFaces));
+        mMeshEdges.push_back(SilhouetteMeshEdge(aFace, anEdgeIndex, &mMeshFaces, mEdges.size()));
+        mEdges.push_back(SilhouetteEdge());
+        mEdges.back().mPieces.push_back(mMeshEdges.size() - 1);
         mAvailableEdgeCount++;
+    }
+
+    inline void Silhouette::mergeCollinearEdges()
+    {
+        V_ASSERT(mEdgesProcessed.empty());
+        std::map<std::pair<size_t, int>, size_t> edgeOfLine;
+        mEdges.clear();
+        for (size_t piece = 0; piece < mMeshEdges.size(); piece++)
+        {
+            SilhouetteMeshEdge& meshEdge = mMeshEdges[piece];
+            auto known = edgeOfLine.insert(std::make_pair(std::make_pair(meshEdge.mLine, meshEdge.mLineSign), mEdges.size()));
+            if (known.second)
+            {
+                mEdges.push_back(SilhouetteEdge());
+            }
+            meshEdge.mEdge = known.first->second;
+            mEdges[meshEdge.mEdge].mPieces.push_back(piece);
+        }
+        mAvailableEdgeCount = int(mEdges.size());
     }
 
 }

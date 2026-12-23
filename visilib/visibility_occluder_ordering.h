@@ -23,6 +23,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <queue>
@@ -791,10 +792,13 @@ namespace visilib
             {
                 for (size_t e = 0; e < patch->getEdges().size(); e++)
                 {
-                    const SilhouetteMeshFace* face = patch->getEdges()[e].mFace;
-                    if (faceRank.insert(std::make_pair(face, faces.size())).second)
+                    for (size_t piece : patch->getEdges()[e].mPieces)
                     {
-                        faces.push_back(face);
+                        const SilhouetteMeshFace* face = patch->getMeshEdges()[piece].mFace;
+                        if (faceRank.insert(std::make_pair(face, faces.size())).second)
+                        {
+                            faces.push_back(face);
+                        }
                     }
                     edges.push_back(std::make_pair(patch, e));
                 }
@@ -805,11 +809,18 @@ namespace visilib
                 faceRank[faces[f]] = f;
             }
             const auto edgeRank = rankFaceEdges(faces, anOrdering, aContext);
+            // an edge ranks as the best ranked of its pieces
             auto rankOf = [&](const std::pair<Silhouette*, size_t>& anEdge)
             {
                 const SilhouetteEdge& edge = anEdge.first->getEdges()[anEdge.second];
-                auto rank = edgeRank.find(std::make_pair(static_cast<const SilhouetteMeshFace*>(edge.mFace), edge.mEdgeIndex));
-                return std::make_pair(faceRank[edge.mFace], rank != edgeRank.end() ? rank->second : size_t(0));
+                std::pair<size_t, size_t> best(std::numeric_limits<size_t>::max(), std::numeric_limits<size_t>::max());
+                for (size_t piece : edge.mPieces)
+                {
+                    const SilhouetteMeshEdge& meshEdge = anEdge.first->getMeshEdges()[piece];
+                    auto rank = edgeRank.find(std::make_pair(static_cast<const SilhouetteMeshFace*>(meshEdge.mFace), meshEdge.mEdgeIndex));
+                    best = std::min(best, std::make_pair(faceRank[meshEdge.mFace], rank != edgeRank.end() ? rank->second : size_t(0)));
+                }
+                return best;
             };
             std::stable_sort(edges.begin(), edges.end(), [&](const std::pair<Silhouette*, size_t>& a, const std::pair<Silhouette*, size_t>& b)
             {

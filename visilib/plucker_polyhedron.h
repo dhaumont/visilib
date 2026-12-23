@@ -93,16 +93,13 @@ namespace visilib
         */
         template<class S> size_t add(const P& aLine, GeometryPositionType aPosition, bool aNormalization, S tolerance);
 
-        /**@brief Add a hyperplane, or return the hyperplane already added with addHyperplane that carries the same line
-        (proportional, see MathPredicates::getProportionality).
+        /**@brief Add a splitting hyperplane: the line of silhouette edges or of a diagonal of an outline.
 
-        A mesh edge seen from two silhouettes, or the collinear pieces of a subdivided side, carry the same line: added
-        twice, it would be two hyperplanes of the same plane, and a vertex lying on one would only be found on the other
-        by the numerical test, if at all. Merged, the incidence is known from the facet descriptions.
-        @param anOrientation: +1 when the returned hyperplane has the orientation of aLine, -1 when it is opposite
-        @param hasMerged: whether an existing hyperplane was returned
-        */
-        template<class S> size_t addHyperplane(const P& aLine, bool aNormalization, S tolerance, int& anOrientation, bool& hasMerged);
+        Every such line is added once (see SilhouetteLineTable): two hyperplanes of the same plane would make a vertex
+        lying on one be found on the other by the numerical test only, if at all, where one hyperplane gives the
+        incidence from the facet descriptions. A debug build asserts that no splitting hyperplane carries the same line
+        (proportional, see MathPredicates::getProportionality).*/
+        template<class S> size_t addSplittingHyperplane(const P& aLine, bool aNormalization, S tolerance);
 
         /**@brief Record that the point anIndex is the line through the grid points a and b, oriented from a to b (the line
         MathPlucker6(a, b), up to a positive scale): its predicates with the other lines through grid points are then
@@ -361,7 +358,7 @@ namespace visilib
         std::vector<bool> mNormalizations;                            /** < @brief The normalization status of each Plucker point*/
         std::vector<std::array<MathIntegerPoint, 2>> mInputLines;     /** < @brief The grid points of each point that is a line through two of them*/
         std::vector<char> mHasInputLine;                              /** < @brief Whether each point is a line through two grid points*/
-        std::vector<size_t> mMergeableHyperplanes;
+        std::vector<size_t> mSplittingHyperplanes;                    /** < @brief The hyperplanes added with addSplittingHyperplane*/
         bool mIsSymbolic = false;                                     /** < @brief Whether the points carry their symbolic perturbation*/
         std::vector<std::vector<P>> mHigherTerms;                     /** < @brief The terms of epsilon of each point beyond the stored one*/
         std::vector<unsigned long long> mSerials;                     /** < @brief The serial number of each point, never reused (see getCachedSide)*/
@@ -371,7 +368,7 @@ namespace visilib
         mutable std::vector<MathPlucker6d> mApproximations;           /** < @brief The double approximation of each point, once asked (see getApproximation)*/
         mutable std::vector<char> mHasApproximation;                  /** < @brief Whether the approximation of each point has been computed*/
         std::vector<P> mPerturbations;                                /** < @brief The perturbation direction of each perturbed hyperplane*/
-        std::vector<char> mHasPerturbation;                           /** < @brief Whether each hyperplane is perturbed*/                    /** < @brief The hyperplanes added with addHyperplane, candidates for a merge*/
+        std::vector<char> mHasPerturbation;                           /** < @brief Whether each hyperplane is perturbed*/
         std::vector<std::vector<size_t> > mFacetsDescription;          /** < @brief The facet description (list of all the hyperplanes intersecting at that point) of each Plucker point mLines*/
     };
 
@@ -399,32 +396,25 @@ namespace visilib
 
     template<class P>
     template<class S>
-    size_t PluckerPolyhedron<P>::addHyperplane(const P& aLine, bool aNormalization, S tolerance, int& anOrientation, bool& hasMerged)
+    size_t PluckerPolyhedron<P>::addSplittingHyperplane(const P& aLine, bool aNormalization, S tolerance)
     {
-        for (size_t index : mMergeableHyperplanes)
+#ifndef NDEBUG
+        for (size_t index : mSplittingHyperplanes)
         {
-            const int orientation = MathPredicates::getProportionality(mLines[index], aLine, tolerance);
-            if (orientation != 0)
-            {
-                anOrientation = orientation;
-                hasMerged = true;
-                return index;
-            }
+            V_ASSERT(MathPredicates::getProportionality(mLines[index], aLine, tolerance) == 0);
         }
+#endif
         const size_t index = add(aLine, ON_BOUNDARY, aNormalization, tolerance);
-        mMergeableHyperplanes.push_back(index);
-        anOrientation = 1;
-        hasMerged = false;
+        mSplittingHyperplanes.push_back(index);
         return index;
     }
 
     template<class P>
     void PluckerPolyhedron<P>::resize(size_t size)
     {
-        // the hyperplanes removed with the points are no longer candidates for a merge
-        mMergeableHyperplanes.erase(std::remove_if(mMergeableHyperplanes.begin(), mMergeableHyperplanes.end(),
+        mSplittingHyperplanes.erase(std::remove_if(mSplittingHyperplanes.begin(), mSplittingHyperplanes.end(),
                                                    [size](size_t index) { return index >= size; }),
-                                    mMergeableHyperplanes.end());
+                                    mSplittingHyperplanes.end());
         mLines.resize(size);
         mInputLines.resize(size);
         mHasInputLine.resize(size);

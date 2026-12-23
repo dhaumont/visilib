@@ -178,8 +178,37 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
   convexity): a heuristic from the original code, worth suspecting.
 - a cache of that answer per edge (`mPotentialSilhouetteEdgeCache`), keyed by the **pair of faces**. (It used to be
   keyed by the sum of the two face addresses: edges with the same index sum collided. Fixed in 47c36e4.)
-- `silhouette.h`: a `Silhouette` is a connected patch of faces with its edges (`SilhouetteEdge`: face, edge index,
-  hyperplane index and sign, active/processed flags).
+- `silhouette.h`: a `Silhouette` is a connected patch of faces with its edges, on two levels. The **pieces**
+  (`SilhouetteMeshEdge`, `getMeshEdges`) are the edges of the mesh faces: face, edge index, the faces of the occluder
+  (`mFaces`), their line and orientation, and the edge they belong to. The **edges** (`SilhouetteEdge`, `getEdges`)
+  are the candidates of the CSG: their pieces, hyperplane index and sign, active/processed flags. Whatever reads the
+  mesh (faces, neighbours, the (face, edge) keys of the orderings and caches) reads the pieces.
+- **Simplification** (`VisibilityExactQuery_::simplifySilhouettes`, after `extractAllSilhouettes`, before
+  `SilhouetteContainer::prepare`; `silhouette_line_table.h`, `SilhouetteLineTable`, one per query):
+  - every piece of every silhouette of the query gets its **line**: the pieces whose hyperplanes are proportional
+    (`MathPredicates::getProportionality`, the query's tolerance) share one, whatever their occluder. The candidates
+    come from a hash of the unit direction and of the point nearest the origin, in cells four times the largest
+    difference the test accepts (`reset`); a key near a cell boundary probes the neighbour cell, and the direction is
+    probed both ways, so no pair the test accepts is missed (`MathIncidenceTest` checks it on random lines);
+  - within a silhouette, the pieces on one line with one orientation are **one edge**
+    (`Silhouette::mergeCollinearEdges`); the other way, another edge (an edge is one side of one hyperplane, as
+    `isOccluded` reads it);
+  - a line gets its hyperplane once, from the first piece that needs it (`getLineHyperplane`, `createLineHyperplane`:
+    `PluckerPolyhedron::addSplittingHyperplane`, input line on the grid, SoS perturbation). The diagonals of the
+    outlines of the sequential solver go through the same table (`getSegmentHyperplane`, no input line). This
+    replaced `PluckerPolyhedron::addHyperplane`, which scanned every hyperplane added before for a proportional one;
+    a debug build asserts in `addSplittingHyperplane` that no two splitting hyperplanes carry one line;
+  - the aperture finder splits with an edge when any of its pieces crosses the cell and is not useless for it
+    (`isEdgeUselessForCell`, per piece); the hyperplane, the split tree and the logs take the first piece. The
+    occluder ordering ranks an edge as its best ranked piece. The sequential solver walks the pieces, grouped by face
+    (the three planes of a face in a row): a piece useless for a cell may have a collinear piece that is not, so a
+    hyperplane is not skipped for having been used already in the pass;
+  - statistics: `SILHOUETTE_PIECE_COUNT`, `SILHOUETTE_MERGED_EDGE_COUNT`, `SILHOUETTE_LINE_COUNT`.
+  - measured (2026-12-23): `VisibilityTest` fails the same non-`LEDA_REAL` configurations as before. On the breakfast
+    room (`bugs/scene__model_breakfast_room...sil0`, every 40th patch, 10840 sides), the trees are the same, one side
+    that timed out at 30 s completes, and the time is 5% lower (the scan of `addHyperplane` gone). No silhouette
+    there has two pieces on one line the same way: a line holds the edge shared by two triangles, once each way, so
+    the merge within a silhouette pays only on subdivided sides (T-junctions).
 - **The prepared scene** (`GeometryOccluderSet::prepare`, built once and then only read, so queries of several
   threads share one set): the connected faces of every occluder (eager), the extent, a face BVH
   (`geometry_face_bvh.h`, `GeometryFaceBvh`: median split, float boxes, each box with the largest edge half-length of
@@ -197,7 +226,7 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
     `VisibilityExactQuery_::mFaceTables`): the shared faces, with the faces the query clipped in their place (a fan of
     triangles, the first one at the face's index, the others after the last face, `getOrigin` naming the face they
     come from) and the faces it left out (`skip`; a link to one reads as -1, `getNeighbour`). Every reader goes
-    through it; `SilhouetteEdge::mFaces` is where the solvers find an edge's neighbour (`isFlatEdge`), no more pointer
+    through it; `SilhouetteMeshEdge::mFaces` is where the solvers find an edge's neighbour (`isFlatEdge`), no more pointer
     arithmetic on one array.
 - `silhouette_container.h`: ray / **beam capsule** casts against the silhouettes (`isOccluded`). On a prepared set
   (`setOccluders`) a cast is answered by the shared BVH (capsules: the axis segment grown by the larger radius; thin

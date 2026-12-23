@@ -118,7 +118,7 @@ namespace visilib
         struct OutlinePlane
         {
             size_t mHyperplane;
-            int mSign;         /**< @brief -1 when the hyperplane runs the other way (see addHyperplane)*/
+            int mSign;         /**< @brief -1 when the hyperplane runs the other way (see VisibilityExactQuery_::getSegmentHyperplane)*/
             MathVector3d mBegin;
             MathVector3d mEnd;
         };
@@ -147,19 +147,19 @@ namespace visilib
 
         PolytopePositionType classifyRelativeToSilhouette(PluckerPolytope<P> *myPolytopeToClassify,
                                           PluckerPolyhedron<P> *myPolyhedron,
-                                          const std::vector<SilhouetteEdge> &edges,
+                                          const std::vector<SilhouetteMeshEdge> &edges,
                                           const Silhouette *aSilhouette,
                                           bool skipStraddleScan = false
                                           );
 
         void splitWithAllSilhouetteEdges(std::vector<int> &workingArray,
                                          std::unordered_set<PluckerPolytope<P> *> &toDelete,
-                                         const std::vector<SilhouetteEdge> &edges,
+                                         const std::vector<SilhouetteMeshEdge> &edges,
                                          const std::map<const SilhouetteMeshFace *, FaceShadow> &shadows,
                                          bool &earlyBlocked);
 
         void createMissingHyperplanes(PluckerPolyhedron<P> *aPolyhedron,
-                                      std::vector<SilhouetteEdge> &edges);
+                                      std::vector<SilhouetteMeshEdge> &edges);
 
         /* The calibrated faces of a silhouette: one entry per triangle whose three edges are
         all of the pass, once their planes exist. Dense occluders only, whose arrangement is
@@ -167,7 +167,7 @@ namespace visilib
         every caller falls back on the pass as it was. */
 
         void collectFaceShadows(PluckerPolyhedron<P> *aPolyhedron,
-                                const std::vector<SilhouetteEdge> &edges,
+                                const std::vector<SilhouetteMeshEdge> &edges,
                                 std::map<const SilhouetteMeshFace *, FaceShadow> &shadows) const;
 
         bool isPolytopeStrictlyInside(PluckerPolytope<P> *aPolytope,
@@ -188,10 +188,10 @@ namespace visilib
         void filterUnreachableFaces(const std::map<const SilhouetteMeshFace *, FaceShadow> &shadows,
                                     PluckerPolyhedron<P> *aPolyhedron,
                                     PluckerPolytope<P> *beam,
-                                    std::vector<SilhouetteEdge> &edges);
+                                    std::vector<SilhouetteMeshEdge> &edges);
 
         void classifyAllPolytopes(
-            const std::vector<SilhouetteEdge> &edges,
+            const std::vector<SilhouetteMeshEdge> &edges,
             PluckerPolytopeComplex<P> *complex,
             PluckerPolyhedron<P> *myPolyhedron,
             std::vector<int> &intersectedPolytopes,
@@ -202,7 +202,7 @@ namespace visilib
         void afterOccluder(const VisibilityOccluderCandidate &anOccluder, PluckerPolytopeComplex<P> *complex, PluckerPolyhedron<P> *aPolyhedron);
 
         void treatIntersectedPolytopes(
-            const std::vector<SilhouetteEdge> &edges,
+            const std::vector<SilhouetteMeshEdge> &edges,
             const std::map<const SilhouetteMeshFace *, FaceShadow> &shadows,
             PluckerPolytopeComplex<P> *complex,
             PluckerPolyhedron<P> *myPolyhedron,
@@ -273,9 +273,9 @@ namespace visilib
 
     template <class P, class S>
     void VisibilitySequentialSolver<P, S>::createMissingHyperplanes(PluckerPolyhedron<P> *aPolyhedron,
-                                                                    std::vector<SilhouetteEdge> &edges)
+                                                                    std::vector<SilhouetteMeshEdge> &edges)
     {
-        for (SilhouetteEdge &myVisibilitySilhouetteEdge : edges)
+        for (SilhouetteMeshEdge &myVisibilitySilhouetteEdge : edges)
         {
             if (VisibilitySolver<P, S>::isTimedOut())
             {
@@ -293,35 +293,12 @@ namespace visilib
                 MathVector3d a = convert<MathVector3d>(face->getVertex(edge.x));
                 MathVector3d b = convert<MathVector3d>(face->getVertex(edge.y));
 
-                P myHyperplane = MathGeometry::createEdgeFromPoints<P>(a, b);
-                myHyperplane = mNormalization.normalizeHyperplane(myHyperplane);
                 /* The sides of a silhouette edge are calibrated from its stored hyperplane wherever this solver reads
-                them (see collectFaceShadows), so a hyperplane merged the other way needs no sign here. */
+                them (see collectFaceShadows), so a hyperplane carried the other way needs no sign here. */
                 int myOrientation = 1;
-                bool hasMerged = false;
-                myPolyhedronFace = aPolyhedron->addHyperplane(myHyperplane, mNormalization.isUnitNorm(), mTolerance, myOrientation, hasMerged);
+                myPolyhedronFace = VisibilitySolver<P, S>::mQuery->getLineHyperplane(myVisibilitySilhouetteEdge, aPolyhedron, myOrientation);
                 myVisibilitySilhouetteEdge.mHyperPlaneIndex = myPolyhedronFace;
                 myVisibilitySilhouetteEdge.mHyperPlaneSign = myOrientation;
-                if (hasMerged)
-                {
-                    VisibilitySolver<P, S>::mQuery->getStatistic()->inc(HYPERPLANE_MERGED_COUNT);
-                }
-                else
-                {
-                    const MathIntegerGrid& myGrid = VisibilitySolver<P, S>::mQuery->getGrid();
-                    if (myGrid.isOnGrid(a) && myGrid.isOnGrid(b))
-                    {
-                        aPolyhedron->setInputLine(myPolyhedronFace, myGrid.toInteger(a), myGrid.toInteger(b));
-                    }
-                    // the symbolic perturbation of the new hyperplane (Simulation of Simplicity, exact arithmetic)
-                    if constexpr (MathSoSSupported<P, S>::value)
-                    {
-                        if (aPolyhedron->isSymbolic())
-                        {
-                            aPolyhedron->setPerturbation(myPolyhedronFace, MathSoS<P, S>::perturbationOf(myPolyhedronFace));
-                        }
-                    }
-                }
                 // the edge the hyperplane carries, for the shadow discontinuities of the cells kept at the end
                 if (VisibilitySolver<P, S>::mQuery->isComputingShadowDiscontinuities())
                 {
@@ -333,7 +310,7 @@ namespace visilib
 
     template <class P, class S>
     void VisibilitySequentialSolver<P, S>::collectFaceShadows(PluckerPolyhedron<P> *aPolyhedron,
-                                                              const std::vector<SilhouetteEdge> &edges,
+                                                              const std::vector<SilhouetteMeshEdge> &edges,
                                                               std::map<const SilhouetteMeshFace *, FaceShadow> &shadows) const
     {
         shadows.clear();
@@ -343,8 +320,8 @@ namespace visilib
             return;
         }
 
-        std::map<const SilhouetteMeshFace *, std::vector<const SilhouetteEdge *>> grouped;
-        for (const SilhouetteEdge &myEdge : edges)
+        std::map<const SilhouetteMeshFace *, std::vector<const SilhouetteMeshEdge *>> grouped;
+        for (const SilhouetteMeshEdge &myEdge : edges)
         {
             if (myEdge.mFace != nullptr)
             {
@@ -385,7 +362,7 @@ namespace visilib
             bool calibrated = true;
             for (int k = 0; k < 3; k++)
             {
-                const SilhouetteEdge &se = *group.second[k];
+                const SilhouetteMeshEdge &se = *group.second[k];
                 if (se.mHyperPlaneIndex == 0)
                 {
                     calibrated = false;
@@ -481,7 +458,7 @@ namespace visilib
     void VisibilitySequentialSolver<P, S>::filterUnreachableFaces(const std::map<const SilhouetteMeshFace *, FaceShadow> &shadows,
                                                                   PluckerPolyhedron<P> *aPolyhedron,
                                                                   PluckerPolytope<P> *beam,
-                                                                  std::vector<SilhouetteEdge> &edges)
+                                                                  std::vector<SilhouetteMeshEdge> &edges)
     {
         mUnreachableFaces.clear();
 
@@ -505,7 +482,7 @@ namespace visilib
 
         const size_t edgesBefore = edges.size();
         edges.erase(std::remove_if(edges.begin(), edges.end(),
-                                   [this](const SilhouetteEdge &anEdge)
+                                   [this](const SilhouetteMeshEdge &anEdge)
                                    {
                                        return mUnreachableFaces.find(anEdge.mFace) != mUnreachableFaces.end();
                                    }),
@@ -593,7 +570,7 @@ namespace visilib
     template <class P, class S>
     PolytopePositionType VisibilitySequentialSolver<P, S>::classifyRelativeToSilhouette(PluckerPolytope<P> *aPolytope,
                                                                         PluckerPolyhedron<P> *aPolyhedron,
-                                                                        const std::vector<SilhouetteEdge> &edges,
+                                                                        const std::vector<SilhouetteMeshEdge> &edges,
                                                                         const Silhouette *aSilhouette,
                                                                         bool skipStraddleScan)
     {
@@ -684,18 +661,10 @@ namespace visilib
             OutlinePlane plane;
             plane.mBegin = mOutline.getVertex(key.first);
             plane.mEnd = mOutline.getVertex(key.second);
-            const P line = mNormalization.normalizeHyperplane(MathGeometry::createEdgeFromPoints<P>(plane.mBegin, plane.mEnd));
-            /* Not registered as an occluder edge (see createMissingHyperplanes): a diagonal is not one, and the shadow
-            discontinuities leave out the facets no edge is registered for. */
-            bool hasMerged = false;
-            plane.mHyperplane = aPolyhedron->addHyperplane(line, mNormalization.isUnitNorm(), mTolerance, plane.mSign, hasMerged);
-            if constexpr (MathSoSSupported<P, S>::value)
-            {
-                if (!hasMerged && aPolyhedron->isSymbolic())
-                {
-                    aPolyhedron->setPerturbation(plane.mHyperplane, MathSoS<P, S>::perturbationOf(plane.mHyperplane));
-                }
-            }
+            /* The line of the table when the segment is on the line of an edge, else a line of its own. Not registered
+            as an occluder edge (see createMissingHyperplanes): a diagonal is not one, and the shadow discontinuities
+            leave out the facets no edge is registered for. */
+            plane.mHyperplane = VisibilitySolver<P, S>::mQuery->getSegmentHyperplane(plane.mBegin, plane.mEnd, aPolyhedron, plane.mSign);
             iter = mOutlinePlaneOfVertices.insert(std::make_pair(key, int(mOutlinePlanes.size()))).first;
             mOutlinePlanes.push_back(plane);
         }
@@ -922,7 +891,7 @@ namespace visilib
     template <class P, class S>
     void VisibilitySequentialSolver<P, S>::splitWithAllSilhouetteEdges(std::vector<int> &workingArray,
                                                                        std::unordered_set<PluckerPolytope<P> *> &toDelete,
-                                                                       const std::vector<SilhouetteEdge> &edges,
+                                                                       const std::vector<SilhouetteMeshEdge> &edges,
                                                                        const std::map<const SilhouetteMeshFace *, FaceShadow> &shadows,
                                                                        bool &earlyBlocked)
     {
@@ -941,7 +910,7 @@ namespace visilib
 
         std::vector<const SilhouetteMeshFace *> faces;
         std::map<const SilhouetteMeshFace *, size_t> faceRank;
-        for (const SilhouetteEdge &edge : edges)
+        for (const SilhouetteMeshEdge &edge : edges)
         {
             if (faceRank.insert(std::make_pair(edge.mFace, faces.size())).second)
             {
@@ -975,10 +944,8 @@ namespace visilib
             {
                 return;
             }
-            const SilhouetteEdge &myVisibilitySilhouetteEdge = edges[orderedEdges[orderedIndex]];
+            const SilhouetteMeshEdge &myVisibilitySilhouetteEdge = edges[orderedEdges[orderedIndex]];
             SilhouetteMeshFace *face = myVisibilitySilhouetteEdge.mFace;
-
-            V_ASSERT(myVisibilitySilhouetteEdge.mIsActive);
 
             MathVector2i edge = face->getEdge(myVisibilitySilhouetteEdge.mEdgeIndex);
 
@@ -1164,7 +1131,7 @@ namespace visilib
 
     template <class P, class S>
     void VisibilitySequentialSolver<P, S>::classifyAllPolytopes(
-        const std::vector<SilhouetteEdge> &edges,
+        const std::vector<SilhouetteMeshEdge> &edges,
         PluckerPolytopeComplex<P> *complex,
         PluckerPolyhedron<P> *myPolyhedron,
         std::vector<int> &intersectedPolytopes,
@@ -1208,7 +1175,7 @@ namespace visilib
 
     template <class P, class S>
     void VisibilitySequentialSolver<P, S>::treatIntersectedPolytopes(
-        const std::vector<SilhouetteEdge> &edges,
+        const std::vector<SilhouetteMeshEdge> &edges,
         const std::map<const SilhouetteMeshFace *, FaceShadow> &shadows,
         PluckerPolytopeComplex<P> *complex,
         PluckerPolyhedron<P> *myPolyhedron,
@@ -1417,7 +1384,7 @@ namespace visilib
             size_t edgeCount = 0;
             for (const Silhouette *patch : *candidate.patches)
             {
-                edgeCount += patch->getEdges().size();
+                edgeCount += patch->getMeshEdges().size();
             }
             const size_t weight = std::max<size_t>(1, edgeCount - std::min(edgeCount, candidate.skippedEdges.size()));
             myProgressWeights[candidate.key] = weight;
@@ -1466,12 +1433,12 @@ namespace visilib
             Silhouette *mySilhouette = myPatches[0];
             mProgressCurrent = myProgressWeights[candidate.key];
 
-            std::vector<SilhouetteEdge> myEdges;
+            std::vector<SilhouetteMeshEdge> myEdges;
             std::set<std::pair<SilhouetteMeshFace*, size_t>> mySeen;
 
             for (size_t patch = 0; patch < myPatches.size(); patch++)
             {
-                for (SilhouetteEdge &myEdge : myPatches[patch]->getEdges())
+                for (SilhouetteMeshEdge &myEdge : myPatches[patch]->getMeshEdges())
                 {
                     // an edge the ordering proved useless (hidden behind an occluder taken first) is left out
                     if (mySeen.insert(std::make_pair(myEdge.mFace, myEdge.mEdgeIndex)).second
@@ -1482,7 +1449,7 @@ namespace visilib
                 }
             }
 
-            std::vector<SilhouetteEdge> &edges = myEdges;
+            std::vector<SilhouetteMeshEdge> &edges = myEdges;
 
             if (edges.empty())
             {

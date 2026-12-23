@@ -42,6 +42,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "visibility_aggressive_solver.h"
 #include "visibility_sequential_solver.h"
 #include "silhouette_container.h"
+#include "silhouette_line_table.h"
 #include "silhouette_processor.h"
 #include "visilib.h"
 #include "visilib_core.h"
@@ -270,6 +271,25 @@ namespace visilib
 
         void extractAllSilhouettes();
 
+        /**@brief The simplification of the silhouettes, once they are extracted: every piece of every silhouette edge is
+        given its line in the line table of the query (see SilhouetteLineTable), shared with the other pieces on the
+        same 3D line, whatever their occluder.*/
+        void simplifySilhouettes();
+
+        /**@brief The hyperplane of the line of aPiece in aPolyhedron, created from aPiece when the line has none: with
+        its input line when its ends are on the grid, and its symbolic perturbation. aSign is the orientation of aPiece
+        relative to the hyperplane.*/
+        size_t getLineHyperplane(const SilhouetteMeshEdge& aPiece, PluckerPolyhedron<P>* aPolyhedron, int& aSign);
+
+        /**@brief The hyperplane of the line from a to b in aPolyhedron, that of the line table when the segment lies on
+        one of its lines, else a line added to the table: a segment that is not an edge, a diagonal of an outline. It
+        gets no input line. aSign is the orientation of the segment relative to the hyperplane.*/
+        size_t getSegmentHyperplane(const MathVector3d& a, const MathVector3d& b, PluckerPolyhedron<P>* aPolyhedron, int& aSign);
+
+        /**@brief The hyperplane of the line aLine of the table, created from the segment from a to b (aSign times the
+        line) when the line has none; with its input line when anInputLine and its ends are on the grid.*/
+        size_t createLineHyperplane(size_t aLine, const MathVector3d& a, const MathVector3d& b, int aSign, bool anInputLine, PluckerPolyhedron<P>* aPolyhedron);
+
         /**@brief The clip of the occluders to the planes of the query polygons (see VisibilityExactQueryConfiguration::clipOccludersToSources),
         in the faces the query sees of the occluder aGeometryId (mFaceTables): a face behind a plane, or on it, is left
         out, and a face crossing one replaced by its part in front of both. someFaces are the faces to clip (all of them
@@ -425,7 +445,7 @@ namespace visilib
         useless (Charneau, Aveneau and Fuchs 2007, Fig. 3; see MathGeometry::isEdgeRejectedByCell). Counted as
         EDGE_CELL_REJECTED_COUNT. Always false with rejectUselessEdges off, and for the point and the directional
         lights, whose cells live in a family of lines rather than in the general space.*/
-        bool isEdgeUselessForCell(const SilhouetteEdge& anEdge, PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* aPolyhedron);
+        bool isEdgeUselessForCell(const SilhouetteMeshEdge& anEdge, PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* aPolyhedron);
 
         /**@brief Whether the cell is smaller than the minimum aperture (see VisibilityExactQueryConfiguration::exactMinimumAperture):
         its diameter, or else twice its inradius, below the threshold of the query. Always false with the option off.*/
@@ -682,6 +702,7 @@ namespace visilib
             std::vector<P> receiver;
         };
         std::map<std::pair<const SilhouetteMeshFace*, size_t>, EdgeGenerators> mEdgeGenerators; /**< @brief Per edge, computed once a query*/
+        SilhouetteLineTable<P, S> mLineTable;                   /**< @brief The lines of the pieces of the silhouette edges (see simplifySilhouettes)*/
         double mMinimumApertureThreshold = 0.0;  /**< @brief The size under which a cell is dropped (0: none), see isCellBelowMinimumAperture*/
         void buildEdgeGenerators(const MathVector3d& a, const MathVector3d& b, EdgeGenerators& someGenerators) const;
         /** @brief The links between the silhouettes and the polytopes*/
@@ -1076,6 +1097,7 @@ namespace visilib
 
                 mSilhouetteProcessor->init(*mQueryPolygon[0], *mQueryPolygon[1]);
                 extractAllSilhouettes();
+                simplifySilhouettes();
             }
             {
                 HelperScopedTimer timer(getStatistic(), RAY_INTERSECTION);
@@ -1261,7 +1283,7 @@ namespace visilib
     }
 
     template<class P, class S>
-    bool VisibilityExactQuery_<P, S>::isEdgeUselessForCell(const SilhouetteEdge& anEdge, PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* aPolyhedron)
+    bool VisibilityExactQuery_<P, S>::isEdgeUselessForCell(const SilhouetteMeshEdge& anEdge, PluckerPolytope<P>* aPolytope, PluckerPolyhedron<P>* aPolyhedron)
     {
         if constexpr (MathPluckerCellTraits<P>::cAllLinesReal)
         {
@@ -1660,6 +1682,104 @@ namespace visilib
             }
 
         }
+    }
+
+    template<class P, class S>
+    void VisibilityExactQuery_<P, S>::simplifySilhouettes()
+    {
+        const std::vector<Silhouette*>& silhouettes = mSilhouetteContainer->getSilhouettes();
+        auto getEnds = [](const SilhouetteMeshEdge& aPiece, MathVector3d& a, MathVector3d& b)
+        {
+            const MathVector2i ends = aPiece.mFace->getEdge(aPiece.mEdgeIndex);
+            a = convert<MathVector3d>(aPiece.mFace->getVertex(ends.x));
+            b = convert<MathVector3d>(aPiece.mFace->getVertex(ends.y));
+        };
+        // the hash of the table is scaled by the coordinates of the pieces
+        double radius = 0.0;
+        for (Silhouette* s : silhouettes)
+        {
+            for (const SilhouetteMeshEdge& piece : s->getMeshEdges())
+            {
+                MathVector3d a, b;
+                getEnds(piece, a, b);
+                radius = std::max(radius, std::max(a.getNorm(), b.getNorm()));
+            }
+        }
+        mLineTable.reset(radius, MathArithmetic<S>::to_double(mTolerance));
+        for (Silhouette* s : silhouettes)
+        {
+            for (SilhouetteMeshEdge& piece : s->getMeshEdges())
+            {
+                MathVector3d a, b;
+                getEnds(piece, a, b);
+                const P plucker = mNormalization.normalizeHyperplane(MathGeometry::createEdgeFromPoints<P>(a, b));
+                piece.mLine = mLineTable.findOrAdd(a, b, plucker, mTolerance, piece.mLineSign);
+            }
+        }
+        // within a silhouette, the pieces on one line the same way are one candidate of the CSG
+        size_t pieceCount = 0;
+        size_t edgeCount = 0;
+        for (Silhouette* s : silhouettes)
+        {
+            s->mergeCollinearEdges();
+            pieceCount += s->getMeshEdges().size();
+            edgeCount += s->getEdges().size();
+        }
+        getStatistic()->add(SILHOUETTE_PIECE_COUNT, pieceCount);
+        getStatistic()->add(SILHOUETTE_MERGED_EDGE_COUNT, edgeCount);
+        getStatistic()->add(SILHOUETTE_LINE_COUNT, mLineTable.getLineCount());
+    }
+
+    template<class P, class S>
+    size_t VisibilityExactQuery_<P, S>::createLineHyperplane(size_t aLine, const MathVector3d& a, const MathVector3d& b, int aSign,
+                                                             bool anInputLine, PluckerPolyhedron<P>* aPolyhedron)
+    {
+        typename SilhouetteLineTable<P, S>::Line& line = mLineTable.getLine(aLine);
+        if (line.mHyperPlaneIndex == 0)
+        {
+            // created from the segment that asks for it first, oriented as it is
+            const P hyperplane = mNormalization.normalizeHyperplane(MathGeometry::createEdgeFromPoints<P>(a, b));
+            const size_t index = aPolyhedron->addSplittingHyperplane(hyperplane, mNormalization.isUnitNorm(), mTolerance);
+            const MathIntegerGrid& grid = getGrid();
+            if (anInputLine && grid.isOnGrid(a) && grid.isOnGrid(b))
+            {
+                aPolyhedron->setInputLine(index, grid.toInteger(a), grid.toInteger(b));
+            }
+            // the symbolic perturbation of the new hyperplane (Simulation of Simplicity, exact arithmetic)
+            if constexpr (MathSoSSupported<P, S>::value)
+            {
+                if (aPolyhedron->isSymbolic())
+                {
+                    aPolyhedron->setPerturbation(index, MathSoS<P, S>::perturbationOf(index));
+                }
+            }
+            line.mHyperPlaneIndex = index;
+            line.mHyperPlaneSign = aSign;
+        }
+        return line.mHyperPlaneIndex;
+    }
+
+    template<class P, class S>
+    size_t VisibilityExactQuery_<P, S>::getLineHyperplane(const SilhouetteMeshEdge& aPiece, PluckerPolyhedron<P>* aPolyhedron, int& aSign)
+    {
+        const MathVector2i ends = aPiece.mFace->getEdge(aPiece.mEdgeIndex);
+        const MathVector3d a = convert<MathVector3d>(aPiece.mFace->getVertex(ends.x));
+        const MathVector3d b = convert<MathVector3d>(aPiece.mFace->getVertex(ends.y));
+        const size_t index = createLineHyperplane(aPiece.mLine, a, b, aPiece.mLineSign, true, aPolyhedron);
+        // the piece is mLineSign times the line, the hyperplane mHyperPlaneSign times the line
+        aSign = aPiece.mLineSign * mLineTable.getLine(aPiece.mLine).mHyperPlaneSign;
+        return index;
+    }
+
+    template<class P, class S>
+    size_t VisibilityExactQuery_<P, S>::getSegmentHyperplane(const MathVector3d& a, const MathVector3d& b, PluckerPolyhedron<P>* aPolyhedron, int& aSign)
+    {
+        int orientation = 1;
+        const P plucker = mNormalization.normalizeHyperplane(MathGeometry::createEdgeFromPoints<P>(a, b));
+        const size_t line = mLineTable.findOrAdd(a, b, plucker, mTolerance, orientation);
+        const size_t index = createLineHyperplane(line, a, b, orientation, false, aPolyhedron);
+        aSign = orientation * mLineTable.getLine(line).mHyperPlaneSign;
+        return index;
     }
 
     template<class P, class S>

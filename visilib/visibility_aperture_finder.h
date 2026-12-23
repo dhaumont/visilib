@@ -392,13 +392,15 @@ namespace visilib
                                      : VisibilitySolver<P, S>::mQuery->findNextEdge(mySilhouetteEdgeIndex, mySilhouette, aPolytope, occlusionTreeNodeSymbol)))
         {
             SilhouetteEdge& myVisibilitySilhouetteEdge = mySilhouette->getEdge(mySilhouetteEdgeIndex);
-            SilhouetteMeshFace* face = myVisibilitySilhouetteEdge.mFace;
+            // the first piece stands for the edge where one segment is needed: the hyperplane, the split tree, the logs
+            const SilhouetteMeshEdge& myFirstPiece = mySilhouette->getPiece(myVisibilitySilhouetteEdge, 0);
+            SilhouetteMeshFace* face = myFirstPiece.mFace;
 
             V_ASSERT(myVisibilitySilhouetteEdge.mIsActive);
             // deactivate the candidate edge for further recursion
             mySilhouette->setEdgeActive(mySilhouetteEdgeIndex, false);
 
-            MathVector2i edge = face->getEdge(myVisibilitySilhouetteEdge.mEdgeIndex);
+            MathVector2i edge = face->getEdge(myFirstPiece.mEdgeIndex);
 
             // Create the Plucker representation of the edge and add hyperplane of the edge and add it to the polyhedron
 
@@ -409,14 +411,19 @@ namespace visilib
 
             {
                 HelperScopedTimer timer(VisibilitySolver<P, S>::mQuery->getStatistic(), OCCLUDER_TREATMENT);
-                intersect = MathGeometry::isEdgeInsidePolytope(a, b, aPolytope, VisibilitySolver<P, S>::mQuery->getApproximateNormal(), myPolyhedron, mTolerance);
-                /* The hyperplane of the edge holds every line through its supporting line, and may cut the cell where
-                no line of the cell meets the segment itself (an edge hidden behind an occluder already subtracted): the
-                lines from the source and the receiver through the edge are then all beyond one facet of the cell, and
-                the edge is set aside as one that does not cross it. */
-                if (intersect && VisibilitySolver<P, S>::mQuery->isEdgeUselessForCell(myVisibilitySilhouetteEdge, aPolytope, myPolyhedron))
+                /* The edge crosses the cell when one of its pieces does. The hyperplane of a piece holds every line
+                through its supporting line, and may cut the cell where no line of the cell meets the segment itself (a
+                piece hidden behind an occluder already subtracted): the lines from the source and the receiver through
+                the piece are then all beyond one facet of the cell, and the piece is set aside as one that does not
+                cross it. */
+                for (size_t piece = 0; piece < myVisibilitySilhouetteEdge.mPieces.size() && !intersect; piece++)
                 {
-                    intersect = false;
+                    const SilhouetteMeshEdge& myPiece = mySilhouette->getPiece(myVisibilitySilhouetteEdge, piece);
+                    const MathVector2i pieceEnds = myPiece.mFace->getEdge(myPiece.mEdgeIndex);
+                    const MathVector3d pieceA = convert<MathVector3d>(myPiece.mFace->getVertex(pieceEnds.x));
+                    const MathVector3d pieceB = convert<MathVector3d>(myPiece.mFace->getVertex(pieceEnds.y));
+                    intersect = MathGeometry::isEdgeInsidePolytope(pieceA, pieceB, aPolytope, VisibilitySolver<P, S>::mQuery->getApproximateNormal(), myPolyhedron, mTolerance)
+                        && !VisibilitySolver<P, S>::mQuery->isEdgeUselessForCell(myPiece, aPolytope, myPolyhedron);
                 }
             }
             if (intersect)
@@ -425,36 +432,20 @@ namespace visilib
 
                 if (myPolyhedronFace == 0)
                 {
-                    P myHyperplane = MathGeometry::createEdgeFromPoints<P>(a, b);
-                    myHyperplane = mNormalization.normalizeHyperplane(myHyperplane);
                     int myOrientation = 1;
-                    bool hasMerged = false;
-                    myPolyhedronFace = myPolyhedron->addHyperplane(myHyperplane, mNormalization.isUnitNorm(), mTolerance, myOrientation, hasMerged);
+                    myPolyhedronFace = VisibilitySolver<P, S>::mQuery->getLineHyperplane(myFirstPiece, myPolyhedron, myOrientation);
                     myVisibilitySilhouetteEdge.mHyperPlaneIndex = myPolyhedronFace;
                     myVisibilitySilhouetteEdge.mHyperPlaneSign = myOrientation;
-                    if (hasMerged)
-                    {
-                        VisibilitySolver<P, S>::mQuery->getStatistic()->inc(HYPERPLANE_MERGED_COUNT);
-                    }
-                    else
-                    {
-                        const MathIntegerGrid& myGrid = VisibilitySolver<P, S>::mQuery->getGrid();
-                        if (myGrid.isOnGrid(a) && myGrid.isOnGrid(b))
-                        {
-                            myPolyhedron->setInputLine(myPolyhedronFace, myGrid.toInteger(a), myGrid.toInteger(b));
-                        }
-                        // the symbolic perturbation of the new hyperplane (Simulation of Simplicity, exact arithmetic)
-                        if constexpr (MathSoSSupported<P, S>::value)
-                        {
-                            if (myPolyhedron->isSymbolic())
-                            {
-                                myPolyhedron->setPerturbation(myPolyhedronFace, MathSoS<P, S>::perturbationOf(myPolyhedronFace));
-                            }
-                        }
-                    }
                     if (VisibilitySolver<P, S>::mQuery->isComputingShadowDiscontinuities())
                     {
-                        VisibilitySolver<P, S>::registerOccluderEdge(myPolyhedronFace, a, b, myVisibilitySilhouetteEdge);
+                        // every piece is an edge the hyperplane carries
+                        for (size_t piece : myVisibilitySilhouetteEdge.mPieces)
+                        {
+                            const SilhouetteMeshEdge& myPiece = mySilhouette->getMeshEdges()[piece];
+                            const MathVector2i pieceEnds = myPiece.mFace->getEdge(myPiece.mEdgeIndex);
+                            VisibilitySolver<P, S>::registerOccluderEdge(myPolyhedronFace, convert<MathVector3d>(myPiece.mFace->getVertex(pieceEnds.x)),
+                                                                         convert<MathVector3d>(myPiece.mFace->getVertex(pieceEnds.y)), myPiece);
+                        }
                     }
                 }
 
@@ -586,7 +577,7 @@ namespace visilib
 
                     std::stringstream ss;
 #ifdef OUTPUT_DEBUG_FILE
-                    ss << occlusionTreeNodeSymbol << "|" << face->getFaceIndex() << "-" << myVisibilitySilhouetteEdge.mEdgeIndex << postFix[i];
+                    ss << occlusionTreeNodeSymbol << "|" << face->getFaceIndex() << "-" << myFirstPiece.mEdgeIndex << postFix[i];
 #endif
                     VisibilityResult result;
 

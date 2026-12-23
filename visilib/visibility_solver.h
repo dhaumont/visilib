@@ -65,7 +65,7 @@ namespace visilib
     protected:
         /** @brief Whether the edge anEdgeIndex of aFace joins it to a coplanar neighbour: an edge inside a flat region is a
         silhouette for no viewpoint. The neighbour is found in someFaces, the faces of the occluder as the query sees them
-        (see SilhouetteEdge::mFaces).*/
+        (see SilhouetteMeshEdge::mFaces).*/
         static bool isFlatEdge(const SilhouetteFaceTable* someFaces, const SilhouetteMeshFace* aFace, size_t anEdgeIndex)
         {
             MathVector3d normals[2];
@@ -95,8 +95,8 @@ namespace visilib
             return 2;
         }
 
-        /** @brief Record, for the shadow discontinuities, that the hyperplane anIndex carries anEdge, from a to b*/
-        void registerOccluderEdge(size_t anIndex, const MathVector3d& a, const MathVector3d& b, const SilhouetteEdge& anEdge)
+        /** @brief Record, for the shadow discontinuities, that the hyperplane anIndex carries the piece anEdge, from a to b*/
+        void registerOccluderEdge(size_t anIndex, const MathVector3d& a, const MathVector3d& b, const SilhouetteMeshEdge& anEdge)
         {
             MathVector3d normals[2];
             const int count = getEdgeFaceNormals(anEdge.mFaces, anEdge.mFace, anEdge.mEdgeIndex, normals);

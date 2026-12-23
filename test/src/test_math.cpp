@@ -44,6 +44,7 @@ space are caught in a circle of includes otherwise. */
 #include "math_plucker_parallel_6.h"
 #include "plucker_polytope_builder.h"
 #include "plucker_polytope_splitter.h"
+#include "silhouette_line_table.h"
 
 #ifdef ENABLE_GMP
 #include "math_gmp_rational.h"
@@ -1086,30 +1087,62 @@ bool MathIncidenceTest(std::string&)
 		INCIDENCE_CHECK(MathPredicates::getProportionality(a, apart, tolerance) == 0);
 	}
 
-	{//PluckerPolyhedron::addHyperplane: the same line, either way, is merged; another line is not
+	{//SilhouetteLineTable: the same line, either way, is one line; another line is not
+		SilhouetteLineTable<MathPlucker6d, double> table;
+		table.reset(10.0, tolerance);
+		auto add = [&](const MathVector3d& a, const MathVector3d& b, int& anOrientation)
+		{
+			return table.findOrAdd(a, b, MathGeometry::createEdgeFromPoints<MathPlucker6d>(a, b), tolerance, anOrientation);
+		};
+		int orientation = 0;
+		const size_t first = add(MathVector3d(0.0, 0.0, 0.0), MathVector3d(1.0, 0.0, 0.0), orientation);
+		INCIDENCE_CHECK(orientation == 1);
+		const size_t second = add(MathVector3d(3.0, 0.0, 0.0), MathVector3d(2.0, 0.0, 0.0), orientation); // same line, the other way
+		INCIDENCE_CHECK(second == first && orientation == -1);
+		const size_t third = add(MathVector3d(0.0, 1.0, 0.0), MathVector3d(1.0, 1.0, 0.0), orientation);
+		INCIDENCE_CHECK(third != first && orientation == 1);
+		INCIDENCE_CHECK(table.getLine(first).mSegmentCount == 2 && table.getLineCount() == 2);
+
+		/* Lines of all directions and places, each found again from a segment elsewhere on it, either way, whatever
+		the cells of the hash their keys fall in; a line moved by far more than the tolerance is another line. */
+		std::mt19937 generator(7);
+		std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+		const size_t before = table.getLineCount();
+		bool allFound = true;
+		bool allApart = true;
+		for (int k = 0; k < 2000; k++)
+		{
+			const MathVector3d origin(5.0 * uniform(generator), 5.0 * uniform(generator), 5.0 * uniform(generator));
+			const MathVector3d direction(uniform(generator), uniform(generator), uniform(generator));
+			const double t0 = uniform(generator);
+			const double t1 = t0 + 0.1 + std::fabs(uniform(generator));
+			const size_t line = add(origin + direction * t0, origin + direction * t1, orientation);
+			const bool reversed = (k % 2) == 1;
+			const double t2 = 2.0 + uniform(generator);
+			const double t3 = t2 + 0.1 + std::fabs(uniform(generator));
+			int again = 0;
+			const size_t found = reversed ? add(origin + direction * t3, origin + direction * t2, again) : add(origin + direction * t2, origin + direction * t3, again);
+			allFound = allFound && found == line && again == orientation * (reversed ? -1 : 1);
+			const MathVector3d shift(1e-3, -1e-3, 1e-3);
+			int apart = 0;
+			allApart = allApart && add(origin + shift + direction * t0, origin + shift + direction * t1, apart) != line;
+		}
+		INCIDENCE_CHECK(allFound);
+		INCIDENCE_CHECK(allApart);
+		INCIDENCE_CHECK(table.getLineCount() == before + 4000);
+	}
+
+	{//PluckerPolyhedron::addSplittingHyperplane: a plain add of a boundary hyperplane
 		PluckerPolyhedron<MathPlucker6d> polyhedron;
 		const MathPlucker6d a(MathVector3d(0.0, 0.0, 0.0), MathVector3d(1.0, 0.0, 0.0));
-		const MathPlucker6d collinear(MathVector3d(3.0, 0.0, 0.0), MathVector3d(2.0, 0.0, 0.0)); // same line, the other way
 		const MathPlucker6d other(MathVector3d(0.0, 1.0, 0.0), MathVector3d(1.0, 1.0, 0.0));
-
-		int orientation = 0;
-		bool merged = true;
-		const size_t first = polyhedron.addHyperplane(a, false, tolerance, orientation, merged);
-		INCIDENCE_CHECK(!merged && orientation == 1);
-
-		const size_t second = polyhedron.addHyperplane(collinear, false, tolerance, orientation, merged);
-		INCIDENCE_CHECK(merged && second == first && orientation == -1);
-
-		const size_t third = polyhedron.addHyperplane(other, false, tolerance, orientation, merged);
-		INCIDENCE_CHECK(!merged && third != first && orientation == 1);
-
-		// a plain add is never a candidate for a merge
-		const size_t plain = polyhedron.add(other * 5.0, ON_BOUNDARY, false, tolerance);
-		INCIDENCE_CHECK(polyhedron.addHyperplane(other, false, tolerance, orientation, merged) == third && plain != third);
+		const size_t first = polyhedron.addSplittingHyperplane(a, false, tolerance);
+		const size_t second = polyhedron.addSplittingHyperplane(other, false, tolerance);
+		INCIDENCE_CHECK(second == first + 1 && polyhedron.getLinesCount() == second + 1);
 	}
 
 	{//SilhouetteEdge: a side of an edge merged the other way is the opposite side of its hyperplane
-		SilhouetteEdge edge(nullptr, 0, 0);
+		SilhouetteEdge edge;
 		INCIDENCE_CHECK(edge.getEdgeSide(ON_NEGATIVE_SIDE) == ON_NEGATIVE_SIDE);
 		edge.mHyperPlaneSign = -1;
 		INCIDENCE_CHECK(edge.getEdgeSide(ON_NEGATIVE_SIDE) == ON_POSITIVE_SIDE);
@@ -1488,9 +1521,7 @@ bool MathSimulationOfSimplicityTest(std::string&)
 		// a silhouette line through the first light vertex and the interior of the receiver: it meets every VV line of that vertex
 		const MathVector3d through = convert<MathVector3d>(lightPolygon.getVertex(0));
 		const L silhouette(through, point(0.0, 0.0, 0.125)); // it reaches the receiver at (1, 0, 0), inside
-		int orientation = 0;
-		bool merged = false;
-		const size_t index = polyhedron.addHyperplane(silhouette, false, tolerance, orientation, merged);
+		const size_t index = polyhedron.addSplittingHyperplane(silhouette, false, tolerance);
 		polyhedron.setPerturbation(index, SoS::perturbationOf(index));
 
 		HelperStatisticCollector statistic;
@@ -2051,9 +2082,9 @@ bool MathOccluderOrderingTest(std::string&)
 		table.reset(&faces);
 		Silhouette first(table, 5), empty(table, 5), second(table, 5);
 		first.addFace(faces[0]);
-		first.addEdge(&faces[0], 0, 0);
+		first.addEdge(&faces[0], 0);
 		second.addFace(faces[1]);
-		second.addEdge(&faces[1], 1, 0);
+		second.addEdge(&faces[1], 1);
 		const std::vector<Silhouette*> silhouettes = { &first, &empty, &second };
 		std::map<size_t, std::vector<Silhouette*>> groups;
 		std::vector<VisibilityOccluderCandidate> patches;

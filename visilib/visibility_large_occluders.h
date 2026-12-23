@@ -371,7 +371,7 @@ namespace visilib
                 candidateOf[occluders[c].key] = c;
                 for (Silhouette* s : *occluders[c].patches)
                 {
-                    for (const SilhouetteEdge& edge : s->getEdges())
+                    for (const SilhouetteMeshEdge& edge : s->getMeshEdges())
                     {
                         if (seen.insert(std::make_pair(edge.mFace, edge.mEdgeIndex)).second)
                         {

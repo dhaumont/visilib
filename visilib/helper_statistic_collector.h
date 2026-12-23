@@ -85,10 +85,10 @@ namespace visilib
 
         A vertex lies on a hyperplane COMBINATORIALLY when the hyperplane is in its facet description: the answer is
         known without computing anything. It is found on it NUMERICALLY when it is not, yet the value falls within
-        the tolerance: an accidental incidence, or a rounding the tolerance absorbed. A hyperplane is MERGED when the
-        line it carries is already a hyperplane of the polyhedron (a shared or collinear edge), and an edge is
-        COLLAPSED when its two vertices were merged into one. An EXACT decision is the side of a vertex read with the integer
-        predicates, the vertex and the hyperplane being both lines through grid points. */
+        the tolerance: an accidental incidence, or a rounding the tolerance absorbed. An edge is COLLAPSED when its two
+        vertices were merged into one (the lines shared by several edges are merged before, see SILHOUETTE_LINE_COUNT).
+        An EXACT decision is the side of a vertex read with the integer predicates, the vertex and the hyperplane being
+        both lines through grid points. */
         INCIDENCE_COMBINATORIAL_COUNT,
         INCIDENCE_NUMERIC_BOUNDARY_COUNT,
         INCIDENCE_EXACT_COUNT,
@@ -98,8 +98,13 @@ namespace visilib
         SOS_TIE_BREAK_COUNT,
         SOS_RESIDUAL_COUNT,
         SOS_TANGENCY_COUNT,
-        HYPERPLANE_MERGED_COUNT,
         COLLAPSED_EDGE_MERGED_COUNT,
+        /** @brief The simplification of the silhouettes (see VisibilityExactQuery_::simplifySilhouettes): the PIECES,
+        edges of the mesh faces, the silhouette edges they were MERGED into (the candidates of the CSG, one per line and
+        orientation within a silhouette), and the LINES they lie on, across all the silhouettes of the query.*/
+        SILHOUETTE_PIECE_COUNT,
+        SILHOUETTE_MERGED_EDGE_COUNT,
+        SILHOUETTE_LINE_COUNT,
         /** @brief The lazy arithmetics (LAZY_RATIONAL, LAZY_GMP_FLOAT, LAZY_MPFR): the comparisons decided by the double
         intervals, by the MPFI intervals and by the values of the arithmetic, and the nodes whose value has been computed
         (see MathLazy).*/
@@ -307,8 +312,10 @@ namespace visilib
             counts["SoS ties broken"] = mCounts[SOS_TIE_BREAK_COUNT];
             counts["SoS residuals"] = mCounts[SOS_RESIDUAL_COUNT];
             counts["SoS tangencies"] = mCounts[SOS_TANGENCY_COUNT];
-            counts["Hyperplanes merged"] = mCounts[HYPERPLANE_MERGED_COUNT];
             counts["Collapsed edges merged"] = mCounts[COLLAPSED_EDGE_MERGED_COUNT];
+            counts["Silhouette pieces"] = mCounts[SILHOUETTE_PIECE_COUNT];
+            counts["Silhouette edges"] = mCounts[SILHOUETTE_MERGED_EDGE_COUNT];
+            counts["Silhouette lines"] = mCounts[SILHOUETTE_LINE_COUNT];
             counts["Lazy double decisions"] = mCounts[LAZY_DOUBLE_DECISION_COUNT];
             counts["Lazy interval decisions"] = mCounts[LAZY_INTERVAL_DECISION_COUNT];
             counts["Lazy exact decisions"] = mCounts[LAZY_EXACT_DECISION_COUNT];
@@ -398,8 +405,14 @@ namespace visilib
             std::cout << "  [Incidences:     " << mCounts[INCIDENCE_COMBINATORIAL_COUNT] << " combinatorial, "
                       << mCounts[INCIDENCE_NUMERIC_BOUNDARY_COUNT] << " numeric, "
                       << mCounts[INCIDENCE_EXACT_COUNT] << " exact decisions]" << std::endl
-                      << "  [Merged:         " << mCounts[HYPERPLANE_MERGED_COUNT] << " hyperplanes, "
-                      << mCounts[COLLAPSED_EDGE_MERGED_COUNT] << " collapsed edges]" << std::endl;
+                      << "  [Merged:         " << mCounts[COLLAPSED_EDGE_MERGED_COUNT] << " collapsed edges]" << std::endl;
+
+            if (mCounts[SILHOUETTE_PIECE_COUNT])
+            {
+                std::cout << "  [Silhouettes:    " << mCounts[SILHOUETTE_PIECE_COUNT] << " pieces, "
+                          << mCounts[SILHOUETTE_MERGED_EDGE_COUNT] << " edges, "
+                          << mCounts[SILHOUETTE_LINE_COUNT] << " lines]" << std::endl;
+            }
 
             if (mCounts[SOS_TIE_BREAK_COUNT] || mCounts[SOS_RESIDUAL_COUNT] || mCounts[SOS_TANGENCY_COUNT])
             {
