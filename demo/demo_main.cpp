@@ -1254,7 +1254,7 @@ namespace visilibDemo
             if (!mImageDirty || mRenderer == nullptr || isRendering() || mRenderer->getWidth() <= 0)
                 return;
             mImageDirty = false;
-            mRenderer->compose(DemoRayTracer::Shading(mDemoConfiguration.display.softShadowShading), mImageRgba);
+            mRenderer->compose(DemoRayTracer::Shading(mDemoConfiguration.display.softShadowShading), float(mDemoConfiguration.display.lightIntensity), mImageRgba);
 #ifdef USE_GLUT
             if (mImageTexture == 0)
                 glGenTextures(1, &mImageTexture);
@@ -1373,6 +1373,12 @@ namespace visilibDemo
             const char* shadings[] = { "Irradiance", "Visibility ratio" };
             if (!ambient && ImGui::Combo("Shading", &d.softShadowShading, shadings, IM_ARRAYSIZE(shadings)))
                 mImageDirty = true;
+            // a factor of the receiver's light: composes the image again, without tracing it
+            if (ImGui::InputDouble("Light intensity", &d.lightIntensity, 0.1, 1.0, "%.3g"))
+            {
+                d.lightIntensity = std::max(0.0, std::min(1e6, d.lightIntensity));
+                mImageDirty = true;
+            }
 
             const bool scene = mDemoConfiguration.isSceneRendering();
             if (isRendering())

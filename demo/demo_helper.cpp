@@ -591,6 +591,7 @@ void DemoConfiguration::resetSection(Section section)
         break;
     case SECTION_SOFT_SHADOW:
         display.softShadowShading = d.display.softShadowShading;
+        display.lightIntensity = d.display.lightIntensity;
         display.softShadowMethod = d.display.softShadowMethod;
         display.softShadowSamples = d.display.softShadowSamples;
         display.softShadowSupersampling = d.display.softShadowSupersampling;
@@ -966,7 +967,7 @@ std::string DemoConfiguration::jsonString() const
     nlohmann::json flags;
     forEachDisplayFlag(display, [&flags](const char* key, const bool& value) { flags[key] = value; });
     view["display"] = flags;
-    view["softShadow"] = { { "shading", display.softShadowShading },
+    view["softShadow"] = { { "shading", display.softShadowShading }, { "intensity", display.lightIntensity },
         { "method", display.softShadowMethod }, { "samples", display.softShadowSamples },
         { "supersampling", display.softShadowSupersampling }, { "shadows", display.softShadowShadows }, { "falloff", display.ambientFalloff }, { "rayTracing", display.rayTracing } };
     if (hasViewMatrix)
@@ -1311,6 +1312,8 @@ mode, it opens in ortho. */
         {
             const nlohmann::json& image = view["softShadow"];
             readNumber(image, "shading", display.softShadowShading);
+            display.lightIntensity = 1.0;
+            readNumber(image, "intensity", display.lightIntensity);
             readNumber(image, "method", display.softShadowMethod);
             readNumber(image, "samples", display.softShadowSamples);
             readNumber(image, "supersampling", display.softShadowSupersampling);
@@ -1327,6 +1330,7 @@ mode, it opens in ortho. */
             display.softShadowMethod = std::max(0, std::min(3, display.softShadowMethod));
             display.softShadowSamples = std::max(1, std::min(4096, display.softShadowSamples));
             display.softShadowShading = std::max(0, std::min(1, display.softShadowShading));
+            display.lightIntensity = std::max(0.0, std::min(1e6, display.lightIntensity));
         }
         readEnum(view, "mode", cameraMode, DemoCamera::MODE_COUNT);
         readNumber(view, "fov", cameraFov);

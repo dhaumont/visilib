@@ -1237,7 +1237,7 @@ namespace visilibDemo
             someHits[i] = mPixels[i].hit;
     }
 
-    void DemoRayTracer::compose(Shading aShading, std::vector<unsigned char>& someRGBA) const
+    void DemoRayTracer::compose(Shading aShading, float anIntensity, std::vector<unsigned char>& someRGBA) const
     {
         someRGBA.assign(size_t(mWidth) * mHeight * 4, 255);
         float brightest = 0.0f;
@@ -1257,7 +1257,7 @@ namespace visilibDemo
                 if (pixel.receiver > 0)
                 {
                     value = aShading == IRRADIANCE ? (brightest > 0.0f ? pixel.visible / pixel.receiver / brightest : 0.0f) : pixel.ratio / pixel.receiver;
-                    value = std::pow(std::min(1.0f, std::max(0.0f, value)), 1.0f / 2.2f);
+                    value = std::pow(std::min(1.0f, std::max(0.0f, anIntensity * value)), 1.0f / 2.2f);
                 }
                 // the colors of the rays, by their share of the pixel: surfaces, receiver, and background for the others
                 const float backgroundRays = float(pixel.samples - pixel.surface - pixel.receiver - pixel.unresolved);

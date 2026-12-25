@@ -162,8 +162,9 @@ namespace visilibDemo
         and stop ends the work early (the image is then incomplete). Several threads share the rows. */
         void render(const visilib::DemoCamera& aCamera, int aWidth, std::atomic<float>& aProgress, const std::atomic<bool>& aStop);
 
-        /* The image in RGBA, composed in aShading from the last render. */
-        void compose(Shading aShading, std::vector<unsigned char>& someRGBA) const;
+        /* The image in RGBA, composed in aShading from the last render; anIntensity multiplies the light of the receiver
+        before the clamp to white. */
+        void compose(Shading aShading, float anIntensity, std::vector<unsigned char>& someRGBA) const;
 
         /* The visible share of the light at each pixel (row by row, top first), negative off the receiver: to compare
         two renders of one view. */

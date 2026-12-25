@@ -68,6 +68,7 @@ namespace visilibDemo
         bool cullSourceBackFaces = false;     /* draw the query polygons from their front side only */
         /* The ray-traced image of the shadow mode, lit through the split tree of the query (see DemoRayTracer). */
         int softShadowShading = 0;            /* 0: irradiance, 1: visibility ratio (DemoRayTracer::Shading) */
+        double lightIntensity = 1.0;          /* the factor of the receiver's light in the image, before the clamp to white (DemoRayTracer::compose) */
         int softShadowMethod = 0;             /* 0: the split tree of the query (exact), 1: Monte Carlo, 2: lazy, 3: soft shadow volume; 2 and 3 not in the shadow mode (DemoRayTracer::Method, see getImageMethod) */
         bool ambientFalloff = false;          /* the ambient occlusion mode: the occluders weigh less with their distance (not through the split trees) */
         int softShadowSamples = 64;           /* Monte Carlo: the points of the light per receiver point */
