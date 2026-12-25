@@ -1,0 +1,10 @@
+{
+  "name": "MODEL_ISCV2",
+  "filename": "../iscv2.obj",
+  "format": "obj",
+  "size": 2.25,
+  "rotationX": 0.0,
+  "rotationY": -1.5707964,
+  "rotationZ": 0.0,
+  "fitToUnitBox": true
+}

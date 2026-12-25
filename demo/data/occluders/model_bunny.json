@@ -1,0 +1,10 @@
+{
+  "name": "MODEL_BUNNY",
+  "filename": "../bunny.obj",
+  "format": "obj",
+  "size": 1.0,
+  "rotationX": 1.5707964,
+  "rotationY": 0.0,
+  "rotationZ": 0.0,
+  "fitToUnitBox": true
+}

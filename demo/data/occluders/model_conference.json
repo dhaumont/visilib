@@ -1,0 +1,10 @@
+{
+  "name": "MODEL_CONFERENCE",
+  "filename": "../conference.obj",
+  "format": "obj",
+  "size": 1.0,
+  "rotationX": 0.0,
+  "rotationY": 0.0,
+  "rotationZ": 0.0,
+  "fitToUnitBox": true
+}
