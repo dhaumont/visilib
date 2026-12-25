@@ -143,6 +143,24 @@ size_t DemoDebugVisualisationGl::drawRemovedEdges(const HelperVisualDebugger* de
     return edgeCount;
 }
 
+size_t DemoDebugVisualisationGl::drawColoredTriangles(const DemoColoredTriangles& someTriangles)
+{
+#ifdef USE_GLUT
+    if (someTriangles.vertices.empty())
+    {
+        return 0;
+    }
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_COLOR_ARRAY);
+    glVertexPointer(3, GL_FLOAT, 0, someTriangles.vertices.data());
+    glColorPointer(3, GL_FLOAT, 0, someTriangles.colors.data());
+    glDrawArrays(GL_TRIANGLES, 0, GLsizei(someTriangles.vertices.size() / 3));
+    glDisableClientState(GL_COLOR_ARRAY);
+    glDisableClientState(GL_VERTEX_ARRAY);
+#endif
+    return someTriangles.vertices.size() / 9;
+}
+
 size_t DemoDebugVisualisationGl::drawScene(const HelperTriangleMeshContainer & aScene)
 {
     size_t count = 0;
@@ -393,7 +411,7 @@ void DemoDebugVisualisationGl::drawGridAndAxes(const visilib::HelperTriangleMesh
 }
 
 size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const visilib::HelperTriangleMeshContainer & scene, const std::vector<float> & v0, const std::vector<float> & v1, VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<ShadowDiscontinuityTrace>& someTraces, bool aCullSceneBackFaces, bool aDrawReceiver,
-                                         const MathMatrix4f* aSceneTransform)
+                                         const MathMatrix4f* aSceneTransform, const DemoColoredTriangles* aSceneColors)
 {
 #ifdef USE_GLUT
 
@@ -462,9 +480,16 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
 
         glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
-        glColor3f(0.4f, 0.4f, 0.4f);
-
-        DemoDebugVisualisationGl::drawScene(scene);
+        // filled in gray, or in the colors given (the leaves of the BVH)
+        if (aSceneColors != nullptr)
+        {
+            DemoDebugVisualisationGl::drawColoredTriangles(*aSceneColors);
+        }
+        else
+        {
+            glColor3f(0.4f, 0.4f, 0.4f);
+            DemoDebugVisualisationGl::drawScene(scene);
+        }
 
         if (aSceneTransform != nullptr)
         {

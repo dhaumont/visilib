@@ -182,6 +182,49 @@ namespace visilibDemo
             return double(std::max(maximum[0] - minimum[0], maximum[1] - minimum[1]));
         }
 
+        /* The faces of the occluder set filled with one color per leaf of its face BVH, built at the first frame that
+        shows them after the set changed (mBvhLeavesValid); null without an occluder set. */
+        const DemoColoredTriangles* getBvhLeafTriangles()
+        {
+            if (occluderSet == nullptr)
+                return nullptr;
+            if (!mBvhLeavesValid)
+            {
+                mBvhLeaves.vertices.clear();
+                mBvhLeaves.colors.clear();
+                size_t leaf = 0;
+                occluderSet->getFaceBvh().forEachLeaf([&](const GeometryFaceBvh::Face* someFaces, size_t aCount)
+                {
+                    // a color of the leaf index, its channels hashed apart and kept away from black
+                    uint32_t h = uint32_t(leaf++) * 2654435761u;
+                    float color[3];
+                    for (int c = 0; c < 3; c++)
+                    {
+                        h ^= h >> 15;
+                        h *= 2246822519u;
+                        h ^= h >> 13;
+                        color[c] = 0.2f + 0.8f * float(h & 0xffff) / 65535.0f;
+                    }
+                    for (size_t i = 0; i < aCount; i++)
+                    {
+                        const SilhouetteMeshFace& face = (*occluderSet->getOccluderConnectedFaces(someFaces[i].geometryId))[someFaces[i].face];
+                        // a fan of the face
+                        for (size_t v = 1; v + 1 < face.getVertexCount(); v++)
+                        {
+                            for (size_t k : { size_t(0), v, v + 1 })
+                            {
+                                const MathVector3f& p = face.getVertex(k);
+                                mBvhLeaves.vertices.insert(mBvhLeaves.vertices.end(), { p.x, p.y, p.z });
+                                mBvhLeaves.colors.insert(mBvhLeaves.colors.end(), color, color + 3);
+                            }
+                        }
+                    }
+                });
+                mBvhLeavesValid = true;
+            }
+            return &mBvhLeaves;
+        }
+
         /* The edit mode of the occluder transform: the values the scene was built with are kept, and the results,
         which the occluders moved would no longer match, withdrawn (a query in progress stopped). */
         void beginOccluderEdit()
@@ -320,6 +363,7 @@ namespace visilibDemo
             mHorizontalExtent = computeHorizontalExtent();
             delete occluderSet;
             occluderSet = DemoHelper::createOccluderSet(meshContainer);
+            mBvhLeavesValid = false;
             // the split tree was of the old scene (a render in progress keeps its own copy)
             mSplitTree = nullptr;
 
@@ -2809,6 +2853,14 @@ namespace visilibDemo
                 triangles += occluderSet->getOccluderConnectedFaces(o)->size();
             const std::string occludersLabel = "occluders (" + std::to_string(occluders) + " objects, " + std::to_string(triangles) + " triangles)";
             ImGui::Checkbox(occludersLabel.c_str(), &d.scene);
+            ImGui::Indent();
+            ImGui::BeginDisabled(!d.scene);
+            const size_t leaves = occluderSet != nullptr ? occluderSet->getFaceBvh().getLeafCount() : 0;
+            ImGui::Checkbox(("BVH leaves (" + std::to_string(leaves) + ")").c_str(), &d.bvhLeaves);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("The occluders filled with one random color per leaf of the BVH of their faces");
+            ImGui::EndDisabled();
+            ImGui::Unindent();
             ImGui::Checkbox("grid", &d.grid);
             ImGui::SameLine();
             ImGui::Checkbox("axes", &d.axes);
@@ -3189,7 +3241,7 @@ namespace visilibDemo
             HelperVisualDebugger* debugger = getDrawnDebugger();
             DemoDebugVisualisationGl::display(debugger, *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces,
                 mDemoConfiguration.isSceneRendering() && mDemoConfiguration.sceneBackfaceCulling, !mDemoConfiguration.isSceneRendering(),
-                mEditingOccluders ? &mOccluderPreview : nullptr);
+                mEditingOccluders ? &mOccluderPreview : nullptr, mDemoConfiguration.display.bvhLeaves ? getBvhLeafTriangles() : nullptr);
             if (mDemoConfiguration.isSceneRendering())
                 drawBakeOverlay();
             if (mExportRequested)
@@ -3568,6 +3620,8 @@ namespace visilibDemo
         std::vector<float> v1;
 
         GeometryOccluderSet* occluderSet = nullptr;
+        DemoColoredTriangles mBvhLeaves;      // the faces of occluderSet colored by the leaf of its face BVH (getBvhLeafTriangles)
+        bool mBvhLeavesValid = false;         // whether mBvhLeaves is of the current occluderSet
         HelperTriangleMeshContainer* meshContainer = nullptr;
         std::shared_ptr<visilib::VisibilityQueryResult> mQueryResult; // the result of the last query, or of the query in progress, with its debugger
         VisibilityResult result = UNKNOWN;

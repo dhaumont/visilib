@@ -34,6 +34,7 @@ namespace visilibDemo
     struct DemoDisplayOptions
     {
         bool scene = true;                    /* the occluders, wireframe and filled ("occluders" in the interface) */
+        bool bvhLeaves = false;               /* the occluders filled with one random color per leaf of the face BVH of the occluder set */
         bool grid = true;                     /* a horizontal checkerboard at the lowest height of the scene, to read the depth */
         bool axes = true;                     /* the x, y and z axes from the origin, in red, green and blue */
         bool removedEdges = true;             /* the occluder edges the solver split with */

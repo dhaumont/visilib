@@ -103,6 +103,30 @@ namespace visilib
             return mFaces.size();
         }
 
+        /** @brief The number of leaves*/
+        size_t getLeafCount() const
+        {
+            size_t count = 0;
+            for (const Node& node : mNodes)
+            {
+                count += node.count > 0 ? 1 : 0;
+            }
+            return count;
+        }
+
+        /** @brief Visit the leaves, in the order of the nodes: aVisitor(someFaces, aCount) with the faces of the leaf*/
+        template <class Visitor>
+        void forEachLeaf(Visitor&& aVisitor) const
+        {
+            for (const Node& node : mNodes)
+            {
+                if (node.count > 0)
+                {
+                    aVisitor(&mFaces[node.first], size_t(node.count));
+                }
+            }
+        }
+
         /** @brief Visit the faces whose box meets the box [aMin, aMax] (closed)*/
         template <class Visitor>
         void collect(const MathVector3f& aMin, const MathVector3f& aMax, Visitor&& aVisitor) const
