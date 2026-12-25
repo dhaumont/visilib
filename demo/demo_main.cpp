@@ -161,6 +161,32 @@ namespace visilibDemo
             requestRender();
 #endif
         }
+        /* The edit mode of the occluder transform: the values the scene was built with are kept, and the results,
+        which the occluders moved would no longer match, withdrawn (a query in progress stopped). */
+        void beginOccluderEdit()
+        {
+            mEditingOccluders = true;
+            mCommittedOccluders = mDemoConfiguration;
+            mOccluderPreview = MathMatrix4f::identity();
+            forceDisplay = true;
+        }
+
+        /* The end of the edit mode: the transform applied to the vertices of the occluders, the scene rebuilt as a
+        change of a slider did before the edit mode, when a value changed. */
+        void endOccluderEdit()
+        {
+            const DemoConfiguration& c = mDemoConfiguration;
+            const DemoConfiguration& old = mCommittedOccluders;
+            mEditingOccluders = false;
+            mOccluderPreview = MathMatrix4f::identity();
+            if (c.occluderScaling != old.occluderScaling || c.occluderRotationX != old.occluderRotationX || c.occluderRotationY != old.occluderRotationY
+                || c.occluderRotationZ != old.occluderRotationZ || c.occluderHeight != old.occluderHeight)
+            {
+                initScene();
+                forceDisplay = true;
+            }
+        }
+
         /* The occluders of a description of the occluder folder, with the Size and Rotations it starts them with. */
         void selectOccluders(const std::string& aStem)
         {
@@ -223,6 +249,11 @@ namespace visilibDemo
 
         bool initScene()
         {
+            /* A scene built while the occluder transform is edited (another case, another geometry, the global scale)
+            is built with the values of the sliders: the edit ends there, its preview with it. */
+            mEditingOccluders = false;
+            mOccluderPreview = MathMatrix4f::identity();
+            mOccluderLift = 0.0f;
             mSceneBoundsValid = false;
             /* The query in progress reads the occluder set and writes to the debugger of its result, both rebuilt
             here: it is stopped first, and waited for (it ends at the next check of its solver). */
@@ -237,7 +268,7 @@ namespace visilibDemo
 
             delete meshContainer;
             meshContainer = mDemoConfiguration.isLightingLayout()
-                ? DemoHelper::createLightingScene(mDemoConfiguration)
+                ? DemoHelper::createLightingScene(mDemoConfiguration, &mOccluderLift)
                 : DemoHelper::createRegionScene(mDemoConfiguration);
             // the scene rendering mode with its geometry split: every view, the occluders and the bake see the split triangles
             if (meshContainer != nullptr && mDemoConfiguration.isSceneRendering() && mDemoConfiguration.splitsGeometry())
@@ -796,7 +827,8 @@ namespace visilibDemo
         /* Bake the receivers of the current settings, resuming from their file. */
         void startBake()
         {
-            if (mBaker.isRunning())
+            // during the edit of the occluders, the occluder set is still the one of before
+            if (mBaker.isRunning() || mEditingOccluders)
                 return;
             DemoSceneBaker::Job job;
             const bool prepared = prepareBake(true, job);
@@ -1608,7 +1640,8 @@ namespace visilibDemo
                 requestRender();
             }
 
-            if (mComputeRequested && !forceDisplay && !isQueryRunning())
+            // a computation asked during the edit of the occluders (a key, the animation) waits for the edit to end
+            if (mComputeRequested && !forceDisplay && !isQueryRunning() && !mEditingOccluders)
             {
                 mComputeRequested = false;
                 mStale = false;
@@ -2278,9 +2311,13 @@ namespace visilibDemo
                     if (ImGui::Button("Stop bake##bake", buttonSize))
                         mBaker.requestStop();
                 }
-                else if (ImGui::Button("Bake##bake", buttonSize))
+                else
                 {
-                    startBake();
+                    // the occluder set is still the one of before the edit: the edit is applied first
+                    ImGui::BeginDisabled(mEditingOccluders);
+                    if (ImGui::Button("Bake##bake", buttonSize))
+                        startBake();
+                    ImGui::EndDisabled();
                 }
                 ImGui::SameLine();
                 ImGui::BeginDisabled(!mBakeOnDisk || mBaker.isRunning());
@@ -2300,9 +2337,15 @@ namespace visilibDemo
                     stopQuery(false);
                 }
             }
-            else if (ImGui::Button(mDemoConfiguration.isAmbientOcclusion() ? "Render##compute" : "Compute##compute", buttonSize))
+            else
             {
-                requestCompute();
+                // the occluder set is still the one of before the edit: the edit is applied first
+                ImGui::BeginDisabled(mEditingOccluders);
+                if (ImGui::Button(mDemoConfiguration.isAmbientOcclusion() ? "Render##compute" : "Compute##compute", buttonSize))
+                    requestCompute();
+                ImGui::EndDisabled();
+                if (mEditingOccluders && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("Uncheck Edit in Occluders first: the transform is applied to the scene.");
             }
             if (split)
             {
@@ -2472,7 +2515,21 @@ namespace visilibDemo
             ImGui::Indent();
             if (sectionHeader("Occluders", DemoConfiguration::SECTION_OCCLUDERS, true, true))
             {
+                /* The sliders move the occluders only in the edit mode: there they are drawn through a matrix
+                (DemoHelper::computeOccluderPreview), at once, and the transform is applied to their vertices (the
+                scene rebuilt) when the edit mode is left. */
                 ImGui::BeginDisabled(locked);
+                bool editing = mEditingOccluders;
+                if (ImGui::Checkbox("Edit##occluders", &editing))
+                {
+                    if (editing)
+                        beginOccluderEdit();
+                    else
+                        endOccluderEdit();
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("Check to move the occluders with the sliders (drawn at once, nothing computed);\nuncheck to apply the transform to the scene.");
+                ImGui::BeginDisabled(!mEditingOccluders);
                 bool changed = false;
                 changed |= ImGui::SliderFloat("Size##occluders", &c.occluderScaling, 0.1f, 3.0f);
                 // the rotations go by steps of 45 degrees (pi/4), from -180 to 180
@@ -2493,9 +2550,9 @@ namespace visilibDemo
                     changed |= ImGui::SliderFloat("Height##occluders", &c.occluderHeight, 0.0f, 3.0f);
                 if (changed)
                 {
-                    initScene();
-                    forceDisplay = true;
+                    mOccluderPreview = DemoHelper::computeOccluderPreview(mCommittedOccluders, c, mOccluderLift, meshContainer);
                 }
+                ImGui::EndDisabled();
                 ImGui::EndDisabled();
             }
             ImGui::Unindent();
@@ -3090,7 +3147,8 @@ namespace visilibDemo
             // the worker adds to the debug data as it goes: the view draws a copy of it, without its lock
             HelperVisualDebugger* debugger = getDrawnDebugger();
             DemoDebugVisualisationGl::display(debugger, *meshContainer, source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver, result, mDemoConfiguration.display, mDemoConfiguration.getMinimumApertureSize() * mDemoConfiguration.globalScaling, mShadowTraces,
-                mDemoConfiguration.isSceneRendering() && mDemoConfiguration.sceneBackfaceCulling, !mDemoConfiguration.isSceneRendering());
+                mDemoConfiguration.isSceneRendering() && mDemoConfiguration.sceneBackfaceCulling, !mDemoConfiguration.isSceneRendering(),
+                mEditingOccluders ? &mOccluderPreview : nullptr);
             if (mDemoConfiguration.isSceneRendering())
                 drawBakeOverlay();
             if (mExportRequested)
@@ -3544,6 +3602,10 @@ namespace visilibDemo
         std::chrono::steady_clock::time_point mDebugSnapshotTime;   // when it was copied
         bool mDebugSnapshotFinal = false;     // copied once the query was over: up to date until the next result
         bool mSceneBoundsValid = false;       // mSceneBox holds the box of the occluders (see updateSceneBounds)
+        bool mEditingOccluders = false;       // the occluder transform is edited: the occluders drawn through mOccluderPreview
+        MathMatrix4f mOccluderPreview = MathMatrix4f::identity();   // from the occluders built to those the sliders give (edit mode)
+        DemoConfiguration mCommittedOccluders;   // the settings the occluders were built with, when the edit began
+        float mOccluderLift = 0.0f;           // the lift of the occluders of the lighting layout (see createLightingScene)
         GeometryAABBd mSceneBox;
     };
 }

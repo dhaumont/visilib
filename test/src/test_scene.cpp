@@ -24,6 +24,7 @@ bake of their split trees, its file, and the resume of an interrupted bake. */
 #include <chrono>
 #include <cstring>
 #include <iterator>
+#include <memory>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -108,6 +109,55 @@ namespace
         {
             const double area = 0.5 * someTriangles[t].getAreaNormal().getNorm();
             SCENE_CHECK(owner[t] >= 0 || !(area > 1e-12));
+        }
+        return true;
+    }
+
+    /* The preview of the edit mode of the occluders (DemoHelper::computeOccluderPreview): the occluders built with
+    one transform, through the matrix, are those built with the other, in both layouts, the lighting layout setting
+    them on the ground at the height asked. */
+    bool checkOccluderPreview(std::string& errorMessage)
+    {
+        for (DemoConfiguration::Mode mode : { DemoConfiguration::SCENE_RENDERING, DemoConfiguration::REGION_VISIBILITY })
+        {
+            DemoConfiguration committed = DemoConfiguration::defaultsFor(mode);
+            committed.occluders = "cubes_and_grid";
+            committed.occluderScaling = 0.7f;
+            committed.occluderRotationX = float(M_PI_4);
+            committed.occluderHeight = 0.5f;
+            const bool lighting = committed.isLightingLayout();
+            float lift = 0.0f;
+            std::unique_ptr<HelperTriangleMeshContainer> built(lighting ? DemoHelper::createLightingScene(committed, &lift) : DemoHelper::createRegionScene(committed));
+            SCENE_CHECK(built != nullptr);
+            const struct { float scaling, x, y, z, height; } edits[] = {
+                { 0.7f, float(M_PI_4), 0.0f, 0.0f, 0.5f }, { 1.3f, 0.0f, float(M_PI_2), 0.0f, 0.0f },
+                { 2.0f, float(-M_PI_4), float(M_PI), float(3 * M_PI_4), 1.5f }, { 0.2f, 0.0f, 0.0f, float(M_PI_2), 0.25f } };
+            for (const auto& e : edits)
+            {
+                DemoConfiguration edited = committed;
+                edited.occluderScaling = e.scaling;
+                edited.occluderRotationX = e.x;
+                edited.occluderRotationY = e.y;
+                edited.occluderRotationZ = e.z;
+                edited.occluderHeight = e.height;
+                const MathMatrix4f preview = DemoHelper::computeOccluderPreview(committed, edited, lift, built.get());
+                std::unique_ptr<HelperTriangleMeshContainer> expected(lighting ? DemoHelper::createLightingScene(edited) : DemoHelper::createRegionScene(edited));
+                SCENE_CHECK(expected != nullptr && expected->getMeshArray().size() == built->getMeshArray().size());
+                float extent = 1.0f;
+                for (const HelperTriangleMesh* mesh : expected->getMeshArray())
+                    for (const MathVector3f& p : mesh->getVertices())
+                        extent = std::max(extent, std::max(std::fabs(p.x), std::max(std::fabs(p.y), std::fabs(p.z))));
+                float worst = 0.0f;
+                for (size_t m = 0; m < built->getMeshArray().size(); m++)
+                {
+                    const std::vector<MathVector3f>& from = built->getMeshArray()[m]->getVertices();
+                    const std::vector<MathVector3f>& to = expected->getMeshArray()[m]->getVertices();
+                    SCENE_CHECK(from.size() == to.size());
+                    for (size_t v = 0; v < from.size(); v++)
+                        worst = std::max(worst, (preview.multiply(from[v]) - to[v]).getNorm());
+                }
+                SCENE_CHECK(worst <= 1e-4f * extent);
+            }
         }
         return true;
     }
@@ -909,5 +959,5 @@ namespace
 
 bool SceneBakeTest(std::string& errorMessage)
 {
-    return checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage) && checkBakeSegment(errorMessage);
+    return checkOccluderPreview(errorMessage) && checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage) && checkBakeSegment(errorMessage);
 }

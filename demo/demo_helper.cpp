@@ -219,7 +219,52 @@ HelperTriangleMeshContainer* DemoHelper::createRegionScene(const DemoConfigurati
     return container;
 }
 
-HelperTriangleMeshContainer* DemoHelper::createLightingScene(const DemoConfiguration& configuration)
+MathMatrix4f DemoHelper::getOccluderMatrix(const DemoConfiguration& aConfiguration)
+{
+    MathMatrix4f scale = MathMatrix4f::identity();
+    scale.at(0, 0) = scale.at(1, 1) = scale.at(2, 2) = aConfiguration.occluderScaling;
+    MathMatrix4f rotateX, rotateY, rotateZ;
+    rotateX.setRotateX(aConfiguration.occluderRotationX);
+    rotateY.setRotateY(aConfiguration.occluderRotationY);
+    rotateZ.setRotateZ(aConfiguration.occluderRotationZ);
+    return rotateZ * rotateY * rotateX * scale;
+}
+
+MathMatrix4f DemoHelper::computeOccluderPreview(const DemoConfiguration& aCommitted, const DemoConfiguration& anEdited, float aLift,
+                                                const HelperTriangleMeshContainer* aContainer)
+{
+    MathMatrix4f undo = MathMatrix4f::identity();
+    getOccluderMatrix(aCommitted).invert(undo);
+    MathMatrix4f preview = getOccluderMatrix(anEdited) * undo;
+    if (!anEdited.isLightingLayout())
+    {
+        return preview;
+    }
+    // the lift undone, then the lowest point of the occluders transformed set at the edited height
+    MathMatrix4f lower = MathMatrix4f::identity();
+    lower.setTranslation(MathVector3f(0.0f, 0.0f, -aLift));
+    preview = preview * lower;
+    float zMin = std::numeric_limits<float>::max();
+    if (aContainer != nullptr)
+    {
+        for (const HelperTriangleMesh* mesh : aContainer->getMeshArray())
+        {
+            for (const MathVector3f& p : mesh->getVertices())
+            {
+                zMin = std::min(zMin, preview.multiply(p).z);
+            }
+        }
+    }
+    if (zMin == std::numeric_limits<float>::max())
+    {
+        zMin = 0.0f;
+    }
+    MathMatrix4f raise = MathMatrix4f::identity();
+    raise.setTranslation(MathVector3f(0.0f, 0.0f, anEdited.occluderHeight * anEdited.globalScaling - zMin));
+    return raise * preview;
+}
+
+HelperTriangleMeshContainer* DemoHelper::createLightingScene(const DemoConfiguration& configuration, float* aLift)
 {
     HelperTriangleMeshContainer* container = loadOccluders(configuration.occluders, configuration.globalScaling);
     if (container == nullptr)
@@ -238,7 +283,12 @@ HelperTriangleMeshContainer* DemoHelper::createLightingScene(const DemoConfigura
     // set on the ground: the lowest point of the occluders at the height occluderHeight above the receiver (z = 0)
     float zMin = 0.0f, zMax = 0.0f;
     getHeightRange(container, zMin, zMax);
-    HelperSyntheticMeshBuilder::translate(container, MathVector3f(0.0f, 0.0f, configuration.occluderHeight * configuration.globalScaling - zMin));
+    const float lift = configuration.occluderHeight * configuration.globalScaling - zMin;
+    HelperSyntheticMeshBuilder::translate(container, MathVector3f(0.0f, 0.0f, lift));
+    if (aLift != nullptr)
+    {
+        *aLift = lift;
+    }
     return container;
 }
 

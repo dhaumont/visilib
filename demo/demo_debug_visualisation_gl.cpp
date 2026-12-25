@@ -392,7 +392,8 @@ void DemoDebugVisualisationGl::drawGridAndAxes(const visilib::HelperTriangleMesh
 #endif
 }
 
-size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const visilib::HelperTriangleMeshContainer & scene, const std::vector<float> & v0, const std::vector<float> & v1, VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<ShadowDiscontinuityTrace>& someTraces, bool aCullSceneBackFaces, bool aDrawReceiver)
+size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const visilib::HelperTriangleMeshContainer & scene, const std::vector<float> & v0, const std::vector<float> & v1, VisibilityResult result, const DemoDisplayOptions& options, float aApertureSize, const std::vector<ShadowDiscontinuityTrace>& someTraces, bool aCullSceneBackFaces, bool aDrawReceiver,
+                                         const MathMatrix4f* aSceneTransform)
 {
 #ifdef USE_GLUT
 
@@ -444,6 +445,13 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
 
         glLineWidth(2);
 
+        // the occluders as an edit of their transform shows them, before it is applied to their vertices
+        if (aSceneTransform != nullptr)
+        {
+            glPushMatrix();
+            glMultMatrixf(aSceneTransform->data());
+        }
+
         glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 
         glColor3f(0.6f, 0.6f, 0.6f);
@@ -457,6 +465,11 @@ size_t DemoDebugVisualisationGl::display(HelperVisualDebugger * debugger, const 
         glColor3f(0.4f, 0.4f, 0.4f);
 
         DemoDebugVisualisationGl::drawScene(scene);
+
+        if (aSceneTransform != nullptr)
+        {
+            glPopMatrix();
+        }
 
         glDisable(GL_CULL_FACE);
     }

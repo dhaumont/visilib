@@ -25,6 +25,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "visilib.h"
 #include "demo_camera.h"
 #include "helper_triangle_mesh_container.h"
+#include "math_matrix_4.h"
 #include "demo_occluders_scene.h"
 
 namespace visilibDemo
@@ -408,8 +409,9 @@ namespace visilibDemo
         static void getDefaultOrientation(float& theta, float& phi);
 
         /* The occluders of the lighting layout: the scene turned by its default
-        orientation, then by the occluder transform (transformOccluders), centred on the origin. */
-        static visilib::HelperTriangleMeshContainer* createLightingScene(const DemoConfiguration& configuration);
+        orientation, then by the occluder transform (transformOccluders), centred on the origin, then lifted along z so
+        that their lowest point is at occluderHeight: that lift in aLift when given. */
+        static visilib::HelperTriangleMeshContainer* createLightingScene(const DemoConfiguration& configuration, float* aLift = nullptr);
 
         /* The occluders of the region mode: the scene, then the occluder transform, in the x layout. */
         static visilib::HelperTriangleMeshContainer* createRegionScene(const DemoConfiguration& configuration);
@@ -417,6 +419,18 @@ namespace visilibDemo
         /* The occluder transform of both modes: the scale by occluderScaling, then the rotations about x, y and z,
         about the origin. */
         static void transformOccluders(visilib::HelperTriangleMeshContainer* container, const DemoConfiguration& configuration);
+
+        /* The linear part of the occluder transform of aConfiguration: the scale by occluderScaling, then the
+        rotations about x, y and z, as transformOccluders applies them. */
+        static visilib::MathMatrix4f getOccluderMatrix(const DemoConfiguration& aConfiguration);
+
+        /* The matrix that takes the occluders of aContainer, built with the occluder transform of aCommitted (and,
+        in the lighting layout, lifted by aLift, see createLightingScene), to those anEdited would build: the
+        occluder transform of aCommitted undone, that of anEdited applied, and in the lighting layout the lowest
+        point set at the height of anEdited. The preview of the edit mode of the interface, drawn without touching
+        the vertices. */
+        static visilib::MathMatrix4f computeOccluderPreview(const DemoConfiguration& aCommitted, const DemoConfiguration& anEdited, float aLift,
+                                                            const visilib::HelperTriangleMeshContainer* aContainer);
 
         /* The two query polygons of the lighting layout: the source v0 on its sphere, centred on the axis at the height
         aLightCenterHeight (the middle of the occluders) and facing its center, and the horizontal receiver v1 on the
