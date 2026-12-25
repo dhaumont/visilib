@@ -1040,7 +1040,8 @@ std::string DemoConfiguration::caseFileName() const
             // the names of before for the geometry with or without the ground
             segment(sceneReceivers != d.sceneReceivers, "gnd", sceneReceivers == SCENE_GEOMETRY ? "0" : sceneReceivers == SCENE_GROUND_ONLY ? "only" : "1");
             // the split: a bake of its own (its triangles, its patches and its tiles differ)
-            const int split = sceneSplit & (SPLIT_GEOMETRY | SPLIT_GROUND);
+            // a split of no division is no split: the same bake as none
+            const int split = (splitsGeometry() ? SPLIT_GEOMETRY : 0) | (splitsGround() ? SPLIT_GROUND : 0);
             segment(split != SPLIT_NONE, "split", pair(std::to_string(split), fileNameTag(sceneSplitSize)));
             segment(splitsHemisphere(), "hemi", fileNameTag(sceneHemisphereSize));
         }
@@ -1270,7 +1271,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
         sceneSplit = std::max(0, std::min(int(SCENE_SPLIT_COUNT) - 1, sceneSplit));
         sceneSplitSize = DemoConfiguration().sceneSplitSize;
         readNumber(scene, "splitSize", sceneSplitSize);
-        if (!(sceneSplitSize > 0.0))
+        if (!(sceneSplitSize >= 0.0))
             sceneSplitSize = DemoConfiguration().sceneSplitSize;
         sceneHemisphereSize = DemoConfiguration().sceneHemisphereSize;
         readNumber(scene, "hemisphereSize", sceneHemisphereSize);

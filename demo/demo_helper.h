@@ -196,10 +196,10 @@ namespace visilibDemo
         the sources of its queries, cut into tiles of their own size. Bits, those of the "Split large polygons" boxes. */
         enum SceneSplit { SPLIT_NONE = 0, SPLIT_GEOMETRY = 1, SPLIT_GROUND = 2, SPLIT_HEMISPHERE = 4, SCENE_SPLIT_COUNT = 8 };
         int sceneSplit = SPLIT_GROUND;      /* the ground split by default: no query on the whole of it */
-        double sceneSplitSize = 0.1;        /* the longest edge, in scene units */
+        double sceneSplitSize = 0.1;        /* the longest edge, in scene units; 0: no division (the boxes checked split nothing) */
         double sceneHemisphereSize = 0.2;   /* that of the hemisphere */
-        bool splitsGeometry() const { return (sceneSplit & SPLIT_GEOMETRY) != 0; }
-        bool splitsGround() const { return (sceneSplit & SPLIT_GROUND) != 0; }
+        bool splitsGeometry() const { return (sceneSplit & SPLIT_GEOMETRY) != 0 && sceneSplitSize > 0.0; }
+        bool splitsGround() const { return (sceneSplit & SPLIT_GROUND) != 0 && sceneSplitSize > 0.0; }
         bool splitsHemisphere() const { return isAmbientOcclusion() && (sceneSplit & SPLIT_HEMISPHERE) != 0; }
         /* The radius of the ambient occlusion, in units of globalScaling: the occluders farther than it do not count. */
         double ambientRadius = 0.2;

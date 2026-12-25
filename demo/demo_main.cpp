@@ -161,6 +161,27 @@ namespace visilibDemo
             requestRender();
 #endif
         }
+        /* The longest side of the box of the occluders in the horizontal plane (x, y), 0 without occluders: the unit
+        of the divisions of the split of the large polygons. Computed when the scene is built (mHorizontalExtent). */
+        double computeHorizontalExtent() const
+        {
+            if (meshContainer == nullptr)
+                return 0.0;
+            float minimum[2] = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+            float maximum[2] = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
+            for (const HelperTriangleMesh* mesh : meshContainer->getMeshArray())
+            {
+                for (const MathVector3f& p : mesh->getVertices())
+                {
+                    minimum[0] = std::min(minimum[0], p.x); maximum[0] = std::max(maximum[0], p.x);
+                    minimum[1] = std::min(minimum[1], p.y); maximum[1] = std::max(maximum[1], p.y);
+                }
+            }
+            if (minimum[0] > maximum[0])
+                return 0.0;
+            return double(std::max(maximum[0] - minimum[0], maximum[1] - minimum[1]));
+        }
+
         /* The edit mode of the occluder transform: the values the scene was built with are kept, and the results,
         which the occluders moved would no longer match, withdrawn (a query in progress stopped). */
         void beginOccluderEdit()
@@ -296,6 +317,7 @@ namespace visilibDemo
                 meshContainer = new HelperTriangleMeshContainer();
             }
 
+            mHorizontalExtent = computeHorizontalExtent();
             delete occluderSet;
             occluderSet = DemoHelper::createOccluderSet(meshContainer);
             // the split tree was of the old scene (a render in progress keeps its own copy)
@@ -996,23 +1018,36 @@ namespace visilibDemo
                         ImGui::SetTooltip("The longest edge of the tiles of the five faces around each receiver, in scene units:\n"
                                           "each tile has its own query. The ambient occlusion is the same for any size.");
                 }
-                if (c.splitsGeometry() || c.splitsGround())
+                if ((c.sceneSplit & (DemoConfiguration::SPLIT_GEOMETRY | DemoConfiguration::SPLIT_GROUND)) != 0)
                 {
-                    float size = float(c.sceneSplitSize);
-                    if (ImGui::SliderFloat("Maximum edge", &size, 0.005f, 10.0f, "%.3f", ImGuiSliderFlags_Logarithmic))
-                        c.sceneSplitSize = std::max(1e-4, double(size));
+                    /* The maximum edge, from the longest side of the box of the occluders in the horizontal plane (the
+                    end of the slider: no division, the receivers left whole) down to that side over cMaximumDivisions.
+                    The edge stays in scene units in the configuration (the case files, the bakes). */
+                    static constexpr double cMaximumDivisions = 250.0;
+                    const double extent = mHorizontalExtent;
+                    if (extent > 0.0)
+                    {
+                        const float smallest = float(extent / cMaximumDivisions);
+                        float size = c.sceneSplitSize > 0.0 ? std::max(smallest, std::min(float(extent), float(c.sceneSplitSize))) : float(extent);
+                        const bool none = !(c.sceneSplitSize > 0.0) || size >= float(extent);
+                        if (ImGui::SliderFloat("Maximum edge", &size, smallest, float(extent), none ? "none" : "%.4g"))
+                            c.sceneSplitSize = size >= float(extent) ? 0.0 : double(size);
+                    }
+                    else
+                        ImGui::TextDisabled("Maximum edge: no occluders");
                     // the scene is split again once the slider is let go, not at every step of the drag
                     if (ImGui::IsItemDeactivatedAfterEdit())
                     {
                         forceDisplay = true;
-                        if (c.splitsGeometry())
+                        if ((c.sceneSplit & DemoConfiguration::SPLIT_GEOMETRY) != 0)
                             initScene();
                         DemoSceneBaker::Job job;
                         prepareBake(false, job);
                     }
                     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                        ImGui::SetTooltip("The longest edge of a receiver, in scene units: the geometry's edges are halved until\n"
-                                          "none is longer, the ground is cut into tiles of this side.");
+                        ImGui::SetTooltip("The longest edge of a receiver, in scene units, from the longest side of the occluders in\n"
+                                          "the horizontal plane (no division) down to that side over 250. The geometry's edges are\n"
+                                          "halved until none is longer, the ground is cut into tiles of this side.");
                     if (!mSplitMessage.empty() && c.splitsGeometry())
                         ImGui::TextDisabled("%s", mSplitMessage.c_str());
                     if (c.splitsGround() && mBake != nullptr && mBake->getGroundPatches().size() > 1)
@@ -3605,6 +3640,7 @@ namespace visilibDemo
         bool mEditingOccluders = false;       // the occluder transform is edited: the occluders drawn through mOccluderPreview
         MathMatrix4f mOccluderPreview = MathMatrix4f::identity();   // from the occluders built to those the sliders give (edit mode)
         DemoConfiguration mCommittedOccluders;   // the settings the occluders were built with, when the edit began
+        double mHorizontalExtent = 0.0;       // the longest side of the occluders in the horizontal plane (see computeHorizontalExtent)
         float mOccluderLift = 0.0f;           // the lift of the occluders of the lighting layout (see createLightingScene)
         GeometryAABBd mSceneBox;
     };
