@@ -88,6 +88,7 @@ namespace visilibDemo
             bool groundSplit = false;                           /* the ground patches are tiles, enlarged before the split when asked: no query enlarges its own */
             size_t maximumRecords = 0;                          /* stop once this many records are written (0: all), as a stop would */
             size_t threads = 0;                                 /* the worker threads (0: one per core) */
+            size_t bvhLeafSize = visilib::GeometryFaceBvh::cDefaultLeafSize; /* the largest number of faces of a leaf of the face BVH of the occluders */
             bool hasFrustum = false;                            /* the view frustum below is set: the receivers in it are baked first */
             visilib::GeometryConvexHull frustum;                /* the view frustum at the start of the bake (DemoCamera::getFrustum) */
             visilib::MathPlane3d depth;                         /* the depth along that view (DemoCamera::getDepthPlane): the receivers in the frustum are baked front to back */

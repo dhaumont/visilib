@@ -1153,7 +1153,7 @@ namespace visilibDemo
             mLazyMeshes.reset(new HelperTriangleMeshContainer());
             if (!indices.empty())
                 mLazyMeshes->add(new HelperTriangleMesh(vertices, indices));
-            mLazyOccluders.reset(DemoHelper::createOccluderSet(mLazyMeshes.get()));
+            mLazyOccluders.reset(DemoHelper::createOccluderSet(mLazyMeshes.get(), mBvhLeafSize));
         }
         // the lazy method takes the rows of tiles by bands, lighting the points of a band together; the others, all at once
         const size_t rowSamples = size_t(mWidth) * size_t(cTileSide) * size_t(mSupersampling) * size_t(mSupersampling);

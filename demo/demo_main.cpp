@@ -362,7 +362,7 @@ namespace visilibDemo
 
             mHorizontalExtent = computeHorizontalExtent();
             delete occluderSet;
-            occluderSet = DemoHelper::createOccluderSet(meshContainer);
+            occluderSet = DemoHelper::createOccluderSet(meshContainer, size_t(mDemoConfiguration.faceBvhLeafSize));
             mBvhLeavesValid = false;
             // the split tree was of the old scene (a render in progress keeps its own copy)
             mSplitTree = nullptr;
@@ -705,7 +705,7 @@ namespace visilibDemo
             }
             // the occluders of the bake, as its queries see them
             std::unique_ptr<HelperTriangleMeshContainer> occluders(DemoSceneBaker::createOccluders(someTriangles));
-            std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(occluders.get()));
+            std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(occluders.get(), size_t(mDemoConfiguration.faceBvhLeafSize)));
             std::vector<float> receiver;
             visilib::computeShadowReceiver(occluderSet.get(), &v0[0], v0.size() / 3, &given[0], given.size() / 3, receiver, aConfiguration);
             std::vector<MathVector3d> polygon;
@@ -835,6 +835,7 @@ namespace visilibDemo
             aJob.maximumSeconds = c.sceneMaxSeconds;
             aJob.retryFailed = mBakeRetryFailed;
             aJob.frontOnly = c.sceneBackfaceCulling;
+            aJob.bvhLeafSize = size_t(c.faceBvhLeafSize);
             aJob.threads = size_t(std::max(0, c.sceneThreads));
             aJob.triangles = std::make_shared<const DemoSceneTriangles>(triangles);
 
@@ -1202,6 +1203,7 @@ namespace visilibDemo
             mRenderer->setTriangles(std::move(triangles));
             mRenderer->setSupersampling(std::max(1, std::min(8, mDemoConfiguration.display.softShadowSupersampling)));
             mRenderer->setShadows(shadows);
+            mRenderer->setBvhLeafSize(size_t(mDemoConfiguration.faceBvhLeafSize));
             mRenderer->setBackfaceCulling(scene && mDemoConfiguration.sceneBackfaceCulling);
             if (scene)
             {
@@ -3030,6 +3032,20 @@ namespace visilibDemo
             ImGui::Text("Optimisations");
             ImGui::Indent();
             forceDisplay |= ImGui::Checkbox("silhouette optimisation", &c.silhouetteOptimisation);
+            // the leaf size of the face BVH, a power of 2: the occluder set is built again once the slider is released
+            int leafExponent = 2;
+            while (leafExponent < 10 && (1 << leafExponent) < c.faceBvhLeafSize)
+                leafExponent++;
+            const std::string leafLabel = std::to_string(1 << leafExponent);
+            if (ImGui::SliderInt("BVH leaf size", &leafExponent, 2, 10, leafLabel.c_str()))
+                c.faceBvhLeafSize = 1 << leafExponent;
+            if (ImGui::IsItemDeactivatedAfterEdit())
+            {
+                initScene();
+                forceDisplay = true;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("The largest number of faces of a leaf of the BVH over the occluder faces");
             if (c.isPencilChoiceAvailable())
                 forceDisplay |= ImGui::Checkbox("use pencil coordinates when possible", &c.pencilCoordinates);
 #if EMBREE

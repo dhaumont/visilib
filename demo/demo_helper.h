@@ -95,6 +95,7 @@ namespace visilibDemo
         size_t vertexCount0 = 3;
         size_t vertexCount1 = 4;   /* the receiver: a quad by default, in every mode */
         bool silhouetteOptimisation = true;
+        int faceBvhLeafSize = int(visilib::GeometryFaceBvh::cDefaultLeafSize); /* the largest number of faces of a leaf of the face BVH of the occluder set, a power of 2 from 4 to 1024 */
         VisibilityExactQueryConfiguration::PrecisionType precisionType = VisibilityExactQueryConfiguration::DOUBLE;
         NormalizationType normalization = NO_NORMALIZATION;
         VisibilityExactQueryConfiguration::OccluderOrderingType occluderOrdering = VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING; // both exact solvers (the library's default)
@@ -441,7 +442,7 @@ namespace visilibDemo
 
         /* The lowest and the highest z of the vertices of the meshes of a container (0 and 0 when it holds none). */
         static void getHeightRange(const visilib::HelperTriangleMeshContainer* container, float& zMin, float& zMax);
-        static visilib::GeometryOccluderSet* createOccluderSet(visilib::HelperTriangleMeshContainer* aContainer);
+        static visilib::GeometryOccluderSet* createOccluderSet(visilib::HelperTriangleMeshContainer* aContainer, size_t aBvhLeafSize = visilib::GeometryFaceBvh::cDefaultLeafSize);
         static void configureDemoConfiguration(const std::string& name, DemoConfiguration& configuration);
         static void exportQueryToObj(const std::string& filename, const std::vector<float>& v0, const std::vector<float>& v1, const visilib::HelperTriangleMeshContainer& aContainer, float aScaling = 1.);
         static void appendPolygonRepresentationToFileObj(std::ofstream& stream, int& anOffset, const std::vector<float>& v, float aScaling = 1);

@@ -686,7 +686,7 @@ namespace visilibDemo
         /* The occluders: the whole scene, its connectivity and its face hierarchy (and Embree scene) made once, here,
         and only read by the queries of the workers, which clip it to their slab (see the class). */
         std::unique_ptr<HelperTriangleMeshContainer> occluders(createOccluders(*mJob.triangles));
-        std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(occluders.get()));
+        std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(occluders.get(), mJob.bvhLeafSize));
         mOccluderSet = occluderSet.get();
 
         const size_t threads = std::max<size_t>(1, std::min(getThreadCount(mJob), work.size()));

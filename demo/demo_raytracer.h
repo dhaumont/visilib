@@ -144,6 +144,8 @@ namespace visilibDemo
         split tree nor shadow rays are read; a tree or a bake is then not needed, the light alone (setLight, or
         setScene without a bake). On by default. */
         void setShadows(bool aShadows) { mShadows = aShadows; }
+        /* The largest number of faces of a leaf of the face BVH of the occluders of the lazy methods. */
+        void setBvhLeafSize(size_t aLeafSize) { mBvhLeafSize = aLeafSize; }
         bool getShadows() const { return mShadows; }
 
         /* Backface culling (scene mode): a view ray meeting the back of a triangle (its winding clockwise as seen from
@@ -307,6 +309,7 @@ namespace visilibDemo
         it (-1 in none). */
         int findGroundPatch(const visilib::MathVector3d& aPoint) const;
         bool mShadows = true;                                     /* see setShadows */
+        size_t mBvhLeafSize = visilib::GeometryFaceBvh::cDefaultLeafSize; /* see setBvhLeafSize */
         bool mBackfaceCulling = false;                            /* see setBackfaceCulling */
         bool mLightGeometry = true;                               /* scene mode: the triangles are lit too (else only the ground; the triangles get the flat shading) */
         double mOffset = 0.0;                                     /* scene mode, Monte Carlo: the shadow rays leave the surface this far */

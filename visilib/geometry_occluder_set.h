@@ -54,6 +54,12 @@ namespace visilib
         /** @brief Prepare the scene before the queries: the connected faces, the boxes, the extent and the face BVH*/
         void prepare();
 
+        /** @brief The largest number of faces of a leaf of the face BVH, read by prepare (GeometryFaceBvh::cDefaultLeafSize by default)*/
+        void setFaceBvhLeafSize(size_t aLeafSize)
+        {
+            mFaceBvhLeafSize = aLeafSize;
+        }
+
         /** @brief The BVH over the faces of the occluders (empty before prepare)*/
         const GeometryFaceBvh& getFaceBvh() const
         {
@@ -198,6 +204,7 @@ namespace visilib
         std::vector<std::vector<float>> mSnappedVertices;    /**< @brief The snapped copies of the vertices, by occluder*/
         double mExtent = -1.0;                               /**< @brief The largest absolute coordinate, computed once*/
         GeometryFaceBvh mFaceBvh;                            /**< @brief The BVH over the faces, built by prepare*/
+        size_t mFaceBvhLeafSize = GeometryFaceBvh::cDefaultLeafSize; /**< @brief The largest number of faces of its leaves*/
         GeometryFaceEmbree mFaceEmbree;                      /**< @brief The Embree scene of the faces, built by prepare*/
 
         /** @brief A link of a face to an excluded neighbour, cut by setExcludedFaces*/
@@ -362,7 +369,7 @@ namespace visilib
             faces.push_back(getOccluderConnectedFaces(i));
         }
         getExtent();
-        mFaceBvh.build(faces);
+        mFaceBvh.build(faces, mFaceBvhLeafSize);
         mFaceEmbree.build(faces);
     }
     inline double GeometryOccluderSet::getExtent()

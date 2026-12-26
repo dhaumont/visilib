@@ -49,9 +49,13 @@ namespace visilib
             uint32_t face;
         };
 
-        /** @brief Build the hierarchy over the faces of the occluders, someOccluders[g] the faces of the occluder g*/
-        void build(const std::vector<const std::vector<SilhouetteMeshFace>*>& someOccluders)
+        static constexpr size_t cDefaultLeafSize = 64;   /**< @brief The largest number of faces of a leaf, by default*/
+
+        /** @brief Build the hierarchy over the faces of the occluders, someOccluders[g] the faces of the occluder g, with at
+        most aLeafSize faces per leaf (at least 1)*/
+        void build(const std::vector<const std::vector<SilhouetteMeshFace>*>& someOccluders, size_t aLeafSize = cDefaultLeafSize)
         {
+            mLeafSize = std::max<size_t>(1, aLeafSize);
             mFaces.clear();
             mNodes.clear();
             std::vector<Box> boxes;
@@ -236,7 +240,6 @@ namespace visilib
             uint32_t right = 0;   /**< @brief An inner node: its right child*/
         };
 
-        static constexpr size_t cLeafSize = 4;
 
         uint32_t buildNode(std::vector<uint32_t>& order, const std::vector<Box>& boxes, size_t begin, size_t end)
         {
@@ -250,7 +253,7 @@ namespace visilib
                 centers.grow(b.bounds.getCenter());
             }
             mNodes[index].box = box;
-            if (end - begin <= cLeafSize)
+            if (end - begin <= mLeafSize)
             {
                 mNodes[index].first = uint32_t(begin);
                 mNodes[index].count = uint32_t(end - begin);
@@ -312,6 +315,7 @@ namespace visilib
         }
 
         std::vector<Node> mNodes;
+        size_t mLeafSize = cDefaultLeafSize;   /**< @brief The largest number of faces of a leaf*/
         std::vector<Face> mFaces;   /**< @brief The faces, in the order of the leaves*/
         std::vector<Box> mBoxes;    /**< @brief Their boxes*/
     };

@@ -182,9 +182,10 @@ void DemoHelper::resetOccluderTransform(DemoConfiguration& aConfiguration)
     aConfiguration.occluderRotationZ = scene.rotationZ;
 }
 
-GeometryOccluderSet* DemoHelper::createOccluderSet(HelperTriangleMeshContainer* aContainer)
+GeometryOccluderSet* DemoHelper::createOccluderSet(HelperTriangleMeshContainer* aContainer, size_t aBvhLeafSize)
 {
     GeometryOccluderSet* occluderSet = new GeometryOccluderSet();
+    occluderSet->setFaceBvhLeafSize(aBvhLeafSize);
     // no container (the occluders did not read): no occluder
     for (size_t index = 0; aContainer != nullptr && index < aContainer->getGeometryCount(); index++)
     {
@@ -626,6 +627,7 @@ void DemoConfiguration::resetSection(Section section)
         tolerance = d.tolerance;
         globalScaling = d.globalScaling;
         silhouetteOptimisation = d.silhouetteOptimisation;
+        faceBvhLeafSize = d.faceBvhLeafSize;
         pencilCoordinates = d.pencilCoordinates;
 #if EMBREE
         embree = d.embree;
@@ -667,7 +669,7 @@ namespace
     /* Keys written by writeConfig: used to tell a typo apart from a key that belongs to
     a newer build of the demo. */
     const char* const cConfigKeys[] = {
-        "mode", "vertexCount0", "vertexCount1", "silhouetteOptimisation",
+        "mode", "vertexCount0", "vertexCount1", "silhouetteOptimisation", "faceBvhLeafSize",
         "normalizationType", "scaling0", "scaling1", "phi0", "eta0", "phi1", "eta1", "occluders", "globalScaling",
         "precisionType", "solverType", "monteCarlo", "tolerance", "minimumApertureEnabled", "minimumApertureSize", "confidenceValue",
         "expected", "occluderOrdering", "orderingRayCount", "measureSamples", "largeOccluders",
@@ -951,6 +953,7 @@ std::string DemoConfiguration::jsonString() const
     root["tolerance"] = tolerance;
     root["globalScaling"] = asJsonNumber(globalScaling);
     root["silhouetteOptimisation"] = silhouetteOptimisation;
+    root["faceBvhLeafSize"] = faceBvhLeafSize;
     root["pencilCoordinates"] = pencilCoordinates;
 #if EMBREE
     root["embree"] = embree;
@@ -1071,6 +1074,7 @@ std::string DemoConfiguration::caseFileName() const
     segment(tolerance != d.tolerance, "tol", fileNameTag(tolerance));
     segment(globalScaling != d.globalScaling, "gs", fileNameTag(globalScaling));
     segment(silhouetteOptimisation != d.silhouetteOptimisation, "sil", "0");
+    segment(faceBvhLeafSize != d.faceBvhLeafSize, "bvh", std::to_string(faceBvhLeafSize));
     segment(isPencilChoiceAvailable() && pencilCoordinates != d.pencilCoordinates, "pc", "0");
 #if EMBREE
     segment(embree != d.embree, "emb", embree ? "1" : "0");
@@ -1162,6 +1166,8 @@ void DemoConfiguration::readConfig(const std::string& filename)
     readCount(root, "vertexCount0", vertexCount0);
     readCount(root, "vertexCount1", vertexCount1);
     readBool(root, "silhouetteOptimisation", silhouetteOptimisation);
+    readNumber(root, "faceBvhLeafSize", faceBvhLeafSize);
+    faceBvhLeafSize = std::max(4, std::min(1024, faceBvhLeafSize));
     /* The normalization was a flag, the hypersphere or nothing, before the chart joined them: a file of that time
     still says which of the two it was. */
     bool myHyperSphere = false;
