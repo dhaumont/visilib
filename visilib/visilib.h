@@ -350,7 +350,19 @@ namespace visilib
 
 };
 
+#ifndef VISILIB_COMPILED
 #include "visilib.hpp"
+#else
+/* The solver is compiled once, in the visilib library (see the CMake option VISILIB_COMPILED_LIBRARY): only what the
+callers read of a query is declared here, not the templates of the solver (visibility_exact_query.h). */
+#include "visilib_core.h"
+#include "visibility_query_result.h"
+#include "visibility_event.h"
+#include "shadow_discontinuity_monitor.h"
+#include "geometry_convex_polygon.h"
+#include "geometry_occluder_set.h"
+#include "helper_trace_log.h"
+#endif
 
 /**@mainpage
 # Visilib #

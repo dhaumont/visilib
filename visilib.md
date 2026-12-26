@@ -729,6 +729,14 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   `test/src/test_shadow.cpp` has `replayShadowCase(path, solver, reject, large, budget, replay, lightSize)`, which
   builds a query from a case file as the demo does.
 - Build: `export LEDA_DIR=$HOME/code/LEDA-7` before any CMake reconfigure; `cmake --build release` / `debug`.
+  - The solver is compiled once, in `libvisilib.a` (CMake option `VISILIB_COMPILED_LIBRARY`, default on, which defines
+    `VISILIB_COMPILED`): `visilib/src/visilib.cpp` holds the functions of `visilib.h`, and one
+    `visilib/src/query_<arithmetic>.cpp` per arithmetic instantiates `createExactQueryOfArithmetic`
+    (`visibility_query_factory.h`) for the three line families. `visilib.h` then stops including `visilib.hpp`: a file that needs the solver templates
+    (`test_math.cpp`) includes `visibility_exact_query.h` itself. A new arithmetic needs its `query_*.cpp` file, its
+    line in `visilib/CMakeLists.txt`, and its `extern` line in `visibility_query_factory.h` and its case in
+    `visilib.hpp`.
+  - Undefined (option off, or the headers used alone): the header only mode, `visilib.h` brings the whole solver.
 
 ## 9. Investigation recipes that worked
 

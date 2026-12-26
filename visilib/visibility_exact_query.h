@@ -96,6 +96,23 @@ namespace visilib
     };
 
 
+    /**@brief The tolerance of the predicates of a query in the arithmetic S: the one the configuration asks for, or the
+    default of the arithmetic.*/
+    template<class S>
+    S getComputationTolerance(const VisibilityExactQueryConfiguration& configuration)
+    {
+        // an exact arithmetic decides every sign exactly: no tolerance, whatever the configuration asks
+        if constexpr (MathIsExact<S>::value)
+        {
+            return S(0.0);
+        }
+        if (configuration.tolerance == -1)
+        {
+            return MathArithmetic<S>::Tolerance();
+        }
+        return S(configuration.tolerance);
+    }
+
     /**@brief Exact Visibility solver implementation class
 
     This class manages the computation of exact visibility query between two polygons through a set of occluders contained in a scene.

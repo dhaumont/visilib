@@ -29,6 +29,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 /* The umbrella first, as every consumer of the library takes it: the headers of the
 space are caught in a circle of includes otherwise. */
 #include "visilib.h"
+#include "visibility_exact_query.h"
 
 #include "math_combinatorial.h"
 #include "math_conic_2.h"

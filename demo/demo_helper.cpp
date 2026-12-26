@@ -45,7 +45,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "helper_geometry_scene_reader.h"
 #include "helper_synthetic_mesh_builder.h"
 #include "visilib_core.h"
-#include "visibility_aggressive_solver.h"
+#include "visibility_line_sampler.h"
 /* Included by path relative to this file so that the test target, which also compiles
 demo_helper.cpp without adding demo/external/json to its include dirs, still finds it. */
 #include "external/json/json.hpp"

@@ -53,7 +53,8 @@ add_definitions(-DDEMO_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../demo/data")
 
 add_executable(visilibTest ${Tests})
 
-target_link_libraries(visilibTest ${LIBS})
+# before the libraries it uses: the order counts for a static library
+target_link_libraries(visilibTest ${VISILIB_LIB_NAME} ${LIBS})
 find_package(Threads REQUIRED)
 target_link_libraries(visilibTest Threads::Threads)
 

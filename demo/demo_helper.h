@@ -28,6 +28,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "math_matrix_4.h"
 #include "demo_occluders_scene.h"
 
+using namespace visilib;
+
 namespace visilibDemo
 {
     /* Which of the data a query collected are drawn, each one switched on its own in the interface. */

@@ -22,6 +22,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "visilib_core.h"
 #include "visilib.h"
 #include "visibility_exact_query.h"
+#include "visibility_query_factory.h"
 #include "shadow_receiver.h"
 #include "visibility_query_result.h"
 #include "shadow_discontinuity_monitor.h"
@@ -33,22 +34,14 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <gmp.h>
 #endif
 
-using namespace visilib;
+/* The functions of visilib.h: inline in the header only mode, defined once by src/visilib.cpp in the compiled library. */
+#ifdef VISILIB_COMPILED
+#define VISILIB_INLINE
+#else
+#define VISILIB_INLINE inline
+#endif
 
- template<class S>
- S getComputationTolerance(const VisibilityExactQueryConfiguration& configuration)
- {
-     // an exact arithmetic decides every sign exactly: no tolerance, whatever the configuration asks
-     if constexpr (MathIsExact<S>::value)
-     {
-         return S(0.0);
-     }
-     if (configuration.tolerance == -1)
-     {
-        return MathArithmetic<S>::Tolerance();
-      }
-      return S(configuration.tolerance);
- }
+using namespace visilib;
 
 template<class S>
 inline void configureArithmeticPrecision()
@@ -56,64 +49,40 @@ inline void configureArithmeticPrecision()
     S::set_default_precision(MathArithmetic<S>::bitsCount());
 }
 
-/* The query of the arithmetic the configuration asks for, its lines of the family Family: the general space
-(MathPlucker6), the rays of a directional light (MathPluckerParallel6) or of a point light (MathPluckerPerspective6). */
-template<template<class> class Family>
-inline VisibilityExactQuery* createExactQueryOfFamily(GeometryOccluderSet* scene, const VisibilityExactQueryConfiguration& configuration, VisibilityQueryResult& result)
+/* The query of the arithmetic and of the light the configuration asks for. */
+inline VisibilityExactQuery* createExactQuery(GeometryOccluderSet* scene, const VisibilityExactQueryConfiguration& configuration, VisibilityQueryResult& result)
 {
     switch (configuration.precision)
     {
 #ifdef ENABLE_LEDA
     case VisibilityExactQueryConfiguration::LEDA_REAL:
-        return new VisibilityExactQuery_<Family<MathLedaReal>, MathLedaReal>(scene, configuration, getComputationTolerance<MathLedaReal>(configuration), result);
+        return createExactQueryOfArithmetic<MathLedaReal>(scene, configuration, result);
 #endif
 #ifdef ENABLE_GMP
     case VisibilityExactQueryConfiguration::GMP_FLOAT:
         configureArithmeticPrecision<MathGmpFloat>();
-        return new VisibilityExactQuery_<Family<MathGmpFloat>, MathGmpFloat>(scene, configuration, getComputationTolerance<MathGmpFloat>(configuration), result);
+        return createExactQueryOfArithmetic<MathGmpFloat>(scene, configuration, result);
     case VisibilityExactQueryConfiguration::GMP_RATIONAL:
-        return new VisibilityExactQuery_<Family<MathGmpRational>, MathGmpRational>(scene, configuration, getComputationTolerance<MathGmpRational>(configuration), result);
-#endif
-#if defined(ENABLE_GMP)
+        return createExactQueryOfArithmetic<MathGmpRational>(scene, configuration, result);
     case VisibilityExactQueryConfiguration::LAZY_RATIONAL:
-        return new VisibilityExactQuery_<Family<MathLazyRational>, MathLazyRational>(scene, configuration, getComputationTolerance<MathLazyRational>(configuration), result);
+        return createExactQueryOfArithmetic<MathLazyRational>(scene, configuration, result);
     case VisibilityExactQueryConfiguration::LAZY_GMP_FLOAT:
         // the precision of the GMP floats the lazy values compute when the intervals do not decide
         configureArithmeticPrecision<MathGmpFloat>();
-        return new VisibilityExactQuery_<Family<MathLazyGmpFloat>, MathLazyGmpFloat>(scene, configuration, getComputationTolerance<MathLazyGmpFloat>(configuration), result);
+        return createExactQueryOfArithmetic<MathLazyGmpFloat>(scene, configuration, result);
 #endif
 #ifdef ENABLE_MPFR
     case VisibilityExactQueryConfiguration::MPFR:
         configureArithmeticPrecision<MathMpfr>();
-        return new VisibilityExactQuery_<Family<MathMpfr>, MathMpfr>(scene, configuration, getComputationTolerance<MathMpfr>(configuration), result);
+        return createExactQueryOfArithmetic<MathMpfr>(scene, configuration, result);
     case VisibilityExactQueryConfiguration::LAZY_MPFR:
         configureArithmeticPrecision<MathMpfr>();
-        return new VisibilityExactQuery_<Family<MathLazyMpfr>, MathLazyMpfr>(scene, configuration, getComputationTolerance<MathLazyMpfr>(configuration), result);
+        return createExactQueryOfArithmetic<MathLazyMpfr>(scene, configuration, result);
 #endif
     case VisibilityExactQueryConfiguration::DOUBLE:
-        return new VisibilityExactQuery_<Family<double>, double>(scene, configuration, getComputationTolerance<double>(configuration), result);
+        return createExactQueryOfArithmetic<double>(scene, configuration, result);
     default:
-        return new VisibilityExactQuery_<Family<float>, float>(scene, configuration, getComputationTolerance<float>(configuration), result);
-    }
-}
-
-/* The query of the arithmetic and of the light the configuration asks for:
-- a directional light: rays all parallel, from the center of the light toward the origin, the light the receiver
-  projected along them (see VisibilityExactQuery_::prepareDirectionalLight), the initial cell read on the screen of
-  that family rather than on the pairs of vertices of the general space;
-- a point light: the rays from the point (the light given as its point, see runExactQuery), the initial cell the
-  shadow of the receiver on the screen of directions from it;
-- an area light: every line through the two sources, the general space. */
-inline VisibilityExactQuery* createExactQuery(GeometryOccluderSet* scene, const VisibilityExactQueryConfiguration& configuration, VisibilityQueryResult& result)
-{
-    switch (configuration.getLightType())
-    {
-    case VisibilityLightType::DIRECTIONAL:
-        return createExactQueryOfFamily<MathPluckerParallel6>(scene, configuration, result);
-    case VisibilityLightType::POINT:
-        return createExactQueryOfFamily<MathPluckerPerspective6>(scene, configuration, result);
-    default:
-        return createExactQueryOfFamily<MathPlucker6>(scene, configuration, result);
+        return createExactQueryOfArithmetic<float>(scene, configuration, result);
     }
 }
 
@@ -232,7 +201,7 @@ inline double getTraceSeconds(const std::chrono::steady_clock::time_point& aStar
 inline bool computeShadowReceiverUntraced(GeometryOccluderSet* scene, const float* lightVertices, size_t numLightVertices,
     const float* receiverVertices, size_t numReceiverVertices, std::vector<float>& receiver, const VisibilityExactQueryConfiguration& configuration);
 
-inline VisibilityResult visilib::computeVisibility(GeometryOccluderSet* scene, const float* vertices0, size_t numVertices0, const float* vertices1, size_t numVertices1,
+VISILIB_INLINE VisibilityResult visilib::computeVisibility(GeometryOccluderSet* scene, const float* vertices0, size_t numVertices0, const float* vertices1, size_t numVertices1,
     const VisibilityExactQueryConfiguration& configuration, VisibilityQueryResult& result)
 {
     // the Phase 2 of the result is traced with the query, and only then
@@ -251,7 +220,7 @@ inline VisibilityResult visilib::computeVisibility(GeometryOccluderSet* scene, c
     return visibility;
 }
 
-inline VisibilityResult visilib::areVisible(GeometryOccluderSet* scene, const float* vertices0, size_t numVertices0, const float* vertices1, size_t numVertices1,
+VISILIB_INLINE VisibilityResult visilib::areVisible(GeometryOccluderSet* scene, const float* vertices0, size_t numVertices0, const float* vertices1, size_t numVertices1,
     const VisibilityExactQueryConfiguration& configuration, HelperVisualDebugger* debugger)
 {
     // the from-region query is answered by the aperture finder (or sampled by Monte Carlo)
@@ -276,7 +245,7 @@ inline VisibilityResult visilib::areVisible(GeometryOccluderSet* scene, const fl
     return visibility;
 }
 
-inline VisibilityResult visilib::computeShadowDiscontinuities(GeometryOccluderSet* scene, const float* lightVertices, size_t numLightVertices,
+VISILIB_INLINE VisibilityResult visilib::computeShadowDiscontinuities(GeometryOccluderSet* scene, const float* lightVertices, size_t numLightVertices,
     const float* receiverVertices, size_t numReceiverVertices, std::vector<ShadowDiscontinuityArc>& arcs,
     const VisibilityExactQueryConfiguration& configuration, HelperVisualDebugger* debugger)
 {
@@ -315,7 +284,7 @@ inline VisibilityResult visilib::computeShadowDiscontinuities(GeometryOccluderSe
     return visibility;
 }
 
-inline bool visilib::computeShadowReceiver(GeometryOccluderSet* scene, const float* lightVertices, size_t numLightVertices,
+VISILIB_INLINE bool visilib::computeShadowReceiver(GeometryOccluderSet* scene, const float* lightVertices, size_t numLightVertices,
     const float* receiverVertices, size_t numReceiverVertices, std::vector<float>& receiver, const VisibilityExactQueryConfiguration& configuration)
 {
     if (!configuration.trace)

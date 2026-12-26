@@ -42,6 +42,10 @@ endif()
 #found through its CMake package (Linux: the libembree-dev package). Without it, the library is built without Embree.
 option (USE_EMBREE "Fast ray casts with Intel Embree 4" ON)
 
+#VISILIB_COMPILED_LIBRARY: compile the solver once, in the static library visilib, rather than in every file that includes
+#visilib.h. OFF: the header only mode, where the library is empty and visilib.h brings the whole solver.
+option (VISILIB_COMPILED_LIBRARY "Compile the solver once in the visilib library" ON)
+
 #Set USE_LEDA flag to True to enable exact arithmetic computation with LEDA library (default:false)
 set (USE_LEDA True)
 set (USE_GMP True)

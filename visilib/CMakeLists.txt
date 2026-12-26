@@ -71,6 +71,7 @@ set(VisibilitySrc
     visibility_solver.h
     visibility_aperture_finder.h
     visibility_exact_query.h
+    visibility_query_factory.h
 	visibility_ray.h
     visibility_light_type.h
     visibility_cell_status.h
@@ -101,6 +102,21 @@ set(Headers
     visilib_core.h
     )
 
+if (VISILIB_COMPILED_LIBRARY)
+    set(Sources
+        src/visilib.cpp
+        src/query_float.cpp
+        src/query_double.cpp
+        src/query_leda_real.cpp
+        src/query_gmp_float.cpp
+        src/query_gmp_rational.cpp
+        src/query_lazy_rational.cpp
+        src/query_lazy_gmp_float.cpp
+        src/query_mpfr.cpp
+        src/query_lazy_mpfr.cpp
+        )
+endif()
+
 source_group( geometry FILES ${GeometrySrc} )
 source_group( helper FILES ${HelperSrc} )
 source_group( math FILES ${MathSrc} )
@@ -122,6 +138,16 @@ add_library( ${VISILIB_LIB_NAME} STATIC
     ${ConvexHullSrc}
     ${RootSrc}
     ${Headers}
+    ${Sources}
     )
 
 set_target_properties(${VISILIB_LIB_NAME} PROPERTIES LINKER_LANGUAGE CXX)
+
+if (VISILIB_COMPILED_LIBRARY)
+    # seen by the library and by the targets linked to it: visilib.h then only declares the solver
+    target_compile_definitions(${VISILIB_LIB_NAME} PUBLIC VISILIB_COMPILED)
+    if (NOT MSVC)
+        # the profiles and the backtraces of an optimized program still name the functions of the solver
+        target_compile_options(${VISILIB_LIB_NAME} PRIVATE $<$<CONFIG:Release>:-g1> $<$<CONFIG:Release>:-fno-omit-frame-pointer>)
+    endif()
+endif()

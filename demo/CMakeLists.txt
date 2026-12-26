@@ -67,7 +67,8 @@ include_directories( ../visilib/ )
 include_directories( external/imgui )
 
 add_executable( ${VISILIB_DEMO_NAME}  ${Src})
-target_link_libraries(${VISILIB_DEMO_NAME} ${LIBS} )
+# before the libraries it uses: the order counts for a static library
+target_link_libraries(${VISILIB_DEMO_NAME} ${VISILIB_LIB_NAME} ${LIBS} )
 find_package(Threads REQUIRED)
 target_link_libraries(${VISILIB_DEMO_NAME} Threads::Threads)
 
