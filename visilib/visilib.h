@@ -97,6 +97,7 @@ namespace visilib
             detectApertureOnly = false;
             useEmbree = false;
             tolerance = -1.0;
+            edgeChainTolerance = -1.0;
             solverType = EXACT_APERTURE_FINDER;
             minimumNormalizedApertureSize = 0.00175;
             confidenceValue = 0.99;
@@ -137,6 +138,7 @@ namespace visilib
             detectApertureOnly = other.detectApertureOnly;
             useEmbree = other.useEmbree;
             tolerance = other.tolerance;
+            edgeChainTolerance = other.edgeChainTolerance;
             solverType = other.solverType;
             minimumNormalizedApertureSize = other.minimumNormalizedApertureSize;
             confidenceValue = other.confidenceValue;
@@ -205,6 +207,12 @@ namespace visilib
         bool detectApertureOnly;                      /**< @brief Stop the query as soon as a visible line has been found (off by default; always off for computeShadowDiscontinuities)*/
         bool useEmbree;
         double tolerance;                                 /**< @brief The tolerance of the predicates (-1: the default of the arithmetic); ignored by the exact arithmetics (GMP_RATIONAL, LAZY_RATIONAL), whose tolerance is 0; the lazy floats (LAZY_GMP_FLOAT, LAZY_MPFR) keep that of their float*/
+        /** @brief The chains of nearly collinear silhouette edges (see SilhouetteEdgeChains): the edges following each other
+        through a shared vertex, all within delta = edgeChainTolerance * R of one line (R the largest norm of their
+        vertices: the rounding of a float scales with it), share the hyperplane through the ends of the chain. -1: 8
+        FLT_EPSILON in DOUBLE, the rounding of the float vertices, and no chain in the other precisions; 0: no chain. A
+        chain gives up exactness for the input: its inner vertices may be up to delta off its line.*/
+        double edgeChainTolerance;
         SolverType solverType;                            /**< @brief The solver of computeShadowDiscontinuities: the aperture finder or the sequential solver (Monte Carlo traces no arc: the aperture finder runs in its place). areVisible always runs the aperture finder, or Monte Carlo*/
         double minimumNormalizedApertureSize;
         double confidenceValue;

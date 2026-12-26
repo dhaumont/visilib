@@ -101,10 +101,12 @@ namespace visilib
         COLLAPSED_EDGE_MERGED_COUNT,
         /** @brief The simplification of the silhouettes (see VisibilityExactQuery_::simplifySilhouettes): the PIECES,
         edges of the mesh faces, the silhouette edges they were MERGED into (the candidates of the CSG, one per line and
-        orientation within a silhouette), and the LINES they lie on, across all the silhouettes of the query.*/
+        orientation within a silhouette), and the LINES they lie on, across all the silhouettes of the query; the pieces
+        CHAINED to the piece before them, nearly collinear through a shared vertex (see SilhouetteEdgeChains).*/
         SILHOUETTE_PIECE_COUNT,
         SILHOUETTE_MERGED_EDGE_COUNT,
         SILHOUETTE_LINE_COUNT,
+        SILHOUETTE_CHAINED_PIECE_COUNT,
         /** @brief The lazy arithmetics (LAZY_RATIONAL, LAZY_GMP_FLOAT, LAZY_MPFR): the comparisons decided by the double
         intervals, by the MPFI intervals and by the values of the arithmetic, and the nodes whose value has been computed
         (see MathLazy).*/
@@ -316,6 +318,7 @@ namespace visilib
             counts["Silhouette pieces"] = mCounts[SILHOUETTE_PIECE_COUNT];
             counts["Silhouette edges"] = mCounts[SILHOUETTE_MERGED_EDGE_COUNT];
             counts["Silhouette lines"] = mCounts[SILHOUETTE_LINE_COUNT];
+            counts["Silhouette chained pieces"] = mCounts[SILHOUETTE_CHAINED_PIECE_COUNT];
             counts["Lazy double decisions"] = mCounts[LAZY_DOUBLE_DECISION_COUNT];
             counts["Lazy interval decisions"] = mCounts[LAZY_INTERVAL_DECISION_COUNT];
             counts["Lazy exact decisions"] = mCounts[LAZY_EXACT_DECISION_COUNT];
@@ -411,7 +414,8 @@ namespace visilib
             {
                 std::cout << "  [Silhouettes:    " << mCounts[SILHOUETTE_PIECE_COUNT] << " pieces, "
                           << mCounts[SILHOUETTE_MERGED_EDGE_COUNT] << " edges, "
-                          << mCounts[SILHOUETTE_LINE_COUNT] << " lines]" << std::endl;
+                          << mCounts[SILHOUETTE_LINE_COUNT] << " lines, "
+                          << mCounts[SILHOUETTE_CHAINED_PIECE_COUNT] << " chained]" << std::endl;
             }
 
             if (mCounts[SOS_TIE_BREAK_COUNT] || mCounts[SOS_RESIDUAL_COUNT] || mCounts[SOS_TANGENCY_COUNT])

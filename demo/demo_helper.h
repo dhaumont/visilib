@@ -259,6 +259,7 @@ namespace visilibDemo
         float occluderScaling = 1;
         float globalScaling = 1;
         double tolerance = -1;
+        double edgeChainTolerance = -1;   /* VisibilityExactQueryConfiguration::edgeChainTolerance: -1 its default, 0 no chain of nearly collinear silhouette edges */
         double minimumApertureSize = 0.01;
         double confidenceValue = 0.99;
         VisibilityExactQueryConfiguration::SolverType solverType = VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER;

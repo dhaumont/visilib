@@ -87,6 +87,8 @@ namespace visilibDemo
         HelperBinaryStream::write(bytes, int32_t(c.precision));
         HelperBinaryStream::write(bytes, int32_t(c.normalization));
         HelperBinaryStream::write(bytes, c.tolerance);
+        if (c.edgeChainTolerance != -1.0)   // only when not the default: the bakes made before it stay valid
+            HelperBinaryStream::write(bytes, c.edgeChainTolerance);
         HelperBinaryStream::write(bytes, uint8_t(c.silhouetteOptimization));
         HelperBinaryStream::write(bytes, uint8_t(c.optimisedRepresentativeLine));
         HelperBinaryStream::write(bytes, int32_t(c.occluderOrdering));

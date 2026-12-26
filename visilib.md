@@ -190,10 +190,20 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
     come from a hash of the unit direction and of the point nearest the origin, in cells four times the largest
     difference the test accepts (`reset`); a key near a cell boundary probes the neighbour cell, and the direction is
     probed both ways, so no pair the test accepts is missed (`MathIncidenceTest` checks it on random lines);
+  - first, the **chains** (`silhouette_edge_chains.h`, `SilhouetteEdgeChains`, per silhouette): pieces following
+    each other through a shared vertex (named by its address in the mesh), all within δ of the line through the
+    chain's ends, are one segment for the table. δ = `edgeChainTolerance` · R, with R the largest norm of the piece
+    vertices. The default (−1) is 8 `FLT_EPSILON`, the rounding of the float vertices, in `DOUBLE` only; the other
+    precisions get no chain unless the tolerance is set. The test is against the line of the whole chain, not the last
+    piece, so a fine tessellation of a curve does not drift into one line; a fold back or a vertex where two pieces
+    could join stops the chain. Why: a straight side cut into pieces and rounded to float (SINGLE_TRIANGLE_04, the
+    split of large polygons) puts every piece on its own line, 1e-8 to 4e-7 apart, which the exact test (1e-11)
+    keeps apart: 24 pieces gave 16 to 19 lines instead of 3. Not exact: the inner vertices of a chain may be up to δ
+    off its hyperplane, while the faces the representative lines are tested against stay where they are;
   - within a silhouette, the pieces on one line with one orientation are **one edge**
     (`Silhouette::mergeCollinearEdges`); the other way, another edge (an edge is one side of one hyperplane, as
     `isOccluded` reads it);
-  - a line gets its hyperplane once, from the first piece that needs it (`getLineHyperplane`, `createLineHyperplane`:
+  - a line gets its hyperplane once, from its first segment (a chain: its ends), when a piece first needs it (`getLineHyperplane`, `createLineHyperplane`:
     `PluckerPolyhedron::addSplittingHyperplane`, input line on the grid, SoS perturbation). The diagonals of the
     outlines of the sequential solver go through the same table (`getSegmentHyperplane`, no input line). This
     replaced `PluckerPolyhedron::addHyperplane`, which scanned every hyperplane added before for a proportional one;
@@ -203,7 +213,8 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
     occluder ordering ranks an edge as its best ranked piece. The sequential solver walks the pieces, grouped by face
     (the three planes of a face in a row): a piece useless for a cell may have a collinear piece that is not, so a
     hyperplane is not skipped for having been used already in the pass;
-  - statistics: `SILHOUETTE_PIECE_COUNT`, `SILHOUETTE_MERGED_EDGE_COUNT`, `SILHOUETTE_LINE_COUNT`.
+  - statistics: `SILHOUETTE_PIECE_COUNT`, `SILHOUETTE_MERGED_EDGE_COUNT`, `SILHOUETTE_LINE_COUNT`,
+    `SILHOUETTE_CHAINED_PIECE_COUNT`.
   - measured (2026-12-23): `VisibilityTest` fails the same non-`LEDA_REAL` configurations as before. On the breakfast
     room (`bugs/scene__model_breakfast_room...sil0`, every 40th patch, 10840 sides), the trees are the same, one side
     that timed out at 30 s completes, and the time is 5% lower (the scan of `addHyperplane` gone). No silhouette

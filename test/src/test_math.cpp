@@ -22,6 +22,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <string>
 #include <iostream>
 #include <cmath>
+#include <algorithm>
+#include <limits>
+#include <random>
 
 /* The umbrella first, as every consumer of the library takes it: the headers of the
 space are caught in a circle of includes otherwise. */
@@ -45,6 +48,7 @@ space are caught in a circle of includes otherwise. */
 #include "plucker_polytope_builder.h"
 #include "plucker_polytope_splitter.h"
 #include "silhouette_line_table.h"
+#include "silhouette_edge_chains.h"
 
 #ifdef ENABLE_GMP
 #include "math_gmp_rational.h"
@@ -1130,6 +1134,104 @@ bool MathIncidenceTest(std::string&)
 		INCIDENCE_CHECK(allFound);
 		INCIDENCE_CHECK(allApart);
 		INCIDENCE_CHECK(table.getLineCount() == before + 4000);
+	}
+
+	{//SilhouetteEdgeChains: the pieces following each other on one line, within the distance, are one chain
+		typedef SilhouetteEdgeChains::Segment Segment;
+		std::vector<SilhouetteEdgeChains::Chain> chains;
+		// the segments of a polyline of points, each named by its index in the points
+		auto polyline = [](const std::vector<MathVector3d>& somePoints, const std::vector<std::pair<size_t, size_t>>& someEdges)
+		{
+			std::vector<Segment> segments;
+			for (const auto& e : someEdges)
+				segments.push_back(Segment{ &somePoints[e.first], &somePoints[e.second], somePoints[e.first], somePoints[e.second] });
+			return segments;
+		};
+		// every chain within the distance of its line, its segments along it as their orientation says
+		auto isConsistent = [](const std::vector<Segment>& someSegments, const std::vector<SilhouetteEdgeChains::Chain>& someChains, double aDelta)
+		{
+			for (const SilhouetteEdgeChains::Chain& chain : someChains)
+			{
+				const MathVector3d axis = chain.mEnd - chain.mStart;
+				for (size_t i = 0; i < chain.mSegments.size(); i++)
+				{
+					const Segment& s = someSegments[chain.mSegments[i]];
+					if ((s.mEnd - s.mStart).dot(axis) * chain.mOrientations[i] <= 0.0)
+						return false;
+					for (const MathVector3d& p : { s.mStart, s.mEnd })
+						if (MathVector3d::cross(p - chain.mStart, axis).getNorm() > aDelta * axis.getNorm() * (1.0 + 1e-9))
+							return false;
+				}
+			}
+			return true;
+		};
+
+		/* The boundary of a triangle of size 0.1 cut in 8 pieces per side, its points moved by the rounding of floats
+		(as SINGLE_TRIANGLE_04): the 24 pieces, in any order and either way, are its 3 sides. */
+		const double delta = 8.0 * double(std::numeric_limits<float>::epsilon()) * 0.1;
+		const MathVector3d corners[3] = { MathVector3d(0.0, 0.0866, -0.05), MathVector3d(0.0, 0.0, 0.1), MathVector3d(0.0, -0.0866, -0.05) };
+		std::mt19937 generator(11);
+		std::uniform_real_distribution<double> noise(-3e-9, 3e-9);
+		std::vector<MathVector3d> points;
+		for (int side = 0; side < 3; side++)
+			for (int i = 0; i < 8; i++)
+			{
+				const double t = i / 8.0;
+				const MathVector3d p = corners[side] * (1.0 - t) + corners[(side + 1) % 3] * t;
+				points.push_back(MathVector3d(double(float(p.x + noise(generator))), double(float(p.y + noise(generator))), double(float(p.z + noise(generator)))));
+			}
+		std::vector<std::pair<size_t, size_t>> edges;
+		for (size_t i = 0; i < 24; i++)
+			edges.push_back(i % 3 == 0 ? std::make_pair((i + 1) % 24, i) : std::make_pair(i, (i + 1) % 24));
+		std::shuffle(edges.begin(), edges.end(), generator);
+		std::vector<Segment> segments = polyline(points, edges);
+		SilhouetteEdgeChains::build(segments, delta, chains);
+		INCIDENCE_CHECK(chains.size() == 3);
+		INCIDENCE_CHECK(chains[0].mSegments.size() == 8 && chains[1].mSegments.size() == 8 && chains[2].mSegments.size() == 8);
+		INCIDENCE_CHECK(isConsistent(segments, chains, delta));
+		// no distance, no chain
+		SilhouetteEdgeChains::build(segments, 0.0, chains);
+		INCIDENCE_CHECK(chains.size() == 24);
+
+		/* A circle of 1000 pieces: each turns by far more than the distance, no chain. Of 100000 pieces: the chains
+		are short, every one within the distance of its line (no drift along the curve). */
+		for (size_t count : { size_t(1000), size_t(100000) })
+		{
+			std::vector<MathVector3d> circle;
+			edges.clear();
+			for (size_t i = 0; i < count; i++)
+			{
+				const double angle = 2.0 * M_PI * double(i) / double(count);
+				circle.push_back(MathVector3d(std::cos(angle), std::sin(angle), 0.0));
+				edges.push_back(std::make_pair(i, (i + 1) % count));
+			}
+			const double circleDelta = 8.0 * double(std::numeric_limits<float>::epsilon());
+			segments = polyline(circle, edges);
+			SilhouetteEdgeChains::build(segments, circleDelta, chains);
+			INCIDENCE_CHECK(isConsistent(segments, chains, circleDelta));
+			INCIDENCE_CHECK(count == 1000 ? chains.size() == count : chains.size() > count / 100);
+		}
+
+		// a kink of ten times the distance, a fold back, and a branch: no chain through them
+		const double d = 1e-6;
+		std::vector<MathVector3d> kink = { MathVector3d(0.0, 0.0, 0.0), MathVector3d(1.0, 0.0, 0.0), MathVector3d(2.0, 10.0 * d, 0.0) };
+		segments = polyline(kink, { { 0, 1 }, { 1, 2 } });
+		SilhouetteEdgeChains::build(segments, d, chains);
+		INCIDENCE_CHECK(chains.size() == 2);
+		std::vector<MathVector3d> fold = { MathVector3d(0.0, 0.0, 0.0), MathVector3d(1.0, 0.0, 0.0), MathVector3d(0.5, 0.0, 0.0) };
+		segments = polyline(fold, { { 0, 1 }, { 1, 2 } });
+		SilhouetteEdgeChains::build(segments, d, chains);
+		INCIDENCE_CHECK(chains.size() == 2);
+		std::vector<MathVector3d> branch = { MathVector3d(0.0, 0.0, 0.0), MathVector3d(1.0, 0.0, 0.0), MathVector3d(2.0, 0.0, 0.0), MathVector3d(2.0, 0.1 * d, 0.0) };
+		segments = polyline(branch, { { 0, 1 }, { 1, 2 }, { 1, 3 } });
+		SilhouetteEdgeChains::build(segments, d, chains);
+		INCIDENCE_CHECK(chains.size() == 3);
+		// within the distance, either way: one chain, the reversed piece against it
+		std::vector<MathVector3d> straight = { MathVector3d(0.0, 0.0, 0.0), MathVector3d(1.0, 0.1 * d, 0.0), MathVector3d(2.0, 0.0, 0.0), MathVector3d(3.0, -0.1 * d, 0.0) };
+		segments = polyline(straight, { { 1, 2 }, { 1, 0 }, { 2, 3 } });
+		SilhouetteEdgeChains::build(segments, d, chains);
+		INCIDENCE_CHECK(chains.size() == 1 && chains[0].mSegments.size() == 3);
+		INCIDENCE_CHECK(isConsistent(segments, chains, d));
 	}
 
 	{//PluckerPolyhedron::addSplittingHyperplane: a plain add of a boundary hyperplane

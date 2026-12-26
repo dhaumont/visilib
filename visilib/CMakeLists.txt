@@ -88,6 +88,7 @@ set(SilhouetteSrc
     silhouette_face_table.h
     silhouette_outline.h
     silhouette_line_table.h
+    silhouette_edge_chains.h
     silhouette_mesh_face.h
     )
 set(ConvexHullSrc

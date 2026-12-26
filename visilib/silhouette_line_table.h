@@ -48,6 +48,8 @@ namespace visilib
         struct Line
         {
             P mPlucker;                 /**< @brief The hyperplane of the first segment of the line, normalized: the orientation of the line*/
+            MathVector3d mStart;        /**< @brief The first segment of the line: its hyperplane is built from it, oriented as the line*/
+            MathVector3d mEnd;
             size_t mHyperPlaneIndex;    /**< @brief The hyperplane of the line in the polyhedron of the query, 0 until it is created*/
             int mHyperPlaneSign;        /**< @brief The orientation of that hyperplane relative to the line*/
             size_t mSegmentCount;       /**< @brief The number of segments found on the line*/
@@ -88,7 +90,7 @@ namespace visilib
             {
                 // a segment of no length has no line to share
                 anOrientation = 1;
-                return addLine(aPlucker);
+                return addLine(aPlucker, a, b);
             }
             direction = direction * (1.0 / length);
             const MathVector3d nearest = a - direction * a.dot(direction);
@@ -152,7 +154,7 @@ namespace visilib
                 cells[i] = static_cast<int64_t>(std::floor(coordinates[i]));
             }
             anOrientation = 1;
-            const size_t line = addLine(aPlucker);
+            const size_t line = addLine(aPlucker, a, b);
             mBuckets[getHash(cells)].push_back(line);
             return line;
         }
@@ -166,9 +168,9 @@ namespace visilib
         size_t getLineCount() const { return mLines.size(); }
 
     private:
-        size_t addLine(const P& aPlucker)
+        size_t addLine(const P& aPlucker, const MathVector3d& a, const MathVector3d& b)
         {
-            mLines.push_back(Line{ aPlucker, 0, 1, 1 });
+            mLines.push_back(Line{ aPlucker, a, b, 0, 1, 1 });
             return mLines.size() - 1;
         }
 

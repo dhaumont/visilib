@@ -625,6 +625,7 @@ void DemoConfiguration::resetSection(Section section)
         precisionType = d.precisionType;
         normalization = d.normalization;
         tolerance = d.tolerance;
+        edgeChainTolerance = d.edgeChainTolerance;
         globalScaling = d.globalScaling;
         silhouetteOptimisation = d.silhouetteOptimisation;
         faceBvhLeafSize = d.faceBvhLeafSize;
@@ -671,7 +672,7 @@ namespace
     const char* const cConfigKeys[] = {
         "mode", "vertexCount0", "vertexCount1", "silhouetteOptimisation", "faceBvhLeafSize",
         "normalizationType", "scaling0", "scaling1", "phi0", "eta0", "phi1", "eta1", "occluders", "globalScaling",
-        "precisionType", "solverType", "monteCarlo", "tolerance", "minimumApertureEnabled", "minimumApertureSize", "confidenceValue",
+        "precisionType", "solverType", "monteCarlo", "tolerance", "edgeChainTolerance", "minimumApertureEnabled", "minimumApertureSize", "confidenceValue",
         "expected", "occluderOrdering", "orderingRayCount", "measureSamples", "largeOccluders",
         "lightKind", "areaLightVertexCount", "pencilCoordinates",
         "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "occluderHeight",
@@ -951,6 +952,7 @@ std::string DemoConfiguration::jsonString() const
     root["precisionType"] = precisionType;
     root["normalizationType"] = int(normalization);
     root["tolerance"] = tolerance;
+    root["edgeChainTolerance"] = edgeChainTolerance;
     root["globalScaling"] = asJsonNumber(globalScaling);
     root["silhouetteOptimisation"] = silhouetteOptimisation;
     root["faceBvhLeafSize"] = faceBvhLeafSize;
@@ -1072,6 +1074,7 @@ std::string DemoConfiguration::caseFileName() const
     segment(precisionType != d.precisionType, "", DemoHelper::precisionTag(precisionType));
     segment(normalization != d.normalization, "n", std::to_string(int(normalization)));
     segment(tolerance != d.tolerance, "tol", fileNameTag(tolerance));
+    segment(edgeChainTolerance != d.edgeChainTolerance, "ect", fileNameTag(edgeChainTolerance));
     segment(globalScaling != d.globalScaling, "gs", fileNameTag(globalScaling));
     segment(silhouetteOptimisation != d.silhouetteOptimisation, "sil", "0");
     segment(faceBvhLeafSize != d.faceBvhLeafSize, "bvh", std::to_string(faceBvhLeafSize));
@@ -1239,6 +1242,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
     readNumber(root, "measureSamples", measureSamples);
     readBool(root, "largeOccluders", largeOccluders);
     readNumber(root, "tolerance", tolerance);
+    readNumber(root, "edgeChainTolerance", edgeChainTolerance);
     readNumber(root, "minimumApertureSize", minimumApertureSize);
     readNumber(root, "confidenceValue", confidenceValue);
     readString(root, "expected", expected);

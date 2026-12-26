@@ -47,7 +47,7 @@ namespace
     /* Every field of the configuration, as the trace names them. */
     const char* const cConfigurationFields[] = {
         "silhouetteOptimization", "normalization", "optimisedRepresentativeLine", "precision", "detectApertureOnly", "useEmbree",
-        "tolerance", "solverType", "minimumNormalizedApertureSize", "confidenceValue", "displaySplitOccurence", "silent", "directionalLight",
+        "tolerance", "edgeChainTolerance", "solverType", "minimumNormalizedApertureSize", "confidenceValue", "displaySplitOccurence", "silent", "directionalLight",
         "lightType", "effectiveLightType", "maximumRecursionDepth", "postProcessing", "postProcessingFlags",
         "computeShadowDiscontinuities", "enlargedReceiver", "clipOccludersToSources", "computeVisibilityMeasure",
         "visibilityMeasureSamples", "integerPredicates", "simulationOfSimplicity", "occluderOrdering", "orderingSeed",

@@ -25,6 +25,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <unordered_set>
 #include <random>
 #include <cmath>
+#include <limits>
 #include "geometry_convex_polygon.h"
 #include "silhouette_mesh_face.h"
 #include "geometry_occluder_set.h"
@@ -43,6 +44,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "visibility_sequential_solver.h"
 #include "silhouette_container.h"
 #include "silhouette_line_table.h"
+#include "silhouette_edge_chains.h"
 #include "silhouette_processor.h"
 #include "visilib.h"
 #include "visilib_core.h"
@@ -273,8 +275,13 @@ namespace visilib
 
         /**@brief The simplification of the silhouettes, once they are extracted: every piece of every silhouette edge is
         given its line in the line table of the query (see SilhouetteLineTable), shared with the other pieces on the
-        same 3D line, whatever their occluder.*/
+        same 3D line, whatever their occluder; the pieces of a chain of nearly collinear pieces (see
+        SilhouetteEdgeChains, getEdgeChainDistance) share the line through the ends of the chain.*/
         void simplifySilhouettes();
+
+        /**@brief The largest distance of the inner vertices of a chain of silhouette pieces to its line, for vertices of
+        norm up to aRadius (see VisibilityExactQueryConfiguration::edgeChainTolerance); 0 for no chain.*/
+        double getEdgeChainDistance(double aRadius) const;
 
         /**@brief The hyperplane of the line of aPiece in aPolyhedron, created from aPiece when the line has none: with
         its input line when its ends are on the grid, and its symbolic perturbation. aSign is the orientation of aPiece
@@ -288,7 +295,7 @@ namespace visilib
 
         /**@brief The hyperplane of the line aLine of the table, created from the segment from a to b (aSign times the
         line) when the line has none; with its input line when anInputLine and its ends are on the grid.*/
-        size_t createLineHyperplane(size_t aLine, const MathVector3d& a, const MathVector3d& b, int aSign, bool anInputLine, PluckerPolyhedron<P>* aPolyhedron);
+        size_t createLineHyperplane(size_t aLine, bool anInputLine, PluckerPolyhedron<P>* aPolyhedron);
 
         /**@brief The clip of the occluders to the planes of the query polygons (see VisibilityExactQueryConfiguration::clipOccludersToSources),
         in the faces the query sees of the occluder aGeometryId (mFaceTables): a face behind a plane, or on it, is left
@@ -1706,14 +1713,36 @@ namespace visilib
             }
         }
         mLineTable.reset(radius, MathArithmetic<S>::to_double(mTolerance));
+        const double chainDistance = getEdgeChainDistance(radius);
+        size_t chainedCount = 0;
+        std::vector<SilhouetteEdgeChains::Segment> segments;
+        std::vector<SilhouetteEdgeChains::Chain> chains;
         for (Silhouette* s : silhouettes)
         {
-            for (SilhouetteMeshEdge& piece : s->getMeshEdges())
+            // the chains of the pieces of the silhouette, their vertices named by their address in the mesh
+            std::vector<SilhouetteMeshEdge>& pieces = s->getMeshEdges();
+            segments.clear();
+            for (const SilhouetteMeshEdge& piece : pieces)
             {
-                MathVector3d a, b;
-                getEnds(piece, a, b);
-                const P plucker = mNormalization.normalizeHyperplane(MathGeometry::createEdgeFromPoints<P>(a, b));
-                piece.mLine = mLineTable.findOrAdd(a, b, plucker, mTolerance, piece.mLineSign);
+                const MathVector2i ends = piece.mFace->getEdge(piece.mEdgeIndex);
+                const MathVector3f& a = piece.mFace->getVertex(ends.x);
+                const MathVector3f& b = piece.mFace->getVertex(ends.y);
+                segments.push_back(SilhouetteEdgeChains::Segment{ &a, &b, convert<MathVector3d>(a), convert<MathVector3d>(b) });
+            }
+            SilhouetteEdgeChains::build(segments, chainDistance, chains);
+            // a chain is one segment from its start to its end in the line table
+            for (const SilhouetteEdgeChains::Chain& chain : chains)
+            {
+                int orientation = 1;
+                const P plucker = mNormalization.normalizeHyperplane(MathGeometry::createEdgeFromPoints<P>(chain.mStart, chain.mEnd));
+                const size_t line = mLineTable.findOrAdd(chain.mStart, chain.mEnd, plucker, mTolerance, orientation);
+                for (size_t i = 0; i < chain.mSegments.size(); i++)
+                {
+                    SilhouetteMeshEdge& piece = pieces[chain.mSegments[i]];
+                    piece.mLine = line;
+                    piece.mLineSign = orientation * chain.mOrientations[i];
+                }
+                chainedCount += chain.mSegments.size() - 1;
             }
         }
         // within a silhouette, the pieces on one line the same way are one candidate of the CSG
@@ -1728,16 +1757,30 @@ namespace visilib
         getStatistic()->add(SILHOUETTE_PIECE_COUNT, pieceCount);
         getStatistic()->add(SILHOUETTE_MERGED_EDGE_COUNT, edgeCount);
         getStatistic()->add(SILHOUETTE_LINE_COUNT, mLineTable.getLineCount());
+        getStatistic()->add(SILHOUETTE_CHAINED_PIECE_COUNT, chainedCount);
     }
 
     template<class P, class S>
-    size_t VisibilityExactQuery_<P, S>::createLineHyperplane(size_t aLine, const MathVector3d& a, const MathVector3d& b, int aSign,
-                                                             bool anInputLine, PluckerPolyhedron<P>* aPolyhedron)
+    double VisibilityExactQuery_<P, S>::getEdgeChainDistance(double aRadius) const
+    {
+        double tolerance = mConfiguration.edgeChainTolerance;
+        if (tolerance < 0.0)
+        {
+            // the rounding of the float vertices, in double only: the other precisions keep the input exact
+            tolerance = mConfiguration.precision == VisibilityExactQueryConfiguration::DOUBLE ? 8.0 * double(std::numeric_limits<float>::epsilon()) : 0.0;
+        }
+        return tolerance * aRadius;
+    }
+
+    template<class P, class S>
+    size_t VisibilityExactQuery_<P, S>::createLineHyperplane(size_t aLine, bool anInputLine, PluckerPolyhedron<P>* aPolyhedron)
     {
         typename SilhouetteLineTable<P, S>::Line& line = mLineTable.getLine(aLine);
         if (line.mHyperPlaneIndex == 0)
         {
-            // created from the segment that asks for it first, oriented as it is
+            // created from the first segment of the line (a chain: through its ends), oriented as the line
+            const MathVector3d a = line.mStart;
+            const MathVector3d b = line.mEnd;
             const P hyperplane = mNormalization.normalizeHyperplane(MathGeometry::createEdgeFromPoints<P>(a, b));
             const size_t index = aPolyhedron->addSplittingHyperplane(hyperplane, mNormalization.isUnitNorm(), mTolerance);
             const MathIntegerGrid& grid = getGrid();
@@ -1754,7 +1797,7 @@ namespace visilib
                 }
             }
             line.mHyperPlaneIndex = index;
-            line.mHyperPlaneSign = aSign;
+            line.mHyperPlaneSign = 1;
         }
         return line.mHyperPlaneIndex;
     }
@@ -1762,10 +1805,7 @@ namespace visilib
     template<class P, class S>
     size_t VisibilityExactQuery_<P, S>::getLineHyperplane(const SilhouetteMeshEdge& aPiece, PluckerPolyhedron<P>* aPolyhedron, int& aSign)
     {
-        const MathVector2i ends = aPiece.mFace->getEdge(aPiece.mEdgeIndex);
-        const MathVector3d a = convert<MathVector3d>(aPiece.mFace->getVertex(ends.x));
-        const MathVector3d b = convert<MathVector3d>(aPiece.mFace->getVertex(ends.y));
-        const size_t index = createLineHyperplane(aPiece.mLine, a, b, aPiece.mLineSign, true, aPolyhedron);
+        const size_t index = createLineHyperplane(aPiece.mLine, true, aPolyhedron);
         // the piece is mLineSign times the line, the hyperplane mHyperPlaneSign times the line
         aSign = aPiece.mLineSign * mLineTable.getLine(aPiece.mLine).mHyperPlaneSign;
         return index;
@@ -1777,7 +1817,7 @@ namespace visilib
         int orientation = 1;
         const P plucker = mNormalization.normalizeHyperplane(MathGeometry::createEdgeFromPoints<P>(a, b));
         const size_t line = mLineTable.findOrAdd(a, b, plucker, mTolerance, orientation);
-        const size_t index = createLineHyperplane(line, a, b, orientation, false, aPolyhedron);
+        const size_t index = createLineHyperplane(line, false, aPolyhedron);
         aSign = orientation * mLineTable.getLine(line).mHyperPlaneSign;
         return index;
     }

@@ -120,6 +120,7 @@ namespace visilib
                 << ",\"detectApertureOnly\":" << writeBool(c.detectApertureOnly)
                 << ",\"useEmbree\":" << writeBool(c.useEmbree)
                 << ",\"tolerance\":" << writeDouble(c.tolerance)
+                << ",\"edgeChainTolerance\":" << writeDouble(c.edgeChainTolerance)
                 << ",\"solverType\":" << quote(getName(c.solverType))
                 << ",\"minimumNormalizedApertureSize\":" << writeDouble(c.minimumNormalizedApertureSize)
                 << ",\"confidenceValue\":" << writeDouble(c.confidenceValue)

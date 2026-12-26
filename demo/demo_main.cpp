@@ -441,6 +441,7 @@ namespace visilibDemo
             config.largeOccluders = mDemoConfiguration.largeOccluders;
             config.detectApertureOnly = mDemoConfiguration.isDetectApertureOnly();
             config.tolerance = mDemoConfiguration.tolerance;
+            config.edgeChainTolerance = mDemoConfiguration.edgeChainTolerance;
             config.confidenceValue = mDemoConfiguration.confidenceValue;
             config.enlargedReceiver = mDemoConfiguration.isReceiverEnlarged();
             config.minimumNormalizedApertureSize = mDemoConfiguration.getNormalizedMinimumApertureSize();
@@ -3010,6 +3011,15 @@ namespace visilibDemo
                 forceDisplay = true;
             }
             forceDisplay |= ImGui::InputDouble("Tolerance (-1: default)", &c.tolerance, 0.0, 0.0, "%g", ImGuiInputTextFlags_EnterReturnsTrue);
+            if (ImGui::InputDouble("Edge chain tolerance (-1: default, 0: off)", &c.edgeChainTolerance, 0.0, 0.0, "%g", ImGuiInputTextFlags_EnterReturnsTrue))
+            {
+                c.edgeChainTolerance = c.edgeChainTolerance < 0.0 ? -1.0 : c.edgeChainTolerance;
+                forceDisplay = true;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("The silhouette edges following each other through a vertex, all within this tolerance times the scene radius\n"
+                    "of one line, share the hyperplane through the ends of the chain. -1: 8 float epsilons in DOUBLE, none in the other\n"
+                    "precisions. Not exact: the inner vertices of a chain may be that far off its line.");
 
             ImGui::Text("Global scale %i%%", (int)round(c.globalScaling * 100.0f)); ImGui::SameLine();
             if (ImGui::Button("-"))
