@@ -185,9 +185,20 @@ namespace visilibDemo
             return false;
         }
 
-        // the region mode with the query of the case
+        /* The mode of the query of the case: the region mode asks the aperture finder for an early answer, with an area
+        light; the other queries (the shadow mode, the scene bake) open in the shadow mode. Both modes replay a case. */
+        const VisibilityExactQueryConfiguration& q = *configuration;
+        typedef VisibilityExactQueryConfiguration C;
+        const bool region = q.detectApertureOnly && q.solverType == C::EXACT_APERTURE_FINDER && q.lightType == VisibilityLightType::AREA;
         DemoConfiguration& c = aConfiguration;
-        c.mode = DemoConfiguration::REGION_VISIBILITY;
+        c.mode = region ? DemoConfiguration::REGION_VISIBILITY : DemoConfiguration::SHADOW_DISCONTINUITY;
+        // the light and the shadow settings the query had (the receiver is not enlarged again: see makeQueryConfiguration)
+        c.lightKind = q.lightType;
+        c.pencilCoordinates = q.lightType == VisibilityLightType::POINT || c.pencilCoordinates;
+        c.areaLightVertexCount = std::max<size_t>(2, polygon0.size() / 3);
+        c.enlargedReceiver = false;
+        c.shadowArcs = (q.postProcessing & C::SHADOW_DISCONTINUITIES) != 0 || q.computeShadowDiscontinuities;
+        c.formFactor = (q.postProcessing & C::FORM_FACTOR) != 0 || q.computeVisibilityMeasure;
         c.polygon0 = polygon0;
         c.polygon1 = polygon1;
         c.vertexCount0 = polygon0.size() / 3;
@@ -199,7 +210,6 @@ namespace visilibDemo
         c.globalScaling = 1.0f;
         c.hasViewMatrix = false;
         // the settings put back on top of the configuration (applySettings), as the case had them
-        const VisibilityExactQueryConfiguration& q = *configuration;
         c.precisionType = q.precision;
         c.silhouetteOptimisation = q.silhouetteOptimization;
         c.normalization = q.normalization;

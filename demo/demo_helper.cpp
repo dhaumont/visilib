@@ -210,18 +210,26 @@ void DemoHelper::transformOccluders(HelperTriangleMeshContainer* container, cons
     HelperSyntheticMeshBuilder::rotate(container, configuration.occluderRotationX, configuration.occluderRotationY, configuration.occluderRotationZ);
 }
 
-HelperTriangleMeshContainer* DemoHelper::createRegionScene(const DemoConfiguration& configuration)
+namespace
 {
-    if (!configuration.occluderFile.empty())
+    /* The occluders of a monster case, read as they stand: not brought to the unit box, not scaled, turned nor lifted,
+    so that the faces are those the query had (both layouts, see DemoMonsterCase). */
+    HelperTriangleMeshContainer* loadOccluderFile(const DemoConfiguration& configuration)
     {
-        /* The occluders of a monster case, read as they stand: not brought to the unit box, not scaled nor turned, so
-        that the faces are those the query had. */
         DemoOccludersScene scene;
         scene.filename = configuration.occluderFile;
         scene.stem = std::filesystem::path(configuration.occluderFile).stem().string();
         scene.format = DemoOccludersScene::OBJ;
         scene.fitToUnitBox = false;
-        return loadOccluders(scene, 1.0f);
+        return DemoHelper::loadOccluders(scene, 1.0f);
+    }
+}
+
+HelperTriangleMeshContainer* DemoHelper::createRegionScene(const DemoConfiguration& configuration)
+{
+    if (!configuration.occluderFile.empty())
+    {
+        return loadOccluderFile(configuration);
     }
     HelperTriangleMeshContainer* container = loadOccluders(configuration.occluders, configuration.globalScaling);
     if (container != nullptr)
@@ -278,6 +286,14 @@ MathMatrix4f DemoHelper::computeOccluderPreview(const DemoConfiguration& aCommit
 
 HelperTriangleMeshContainer* DemoHelper::createLightingScene(const DemoConfiguration& configuration, float* aLift)
 {
+    if (!configuration.occluderFile.empty())
+    {
+        if (aLift != nullptr)
+        {
+            *aLift = 0.0f;
+        }
+        return loadOccluderFile(configuration);
+    }
     HelperTriangleMeshContainer* container = loadOccluders(configuration.occluders, configuration.globalScaling);
     if (container == nullptr)
     {

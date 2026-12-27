@@ -436,6 +436,8 @@ namespace visilibDemo
             {
                 VisibilityExactQueryConfiguration config(*mDemoConfiguration.replayConfiguration);
                 DemoMonsterCase::applySettings(mDemoConfiguration, config);
+                // the receiver of the case is the one its query had, enlarged already when it was: not again
+                config.enlargedReceiver = false;
                 return config;
             }
             VisibilityExactQueryConfiguration config;
@@ -1528,8 +1530,8 @@ namespace visilibDemo
         /* The query polygons of the current settings, in the layout of the mode. */
         void generateQueryPolygons()
         {
-            // a monster case: its polygons as its query had them
-            if (mDemoConfiguration.hasExplicitPolygons() && !mDemoConfiguration.isLightingLayout())
+            // a monster case: its polygons as its query had them (the region and the shadow modes, see DemoMonsterCase)
+            if (mDemoConfiguration.hasExplicitPolygons() && !mDemoConfiguration.isSceneRendering())
             {
                 v0 = mDemoConfiguration.polygon0;
                 v1 = mDemoConfiguration.polygon1;

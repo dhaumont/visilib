@@ -29,9 +29,12 @@ namespace visilibDemo
     using visilib::VisibilityExactQueryConfiguration;
 
     /* A monster case written by the library (see HelperMonsterCase), opened in the demo to watch and run again its
-    query: the region mode with the two polygons of the query (DemoConfiguration::polygon0, polygon1), the OBJ of its
-    occluders read as it stands (occluderFile), and its configuration as the base of the queries
-    (replayConfiguration).
+    query: the two polygons of the query (DemoConfiguration::polygon0, polygon1), the OBJ of its occluders read as it
+    stands (occluderFile), and its configuration as the base of the queries (replayConfiguration). It opens in the
+    region mode when its query was one of the region mode (the aperture finder with an early stop, an area light), in
+    the shadow mode otherwise (the shadow queries, those of the scene bake), with the light, the arcs and the form
+    factor it had; both modes replay it, the receiver as the query had it (not enlarged again). The region mode
+    answers with the aperture finder, whatever the case asked.
 
     The settings of the interface that the case is read into, and put back on top of its configuration by
     applySettings: the arithmetic, the silhouette optimisation, the normalization, the tolerances, the occluder

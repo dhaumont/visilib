@@ -787,9 +787,11 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
     (`collectInShaft`) plus their edge neighbours. The neighbours keep each shaft edge's silhouette status, since a
     missing one would make it a border edge.
   - The demo: Advanced → Monster cases sets the limits (folder default `test/test_cases/monster/`), and the bake
-    counts the cases written. "Open case" reads a monster case (`DemoMonsterCase`) into the region mode, with its
-    polygons (`polygon0`, `polygon1`), its OBJ as it stands (`occluderFile`), and its configuration as the base of
-    the queries (`replayConfiguration`). Only the arithmetic, silhouettes, normalization, tolerances, ordering,
+    counts the cases written. "Open case" reads a monster case (`DemoMonsterCase`) with its polygons (`polygon0`,
+    `polygon1`), its OBJ as it stands (`occluderFile`, in both layouts, no lift), and its configuration as the base
+    of the queries (`replayConfiguration`). A region-mode query (aperture finder, early stop, area light) opens in
+    the region mode; any other in the shadow mode, with its light, arcs and form factor, and the receiver is not
+    enlarged again. Both modes replay it; the region mode answers with the aperture finder. Only the arithmetic, silhouettes, normalization, tolerances, ordering,
     confidence, embree, silent and the limits come from the interface.
   - `MonsterCaseTest`: the replay of a cubes_and_grid case (296 of 8092 faces) gives the whole scene's verdict and
     form factor. Breakfast-room patch 56560:0 with a 2 s limit: 5888 of 269764 faces; the replay gives the same answer

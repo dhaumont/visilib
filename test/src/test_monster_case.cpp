@@ -111,6 +111,11 @@ namespace
         }
         MONSTER_CHECK(replay.replayConfiguration != nullptr && replay.polygon0 == v0 && replay.polygon1 == v1);
         MONSTER_CHECK(replay.replayConfiguration->solverType == config.solverType && !replay.replayConfiguration->detectApertureOnly);
+        // not a query of the region mode: it opens in the shadow mode, whose layout reads the same faces, not lifted
+        MONSTER_CHECK(replay.mode == DemoConfiguration::SHADOW_DISCONTINUITY && replay.hasExplicitPolygons());
+        float lift = -1.0f;
+        std::unique_ptr<HelperTriangleMeshContainer> lighting(DemoHelper::createLightingScene(replay, &lift));
+        MONSTER_CHECK(lighting != nullptr && countFaces(lighting.get()) == faces && lift == 0.0f);
         std::unique_ptr<HelperTriangleMeshContainer> shaft(DemoHelper::createRegionScene(replay));
         MONSTER_CHECK(shaft != nullptr && countFaces(shaft.get()) == faces);
         std::unique_ptr<GeometryOccluderSet> shaftOccluders(DemoHelper::createOccluderSet(shaft.get()));

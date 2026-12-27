@@ -292,7 +292,8 @@ namespace visilibDemo
         int monsterCaseDepth = 0;
         std::string getMonsterCaseFolder() const;
         /* A monster case opened (see DemoMonsterCase): the two polygons as the query had them, given instead of the
-        generated ones (generateQueryPolygons), and the OBJ of its occluders, read as it stands (createRegionScene).
+        generated ones in the region and the shadow modes (generateQueryPolygons), and the OBJ of its occluders, read
+        as it stands in both layouts (createRegionScene, createLightingScene).
         Saved with the case (polygon0, polygon1, occluderFile); empty: none. */
         std::vector<float> polygon0;
         std::vector<float> polygon1;
