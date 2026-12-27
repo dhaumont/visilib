@@ -52,7 +52,8 @@ namespace
         "computeShadowDiscontinuities", "enlargedReceiver", "clipOccludersToSources", "computeVisibilityMeasure",
         "visibilityMeasureSamples", "integerPredicates", "simulationOfSimplicity", "occluderOrdering", "orderingSeed",
         "orderingRayCount", "customOccluderOrdering", "largeOccluders", "rejectUselessEdges", "exactMinimumAperture",
-        "largeOccluderMinimumHidden", "largeOccluderMaximumCount", "splitTree", "shadowMonitor", "trace", "traceFile" };
+        "largeOccluderMinimumHidden", "largeOccluderMaximumCount", "splitTree", "shadowMonitor", "trace", "traceFile",
+        "monsterCaseFolder", "monsterCaseSeconds", "monsterCaseDepth" };
 
     /* The records of a trace, each line parsed; false when a line is not a JSON object. */
     bool readTrace(const std::string& aPath, std::vector<nlohmann::json>& someRecords, std::string& aReason)

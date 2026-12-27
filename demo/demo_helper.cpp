@@ -212,6 +212,17 @@ void DemoHelper::transformOccluders(HelperTriangleMeshContainer* container, cons
 
 HelperTriangleMeshContainer* DemoHelper::createRegionScene(const DemoConfiguration& configuration)
 {
+    if (!configuration.occluderFile.empty())
+    {
+        /* The occluders of a monster case, read as they stand: not brought to the unit box, not scaled nor turned, so
+        that the faces are those the query had. */
+        DemoOccludersScene scene;
+        scene.filename = configuration.occluderFile;
+        scene.stem = std::filesystem::path(configuration.occluderFile).stem().string();
+        scene.format = DemoOccludersScene::OBJ;
+        scene.fitToUnitBox = false;
+        return loadOccluders(scene, 1.0f);
+    }
     HelperTriangleMeshContainer* container = loadOccluders(configuration.occluders, configuration.globalScaling);
     if (container != nullptr)
     {
@@ -635,6 +646,9 @@ void DemoConfiguration::resetSection(Section section)
 #endif
         trace = d.trace;
         silent = d.silent;
+        monsterCaseFolder = d.monsterCaseFolder;
+        monsterCaseSeconds = d.monsterCaseSeconds;
+        monsterCaseDepth = d.monsterCaseDepth;
         break;
     }
 }
@@ -678,6 +692,7 @@ namespace
         "sourceTheta", "sourcePhi", "sourceRadius", "receiverRotation", "occluderHeight",
         "occluderRotationX", "occluderRotationY", "occluderRotationZ", "occluderScaling",
         "enlargedReceiver", "shadowArcs", "formFactor", "sceneRendering", "view", "trace", "silent",
+        "monsterCaseFolder", "monsterCaseSeconds", "monsterCaseDepth", "polygon0", "polygon1", "occluderFile",
         /* The keys of the case files of before the two modes, still in the test case folder until the tests are
         refactored: "scaling" and "normalization" are read, the others are known and ignored. */
         "scaling", "normalization", "phi", "eta", "detectApertureOnly", "directionalLight", "lightType", "lightingLayout",
@@ -735,6 +750,29 @@ namespace
     {
         if (root.contains(key) && root[key].is_string()) value = root[key].get<std::string>();
         else warnUnexpectedType(root, key);
+    }
+
+    /* An array of numbers, the coordinates of a polygon; a key absent leaves the values as they are. */
+    void readFloats(const nlohmann::json& root, const char* key, std::vector<float>& values)
+    {
+        if (!root.contains(key))
+            return;
+        if (!root[key].is_array())
+        {
+            warnUnexpectedType(root, key);
+            return;
+        }
+        std::vector<float> read;
+        for (const nlohmann::json& value : root[key])
+        {
+            if (!value.is_number())
+            {
+                warnUnexpectedType(root, key);
+                return;
+            }
+            read.push_back(value.get<float>());
+        }
+        values = read;
     }
 
     /* Numbers are read through double so that a hand edited file cannot overflow the
@@ -974,6 +1012,21 @@ std::string DemoConfiguration::jsonString() const
 #endif
     root["trace"] = trace;
     root["silent"] = silent;
+    root["monsterCaseFolder"] = monsterCaseFolder;
+    root["monsterCaseSeconds"] = monsterCaseSeconds;
+    root["monsterCaseDepth"] = monsterCaseDepth;
+    // a monster case: its polygons and its occluders (see DemoMonsterCase)
+    if (hasExplicitPolygons())
+    {
+        nlohmann::json polygons[2];
+        for (int i = 0; i < 2; i++)
+            for (float x : (i == 0 ? polygon0 : polygon1))
+                polygons[i].push_back(asJsonNumber(x));
+        root["polygon0"] = polygons[0];
+        root["polygon1"] = polygons[1];
+    }
+    if (!occluderFile.empty())
+        root["occluderFile"] = occluderFile;
 
     /* Only written when set: a file exported straight from the interface carries no
     expectation, and its absence must not show up as an empty key. */
@@ -1381,6 +1434,14 @@ mode, it opens in ortho. */
 #endif
     readBool(root, "trace", trace);
     readBool(root, "silent", silent);
+    readString(root, "monsterCaseFolder", monsterCaseFolder);
+    readNumber(root, "monsterCaseSeconds", monsterCaseSeconds);
+    readNumber(root, "monsterCaseDepth", monsterCaseDepth);
+    // a file without a monster case leaves the one opened before
+    clearMonsterCase();
+    readFloats(root, "polygon0", polygon0);
+    readFloats(root, "polygon1", polygon1);
+    readString(root, "occluderFile", occluderFile);
 
     /* Unknown keys are reported and skipped rather than rejected: a file written by a
     newer build must still load in an older one, and vice versa. */
@@ -1521,6 +1582,11 @@ std::string DemoHelper::dataFolder()
 #else
     return "demo/data";
 #endif
+}
+
+std::string DemoConfiguration::getMonsterCaseFolder() const
+{
+    return monsterCaseFolder.empty() ? (std::filesystem::path(DemoHelper::testCaseFolder()) / "monster").string() : monsterCaseFolder;
 }
 
 std::string DemoHelper::traceFolder()

@@ -112,6 +112,7 @@ const TestDefinition cTests[] =
     { "SceneBakeTest", &SceneBakeTest },
     { "ImageFileTest", &ImageFileTest },
     { "TraceLogTest", &TraceLogTest },
+    { "MonsterCaseTest", &MonsterCaseTest },
     { "GltfReaderTest", &GltfReaderTest },
     { "HelperTriangleMeshTest", &HelperTriangleMeshTest },
     { "DemoCameraTest", &DemoCameraTest }

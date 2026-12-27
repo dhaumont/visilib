@@ -33,6 +33,7 @@ set(Tests
     ./src/test_assets.cpp
     ./src/test_image_file.cpp
     ./src/test_trace_log.cpp
+    ./src/test_monster_case.cpp
     ./src/test_gltf_reader.cpp
     ./src/test_helper_mesh.cpp
     ./src/test_camera.cpp
@@ -44,6 +45,7 @@ set(Tests
     ../demo/demo_scene_receivers.cpp
     ../demo/demo_bake_file.cpp
     ../demo/demo_scene_baker.cpp
+    ../demo/demo_monster_case.cpp
 )
 
 include_directories( ../visilib/ )

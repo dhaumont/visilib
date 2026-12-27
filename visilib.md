@@ -778,6 +778,22 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   `PluckerPolytope::checkValidity` runs the complete test `isValid` on the initial cell, on each cell the aperture finder
   visits and on each cell the sequential solver keeps after a split. The first invalid one is described on the error
   output and the program aborts. Off by default (unset, empty or 0), in debug too; read once per process.
+- **Monster cases** (2026-12-27, `plans/plan_monster_cases.md`): a query that runs longer than
+  `monsterCaseSeconds`, or splits a cell more than `monsterCaseDepth` times (`getSplitPlanes().size()` of a child,
+  checked in `onCellSplit`), writes a case to `monsterCaseFolder` and stops, incomplete
+  (`VisibilityQueryResult::getMonsterCasePath`). All off by default; the time is checked in `isTimedOut`.
+  - The case (`HelperMonsterCase`): a JSON with the two polygons as given, every configuration field
+    (`HelperTraceLog::writeConfiguration`, the enumerations by name), and an OBJ of the faces of the shaft
+    (`collectInShaft`) plus their edge neighbours. The neighbours keep each shaft edge's silhouette status, since a
+    missing one would make it a border edge.
+  - The demo: Advanced → Monster cases sets the limits (folder default `test/test_cases/monster/`), and the bake
+    counts the cases written. "Open case" reads a monster case (`DemoMonsterCase`) into the region mode, with its
+    polygons (`polygon0`, `polygon1`), its OBJ as it stands (`occluderFile`), and its configuration as the base of
+    the queries (`replayConfiguration`). Only the arithmetic, silhouettes, normalization, tolerances, ordering,
+    confidence, embree, silent and the limits come from the interface.
+  - `MonsterCaseTest`: the replay of a cubes_and_grid case (296 of 8092 faces) gives the whole scene's verdict and
+    form factor. Breakfast-room patch 56560:0 with a 2 s limit: 5888 of 269764 faces; the replay gives the same answer
+    in the same time (about 30 s under load).
 - **Temporary instrumentation** guarded by an environment variable (`if (getenv("DBG...")) fprintf(stderr, ...)`),
   every line tagged with a marker comment, then removed by `git checkout` of the file once the cause is known.
 - **Follow one line**: pick a line known to be free (a ray cast with clearance against the boxes, in Python), then

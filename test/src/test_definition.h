@@ -73,6 +73,7 @@ bool CreateAssets(std::string&);
 bool AntipenumbraScenes(std::string&);
 bool ImageFileTest(std::string&);
 bool TraceLogTest(std::string&);
+bool MonsterCaseTest(std::string&);
 bool GltfReaderTest(std::string&);
 bool HelperTriangleMeshTest(std::string&);
 bool DemoCameraTest(std::string&);

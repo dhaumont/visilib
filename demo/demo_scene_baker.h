@@ -173,6 +173,10 @@ namespace visilibDemo
         /* The receivers of the bake that runs (or ran last) found in the view frustum, of those to bake. */
         size_t getInsideCount() const { return mInsideCount; }
 
+        /* The monster cases the queries of the bake that runs (or ran last) wrote (see
+        VisibilityExactQueryConfiguration::monsterCaseFolder): each stopped its query, whose side is then timed out or failed. */
+        size_t getMonsterCaseCount() const { return mMonsterCaseCount; }
+
         /* What went wrong (the bake file could not be written), empty otherwise. */
         std::string getError() const;
 
@@ -202,6 +206,7 @@ namespace visilibDemo
         std::atomic<bool> mStop{ false };
         std::atomic<size_t> mThreadCount{ 0 };
         std::atomic<size_t> mInsideCount{ 0 };
+        std::atomic<size_t> mMonsterCaseCount{ 0 };
         mutable std::mutex mMutex;                                   /* guards the three below */
         std::vector<std::shared_ptr<visilib::VisibilityQueryResult>> mCurrent;   /* per worker: its query in progress, or null */
         std::vector<size_t> mCurrentPatches;                         /* per worker: the patch of that query */

@@ -21,6 +21,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <array>
+#include <memory>
+#include <string>
 #include <vector>
 #include "visilib.h"
 #include "demo_camera.h"
@@ -281,6 +283,32 @@ namespace visilibDemo
         /* The library prints nothing to the console (VisibilityExactQueryConfiguration::silent): no split counts, notes or
         statistics from the queries, the bake's many workers included. On by default. */
         bool silent = true;
+        /* Debug, monster cases (VisibilityExactQueryConfiguration::monsterCaseFolder): a query that runs longer than
+        monsterCaseSeconds, or splits a cell deeper than monsterCaseDepth, writes its case (polygons, settings, the
+        occluder faces of its shaft) to monsterCaseFolder, and stops. 0: no limit; an empty folder is the monster folder
+        of the test cases (getMonsterCaseFolder). */
+        std::string monsterCaseFolder;
+        double monsterCaseSeconds = 0.0;
+        int monsterCaseDepth = 0;
+        std::string getMonsterCaseFolder() const;
+        /* A monster case opened (see DemoMonsterCase): the two polygons as the query had them, given instead of the
+        generated ones (generateQueryPolygons), and the OBJ of its occluders, read as it stands (createRegionScene).
+        Saved with the case (polygon0, polygon1, occluderFile); empty: none. */
+        std::vector<float> polygon0;
+        std::vector<float> polygon1;
+        std::string occluderFile;
+        /* The configuration of the query of the monster case: the query starts from it, the settings of the interface
+        on top (makeQueryConfiguration), so that the flags without a setting stay as they were. Not saved; null: none. */
+        std::shared_ptr<const visilib::VisibilityExactQueryConfiguration> replayConfiguration;
+        bool hasExplicitPolygons() const { return polygon0.size() >= 3 && polygon1.size() >= 3; }
+        /* Leave the monster case: the generated polygons and the occluders of the Occluders section again. */
+        void clearMonsterCase()
+        {
+            polygon0.clear();
+            polygon1.clear();
+            occluderFile.clear();
+            replayConfiguration = nullptr;
+        }
         /* What the mode and the settings make of the query. */
         bool isLightingLayout() const { return mode == SHADOW_DISCONTINUITY || isSceneRendering(); }
         /* The modes that show the whole scene, through a bake or without: the scene rendering and the ambient occlusion. */

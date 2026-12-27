@@ -208,6 +208,8 @@ namespace visilib
             postProcessing = NO_POST_PROCESSING;
             trace = false;
             silent = false;
+            monsterCaseSeconds = 0.0;
+            monsterCaseDepth = 0;
         }
 
         /* A field added to the configuration is copied here, and written in the trace (HelperTraceLog::writeConfiguration). */
@@ -250,6 +252,9 @@ namespace visilib
             trace = other.trace;
             traceFile = other.traceFile;
             silent = other.silent;
+            monsterCaseFolder = other.monsterCaseFolder;
+            monsterCaseSeconds = other.monsterCaseSeconds;
+            monsterCaseDepth = other.monsterCaseDepth;
         }
 
         /** @brief The post-processings a query can be asked for (Phase 2, see VisibilityQueryResult): each one makes the
@@ -330,6 +335,9 @@ namespace visilib
         bool trace;                                       /**< @brief Debug trace: every call to the library made with this configuration (areVisible, computeVisibility, computeShadowDiscontinuities, computeShadowReceiver, and the Phase 2 of its result) is logged to traceFile, with its parameters, a summary of the occluders and every field of the configuration (see HelperTraceLog). Off by default*/
         bool silent;                                      /**< @brief No console output from the queries made with this configuration: the periodic split counts of the solvers, the notes and warnings of the query, the statistics at its end. Off by default*/
         std::string traceFile;                            /**< @brief The trace: a JSON-lines file the records are appended to (empty: visilib_trace.jsonl in the working directory); the caller picks one per bake, or per run*/
+        std::string monsterCaseFolder;                    /**< @brief Monster cases (debug): the folder a query writes its case to when it runs longer than monsterCaseSeconds or splits a cell deeper than monsterCaseDepth; the query then stops, incomplete (see HelperMonsterCase, VisibilityQueryResult::getMonsterCasePath). The case is a JSON (the two polygons as given, every field of the configuration) and an OBJ of the occluder faces in the shaft. Empty: off (the default)*/
+        double monsterCaseSeconds;                        /**< @brief Monster cases: the time of a query, in seconds, past which its case is written; 0 or less: no limit (the default)*/
+        size_t monsterCaseDepth;                          /**< @brief Monster cases: the number of splits behind a cell (PluckerPolytope::getSplitPlanes) past which the case is written; 0: no limit (the default)*/
     };
 
 

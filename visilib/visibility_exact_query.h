@@ -55,6 +55,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "visibility_event_registry.h"
 #include "visibility_cell_complex.h"
 #include "visibility_query_result.h"
+#include "helper_monster_case.h"
 
 namespace visilib
 {
@@ -236,9 +237,20 @@ namespace visilib
             return mCellComplex->getEventRegistry();
         }
 
-        /**@brief Whether the budget of the query is spent, or a stop was requested (the timeout of the result)*/
+        /**@brief Whether the budget of the query is spent, or a stop was requested (the timeout of the result), or the
+        query wrote its monster case: past monsterCaseSeconds it writes it here, and stops (see writeMonsterCase).*/
         bool isTimedOut() const
         {
+            if (mMonsterStopped)
+            {
+                return true;
+            }
+            if (mConfiguration.monsterCaseSeconds > 0.0 && !mConfiguration.monsterCaseFolder.empty()
+                && mResult.getTimeout().getElapsed() > mConfiguration.monsterCaseSeconds)
+            {
+                writeMonsterCase("time");
+                return true;
+            }
             return mResult.getTimeout().isOver();
         }
 
@@ -394,6 +406,15 @@ namespace visilib
         aBegin to anEnd: its children aLeft (the negative side) and aRight join the split tree, when one is recorded.*/
         void onCellSplit(PluckerPolytope<P>* aParent, PluckerPolytope<P>* aLeft, PluckerPolytope<P>* aRight, PluckerPolyhedron<P>* polyhedron, size_t aPlane, const MathVector3d& aBegin, const MathVector3d& anEnd)
         {
+            // the depth of the splits, for the monster cases: past monsterCaseDepth the case is written, and the query stops
+            if (!mConfiguration.monsterCaseFolder.empty() && aLeft != nullptr)
+            {
+                mMonsterDepth = std::max(mMonsterDepth, aLeft->getSplitPlanes().size());
+                if (mConfiguration.monsterCaseDepth > 0 && mMonsterDepth > mConfiguration.monsterCaseDepth)
+                {
+                    writeMonsterCase("depth");
+                }
+            }
             if (!mRecording || aParent == nullptr || aParent->getHistoryNode() < 0)
             {
                 return;
@@ -672,6 +693,34 @@ namespace visilib
         bool mMeasuring = false;                                         /**< @brief Whether the query prepares the visibility measure (see VisibilityCellComplex_::initMeasure)*/
         bool mRecording = false;                                         /**< @brief Whether the query records its split tree (VisibilityExactQueryConfiguration::splitTree)*/
         bool mKeepingCells = false;                                      /**< @brief Whether the visible and undecided cells stay in the result (a post-processing reads them)*/
+        std::vector<float> mInputVertices[2];                            /**< @brief The two polygons as the query was given them, for its monster case*/
+        std::vector<std::vector<uint32_t>> mShaftFaces;                  /**< @brief The faces of the shaft, by occluder, for the monster case (empty: every face, the scene was not filtered)*/
+        mutable bool mMonsterStopped = false;                            /**< @brief Whether the query wrote its monster case, and stops (see isTimedOut)*/
+        mutable size_t mMonsterDepth = 0;                                /**< @brief The deepest split of the query, kept when monster cases are asked for*/
+
+        /**@brief Write the monster case of the query (aTrigger: "time" or "depth"), once, and stop it: isTimedOut answers
+        true from now on. The result holds the path (VisibilityQueryResult::getMonsterCasePath). See HelperMonsterCase.*/
+        void writeMonsterCase(const char* aTrigger) const
+        {
+            if (mMonsterStopped)
+            {
+                return;
+            }
+            mMonsterStopped = true;
+            std::string error;
+            const std::string path = HelperMonsterCase::write(mConfiguration, aTrigger, mResult.getTimeout().getElapsed(), mMonsterDepth,
+                mInputVertices[0], mInputVertices[1], mScene, mShaftFaces, error);
+            if (path.empty())
+            {
+                std::cerr << "monster case not written: " << error << std::endl;
+                return;
+            }
+            mResult.setMonsterCasePath(path);
+            if (!mConfiguration.silent)
+            {
+                std::cerr << "monster case (" << aTrigger << "): " << path << std::endl;
+            }
+        }
 
         /**@brief The verdict on a cell, written on its leaf of the split tree when one is recorded.*/
         void setHistoryStatus(PluckerPolytope<P>* aPolytope, VisibilityCellStatus aStatus)
@@ -917,6 +966,11 @@ namespace visilib
 
         // the result holds this query only: its cells are those the query works on
         mResult.clear();
+        mInputVertices[0].assign(vertices0, vertices0 + 3 * numVertices0);
+        mInputVertices[1].assign(vertices1, vertices1 + 3 * numVertices1);
+        mShaftFaces.clear();
+        mMonsterStopped = false;
+        mMonsterDepth = 0;
         mCellComplex = new VisibilityCellComplex_<P, S>();
         mResult.setCellComplex(mCellComplex);
         mSplitTree = nullptr;
@@ -1705,6 +1759,10 @@ namespace visilib
             for (auto& faces : candidates)
             {
                 std::sort(faces.begin(), faces.end()); // the seeds in the order of the full scan
+            }
+            if (!mConfiguration.monsterCaseFolder.empty())
+            {
+                mShaftFaces = candidates;
             }
         }
 

@@ -165,6 +165,9 @@ namespace visilib
                 << ",\"shadowMonitor\":" << writeBool(c.shadowMonitor != nullptr)
                 << ",\"trace\":" << writeBool(c.trace)
                 << ",\"traceFile\":" << quote(c.traceFile)
+                << ",\"monsterCaseFolder\":" << quote(c.monsterCaseFolder)
+                << ",\"monsterCaseSeconds\":" << writeDouble(c.monsterCaseSeconds)
+                << ",\"monsterCaseDepth\":" << c.monsterCaseDepth
                 << "}";
             return o.str();
         }
@@ -289,42 +292,8 @@ namespace visilib
             }
         }
 
-    private:
-        /* The lines of every thread, one at a time, each in a single write of the file. */
-        static void append(const std::string& aPath, const std::string& aLine)
-        {
-            static std::mutex sMutex;
-            std::lock_guard<std::mutex> lock(sMutex);
-            std::ofstream stream(aPath, std::ios::app | std::ios::binary);
-            stream << aLine << '\n';
-        }
-
-        /* The local time, to the millisecond: YYYY-MM-DDTHH:MM:SS.mmm */
-        static std::string getTime()
-        {
-            const auto now = std::chrono::system_clock::now();
-            const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
-            const long long milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
-            std::tm local{};
-#ifdef _WIN32
-            localtime_s(&local, &seconds);
-#else
-            localtime_r(&seconds, &local);
-#endif
-            char buffer[40];
-            std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%S", &local);
-            char result[48];
-            std::snprintf(result, sizeof(result), "%s.%03lld", buffer, milliseconds);
-            return result;
-        }
-
-        static std::string getThread()
-        {
-            std::ostringstream o;
-            o << std::this_thread::get_id();
-            return o.str();
-        }
-
+        /* The names of the enumerations, as the records write them (and as the readers of a monster case parse them back,
+        see HelperMonsterCase). */
         static const char* getName(NormalizationType aType)
         {
             switch (aType)
@@ -377,6 +346,42 @@ namespace visilib
             case C::RAY_SAMPLING_ORDERING: return "RAY_SAMPLING_ORDERING";
             default: return "UNKNOWN";
             }
+        }
+
+    private:
+        /* The lines of every thread, one at a time, each in a single write of the file. */
+        static void append(const std::string& aPath, const std::string& aLine)
+        {
+            static std::mutex sMutex;
+            std::lock_guard<std::mutex> lock(sMutex);
+            std::ofstream stream(aPath, std::ios::app | std::ios::binary);
+            stream << aLine << '\n';
+        }
+
+        /* The local time, to the millisecond: YYYY-MM-DDTHH:MM:SS.mmm */
+        static std::string getTime()
+        {
+            const auto now = std::chrono::system_clock::now();
+            const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+            const long long milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
+            std::tm local{};
+#ifdef _WIN32
+            localtime_s(&local, &seconds);
+#else
+            localtime_r(&seconds, &local);
+#endif
+            char buffer[40];
+            std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%S", &local);
+            char result[48];
+            std::snprintf(result, sizeof(result), "%s.%03lld", buffer, milliseconds);
+            return result;
+        }
+
+        static std::string getThread()
+        {
+            std::ostringstream o;
+            o << std::this_thread::get_id();
+            return o.str();
         }
     };
 }

@@ -21,6 +21,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <memory>
+#include <string>
 
 #include "helper_timeout.h"
 #include "helper_visual_debugger.h"
@@ -82,6 +83,7 @@ namespace visilib
             mLight = VisibilityLightGeometry();
             mSplitTree.reset();
             mCellComplex.reset();
+            mMonsterCasePath.clear();
         }
 
         /** @brief The verdict of the query.*/
@@ -94,6 +96,10 @@ namespace visilib
         /** @brief The light and the receiver the query used (the polygons clipped against each other, the enlarged receiver,
         the center of a point light, the axis of a directional light).*/
         const VisibilityLightGeometry& getLight() const { return mLight; }
+
+        /** @brief The JSON of the monster case the query wrote before it stopped, empty when it wrote none (see
+        VisibilityExactQueryConfiguration::monsterCaseFolder). A query that wrote one is not complete.*/
+        const std::string& getMonsterCasePath() const { return mMonsterCasePath; }
 
         /** @brief The history of the splits of the query, when it was recorded (null otherwise).*/
         std::shared_ptr<const VisibilitySplitTree> getSplitTree() const { return mSplitTree; }
@@ -209,6 +215,7 @@ namespace visilib
             mComplete = aComplete;
         }
         void setLight(const VisibilityLightGeometry& aLight) { mLight = aLight; }
+        void setMonsterCasePath(const std::string& aPath) { mMonsterCasePath = aPath; }
         void setCellComplex(VisibilityCellComplex* aCellComplex) { mCellComplex.reset(aCellComplex); }
         /** @brief The trace the Phase 2 calls are logged to, with the id of the call of the query (0: none; see
         VisibilityExactQueryConfiguration::trace).*/
@@ -236,5 +243,6 @@ namespace visilib
         HelperTimeout mTimeout;
         std::string mTraceFile;
         uint64_t mTraceId = 0;
+        std::string mMonsterCasePath;
     };
 }

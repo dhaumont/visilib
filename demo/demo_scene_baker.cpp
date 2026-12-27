@@ -338,6 +338,7 @@ namespace visilibDemo
         mScene = aScene;
         mJob = aJob;
         mStop = false;
+        mMonsterCaseCount = 0;
         mRunning = true;
         {
             std::lock_guard<std::mutex> lock(mMutex);
@@ -426,6 +427,8 @@ namespace visilibDemo
             mCurrent[aSlot] = nullptr;
         }
         aSeconds += result->getTimeout().getElapsed();
+        if (!result->getMonsterCasePath().empty())
+            mMonsterCaseCount++;
         if (mJob.maximumSeconds > 0.0 && result->getTimeout().isOver())
             aSeconds = std::max(aSeconds, mJob.maximumSeconds);
         return result;

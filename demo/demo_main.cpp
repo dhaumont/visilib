@@ -34,6 +34,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #endif
 
 #include <imgui.h>
+#include <misc/cpp/imgui_stdlib.h>
 #include <backends/imgui_impl_glut.h>
 #include <backends/imgui_impl_opengl2.h>
 
@@ -71,6 +72,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "demo_bake_file.h"
 #include "demo_file_browser.h"
 #include "demo_scene_baker.h"
+#include "demo_monster_case.h"
 #include "visibility_query_result.h"
 #include "visibility_split_tree.h"
 #include "math_gmp_float.h"
@@ -429,6 +431,13 @@ namespace visilibDemo
 
         VisibilityExactQueryConfiguration makeQueryConfiguration() const
         {
+            // a monster case: its own configuration, and the few settings of the interface it was read into on top
+            if (mDemoConfiguration.replayConfiguration != nullptr)
+            {
+                VisibilityExactQueryConfiguration config(*mDemoConfiguration.replayConfiguration);
+                DemoMonsterCase::applySettings(mDemoConfiguration, config);
+                return config;
+            }
             VisibilityExactQueryConfiguration config;
             config.silhouetteOptimization = mDemoConfiguration.silhouetteOptimisation;
             config.normalization = mDemoConfiguration.normalization;
@@ -454,6 +463,10 @@ namespace visilibDemo
 #if EMBREE 
             config.useEmbree = mDemoConfiguration.embree;
 #endif
+            config.monsterCaseFolder = mDemoConfiguration.monsterCaseSeconds > 0.0 || mDemoConfiguration.monsterCaseDepth > 0
+                ? mDemoConfiguration.getMonsterCaseFolder() : std::string();
+            config.monsterCaseSeconds = mDemoConfiguration.monsterCaseSeconds;
+            config.monsterCaseDepth = size_t(std::max(0, mDemoConfiguration.monsterCaseDepth));
             return config;
         }
 
@@ -617,6 +630,8 @@ namespace visilibDemo
                 std::cout << "Shadow discontinuities: " << mJob.arcs.size() << " arcs" << std::endl;
             if (mInterrupted)
                 std::cout << "Query interrupted" << std::endl;
+            if (!mJob.queryResult->getMonsterCasePath().empty())
+                setStatus("monster case written: " + mJob.queryResult->getMonsterCasePath());
         }
 
         /* Ask the query in progress to stop at the next check of its solver; with wait, until it has, and publish
@@ -971,6 +986,8 @@ namespace visilibDemo
             }
             ImGui::Text("%zu receivers, %zu / %zu %s baked (%zu done, %zu unlit, %zu timed out, %zu failed), %.1f s of queries",
                 mBake->getPatches().size(), counts.getDone(), counts.total, ambient ? "queries" : "sides", counts.trees, counts.unlit, counts.timedOut, counts.failed, counts.seconds);
+            if (mBaker.getMonsterCaseCount() > 0)
+                ImGui::Text("%zu monster cases written to %s", mBaker.getMonsterCaseCount(), mDemoConfiguration.getMonsterCaseFolder().c_str());
             if (mDemoConfiguration.extractsDiscontinuities())
                 ImGui::Text("%zu shadow discontinuities", counts.arcs);
             if (mBakeName != name)
@@ -1511,6 +1528,13 @@ namespace visilibDemo
         /* The query polygons of the current settings, in the layout of the mode. */
         void generateQueryPolygons()
         {
+            // a monster case: its polygons as its query had them
+            if (mDemoConfiguration.hasExplicitPolygons() && !mDemoConfiguration.isLightingLayout())
+            {
+                v0 = mDemoConfiguration.polygon0;
+                v1 = mDemoConfiguration.polygon1;
+                return;
+            }
             if (mDemoConfiguration.isLightingLayout())
             {
                 // the sphere of the light is centred on the occluders
@@ -2062,6 +2086,21 @@ namespace visilibDemo
         test/test_cases/bake/, keyed on the case name, not on where the case file is (see getBakePath). */
         void openTestCase(const std::string& aPath)
         {
+            // a monster case written by the library: its polygons, its occluders and its configuration (see DemoMonsterCase)
+            if (DemoMonsterCase::isMonsterCase(aPath))
+            {
+                std::string error;
+                if (!DemoMonsterCase::read(aPath, mDemoConfiguration, error))
+                {
+                    setStatus("cannot open the monster case " + describePath(aPath) + ": " + error);
+                    return;
+                }
+                animated = false;
+                initScene();
+                setStatus("loaded the monster case " + describePath(aPath));
+                forceDisplay = true;
+                return;
+            }
             readConfig(aPath);
             initScene();
             setStatus("loaded " + describePath(aPath));
@@ -3082,6 +3121,32 @@ namespace visilibDemo
             ImGui::Checkbox("Silent", &c.silent);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("The library prints nothing to the console (split counts, notes, statistics)");
+
+            // monster cases: a query past these limits writes its case and stops (see DemoMonsterCase)
+            ImGui::Text("Monster cases");
+            ImGui::Indent();
+            if (ImGui::InputDouble("Seconds (0: no limit)", &c.monsterCaseSeconds, 0.0, 0.0, "%g", ImGuiInputTextFlags_EnterReturnsTrue))
+                c.monsterCaseSeconds = std::max(0.0, c.monsterCaseSeconds);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("A query running longer writes its case (polygons, settings, the occluder faces of its shaft) and stops");
+            if (ImGui::InputInt("Split depth (0: no limit)", &c.monsterCaseDepth, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue))
+                c.monsterCaseDepth = std::max(0, c.monsterCaseDepth);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("A query splitting a cell more times writes its case and stops");
+            ImGui::InputText("Folder (empty: monster/ of the test cases)", &c.monsterCaseFolder);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", c.getMonsterCaseFolder().c_str());
+            if (c.replayConfiguration != nullptr || c.hasExplicitPolygons() || !c.occluderFile.empty())
+            {
+                ImGui::TextDisabled("a monster case is open: its polygons, occluders and settings");
+                if (ImGui::Button("Leave the monster case"))
+                {
+                    c.clearMonsterCase();
+                    initScene();
+                    forceDisplay = true;
+                }
+            }
+            ImGui::Unindent();
             ImGui::Unindent();
         }
 
