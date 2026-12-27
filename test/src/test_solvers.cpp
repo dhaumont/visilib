@@ -1930,11 +1930,8 @@ bool SolverCellFamiliesTest(std::string& errorMessage)
                 }
                 std::cout << "    cell families: precision " << int(precision) << ", silhouettes " << optimized << ": " << nodes.size() << " nodes, " << visibleCount << " of "
                           << lineCount << " lines visible, " << lost << " of them in a hidden leaf, " << kept << " hidden lines in a visible leaf, " << undecided << " undecided" << std::endl;
-                /* No wrong answer; a thin leaf may be left undecided, and says so. Known failure: the rationals, without the
-                silhouettes, lose the 16 lines of a cell dropped without a verdict, no edge of which crosses the quadric (see
-                visilib.md, 10). It is not decided by a line cast, and the bound is to be nought once it is fixed. */
-                const size_t knownLost = precision == VisibilityExactQueryConfiguration::GMP_RATIONAL && !optimized && &axis == &axes[1] ? 16 : 0;
-                valid = valid && lost <= knownLost && kept == 0 && undecided <= lineCount / 1000;
+                // no wrong answer; a thin leaf may be left undecided, and says so
+                valid = valid && lost == 0 && kept == 0 && undecided <= lineCount / 1000;
             }
         }
     }

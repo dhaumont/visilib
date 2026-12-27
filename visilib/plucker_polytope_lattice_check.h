@@ -895,8 +895,6 @@ namespace visilib
                     }
                 }
             }
-            // what PluckerPolytope::containsRealLines will answer of the cell: no edge is looked at when all the vertices lie on one side
-            skeletonReal = skeletonReal && MathPredicates::hasPluckerPolytopeIntersectionWithQuadric(aPolytope, aPolyhedron);
             aReport[LATTICE_REAL_LINES_MISSED_COUNT] = trueReal && !skeletonReal ? 1 : 0;
             aReport[LATTICE_REAL_LINES_SPURIOUS_COUNT] = skeletonReal && !trueReal ? 1 : 0;
 

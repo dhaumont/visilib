@@ -47,7 +47,6 @@ namespace visilib
         template <class S>          static GeometryPositionType getRelativePosition(S dot, S epsilon);
         template <class P, class S> static GeometryPositionType getVertexPlaneRelativePosition(const P& plane, const P& point, S epsilon);
         template <class P, class S> static GeometryPositionType getQuadricRelativePosition(const P& point, S epsilon);
-        template <class P>          static bool                 hasPluckerPolytopeIntersectionWithQuadric(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron);
         template <class P>          static GeometryPositionType getRelativePosition(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron, const P& aPlane0, const P& aPlane1, const P& aPlane2);
         /** @brief The position of a polytope relative to a hyperplane. When aPlaneIndex is the index of the hyperplane in
         the polyhedron, a vertex that has it in its facet description lies on it without any computation (see
@@ -186,53 +185,6 @@ namespace visilib
     inline GeometryPositionType MathPredicates::getQuadricRelativePosition(const P& a, S tolerance)
     {
         return getVertexPlaneRelativePosition(a, a, tolerance);
-    }
-
-    template <class P>
-    inline bool MathPredicates::hasPluckerPolytopeIntersectionWithQuadric(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron)
-    {
-        bool hasPointOnTheLeft = false;
-        bool hasPointOnTheRight = false;
-
-        auto myVertices = polytope->getVertices();
-
-        for (auto iter = myVertices.begin(); iter != myVertices.end(); iter++)
-        {
-            size_t v = *iter;
-            GeometryPositionType position = polyhedron->getQuadricRelativePosition(v);
-
-            if (position == ON_BOUNDARY)
-            {
-                return true;
-            }
-            else if (position == ON_NEGATIVE_SIDE)
-            {
-                hasPointOnTheLeft = true;
-            }
-            else
-            {
-                V_ASSERT(position == ON_POSITIVE_SIDE);
-                hasPointOnTheRight = true;
-            }
-
-            if (hasPointOnTheLeft && hasPointOnTheRight)
-            {
-                return true;
-            }
-        }
-
-        V_ASSERT(!hasPointOnTheLeft || !hasPointOnTheRight);
-
-        if (hasPointOnTheLeft)
-        {
-            return false;
-        }
-        else if (hasPointOnTheRight)
-        {
-            return  false;
-        }
-
-        return true;
     }
 
     template<typename P, class S>

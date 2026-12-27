@@ -917,13 +917,6 @@ namespace visilib
             isValid = false;
         }
 
-        if (MathPredicates::hasPluckerPolytopeIntersectionWithQuadric(this, polyhedron) != ON_BOUNDARY)
-        {
-            std::cerr << "   IsValid error: polytope not intersecting the quadric" << std::endl;
-
-            isValid = false;
-        }
-
         if (hasSomeEdgesCollapsed(polyhedron, tolerance))
         {
             std::cerr << "   IsValid error: hasSomeEdgesCollapsed" << std::endl;
@@ -996,8 +989,9 @@ namespace visilib
         //Only compute if the function has not been called already
         if (mEdgesIntersectingQuadric.empty())
         {
-            //At least one
-            if (mEdges.size() > 0 && MathPredicates::hasPluckerPolytopeIntersectionWithQuadric(this, polyhedron))
+            /* Every edge is looked at, even when the vertices all lie on one side of the quadric: an edge can cross it
+            twice between two ends on the same side, and the cell holds real lines then. */
+            if (mEdges.size() > 0)
             {
                 V_ASSERT(mEdgesIntersectingQuadric.empty());
                 V_ASSERT(!mVertices.empty());

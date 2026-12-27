@@ -828,15 +828,18 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   investigated: a visible cell of the AF ending as HIDDEN (dropped without a verdict, then `finish`) or a split the
   tree does not see. The random-point checks of 7.2 missed it (the streak is thin); the Monte Carlo image finds it.
 - Pieces of a split cell are dropped when `containsRealLines()` is false, that is when no edge of the polytope crosses the
-  quadric; some hold real lines all the same (up to 82 sampled visible lines in one piece). In the sequential solver on
-  `degenerate_occlusion_fusion`, about 0.2% of the lines are wrongly hidden by it. `SolverCellFamiliesTest`
-  allows for one such cell (GMP_RATIONAL without the silhouettes). The aperture finder uses the same
-  test. Open.
-- **What the lattice check found** (`VISILIB_CHECK_LATTICE`, 2026-12-27). Not fixed:
-  - `containsRealLines()` is false for a cell whose vertices all lie on one side of the quadric, even when one of its
-    edges crosses the quadric twice: `computeEdgesIntersectingQuadric` looks at no edge then
-    (`hasPluckerPolytopeIntersectionWithQuadric`). The cell is dropped although it holds real lines, in every
-    arithmetic. It is the only cause seen of the "real lines missed" on occlusion fusion.
+  quadric. Until 2026-12-27 it was also false for a cell whose vertices all lie on one side of the quadric, although an
+  edge can cross it twice between two such ends: these cells hold real lines, and were lost (0.2% of the lines of the
+  sequential solver on `degenerate_occlusion_fusion`, 16 lines of `SolverCellFamiliesTest`). Every edge is looked at
+  now (`MathEdgeCrossedTwiceTest`). Whether a cell without a crossing edge can still hold real lines is open.
+- **Sequential solver, visible leaves with blocked lines** (2026-12-27): on `degenerate_cube_grid` (light 0.1, double),
+  5 of the 289 visible leaves hold blocked lines too, though no occluder hyperplane cuts them. A cell whose
+  representative line misses a patch is taken as outside it without asking the outline (`classifyRelativeToSilhouette`),
+  the likely cause, not verified. Before the fix above there were 3 such leaves: the pieces it keeps change the later
+  splits, and 24 points of the receiver are brighter or darker for it (error against rays 0.36 before, 0.92 after, summed).
+- **What the lattice check found** (`VISILIB_CHECK_LATTICE`, 2026-12-27). Not fixed, but the first:
+  - Cells whose vertices all lie on one side of the quadric were taken for cells without a real line. Fixed the same
+    day, see above.
   - The rule "three common facets make an edge" fails without any rounding, for hyperplanes in general position. A
     face common to a source edge and a receiver edge holds the four lines joining their ends, which are not in one
     plane of the Plücker space: a hyperplane can cut it in four points, and the rule joins the six pairs, two diagonals

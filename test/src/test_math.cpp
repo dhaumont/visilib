@@ -2397,6 +2397,59 @@ bool MathExactToleranceTest(std::string&)
 	return true;
 }
 
+/* An edge whose ends are on the same side of the quadric can cross it twice: a cell with every vertex on that side holds
+real lines all the same. The edge joins (m + d) and (m - d), the quadric being m.m + d.d + 2 t m.d there: positive at both
+ends, and m.m in the middle. */
+template<class S>
+static bool checkEdgeCrossedTwice(const char* aName)
+{
+	typedef MathPlucker6<S> L;
+	const S tolerance = MathArithmetic<S>::Tolerance();
+	// the middle of the edge on the negative side, on the positive side, then on the quadric (the edge touches it)
+	const double middles[] = { -0.25, 0.25, 0.0 };
+	const bool expected[] = { true, false, false };
+	for (int i = 0; i < 3; i++)
+	{
+		if (i == 2 && !MathIsExact<S>::value)
+		{
+			continue; // a tangency is told from a crossing in an exact arithmetic only
+		}
+		PluckerPolyhedron<L> polyhedron;
+		PluckerPolytope<L> polytope;
+		size_t ends[2];
+		for (int k = 0; k < 2; k++)
+		{
+			const S side(k == 0 ? 1.0 : -1.0);
+			const L point(S(1), side, S(0), S(middles[i]), side, S(0));
+			ends[k] = polyhedron.add(point, MathPredicates::getQuadricRelativePosition(point, tolerance), false, tolerance);
+			polyhedron.initFacetsDescription(ends[k], { 100, 101, 102, size_t(103 + k) });
+			if (polyhedron.getQuadricRelativePosition(ends[k]) != ON_POSITIVE_SIDE)
+			{
+				std::cout << aName << ": the ends must be on the positive side" << std::endl;
+				return false;
+			}
+		}
+		polytope.addEdge(ends[0], ends[1], &polyhedron);
+		polytope.computeEdgesIntersectingQuadric(&polyhedron, tolerance);
+		if (polytope.containsRealLines() != expected[i])
+		{
+			std::cout << aName << ": real lines " << polytope.containsRealLines() << ", expected " << expected[i] << " (middle " << middles[i] << ")" << std::endl;
+			return false;
+		}
+	}
+	return true;
+}
+
+bool MathEdgeCrossedTwiceTest(std::string&)
+{
+	bool ok = checkEdgeCrossedTwice<double>("double");
+#ifdef ENABLE_GMP
+	ok = checkEdgeCrossedTwice<MathGmpRational>("GMP rational") && ok;
+	ok = checkEdgeCrossedTwice<MathLazyRational>("lazy rational") && ok;
+#endif
+	return ok;
+}
+
 /* The representative line of a cell that holds lines is inside it. The cells are those of two squares split by random
 edges between them. A cell holds lines when the segment from the sum of its vertices to one of them crosses the quadric
 inside the cell, found here by bisection: the line must then be inside, whatever the first steps of the search did. */

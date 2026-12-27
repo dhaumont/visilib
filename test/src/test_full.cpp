@@ -90,6 +90,7 @@ const TestDefinition cTests[] =
     { "SoftShadowVolumeTest", &SoftShadowVolumeTest },
     { "MathFaceBvhTest", &MathFaceBvhTest },
     { "MathExactToleranceTest", &MathExactToleranceTest },
+    { "MathEdgeCrossedTwiceTest", &MathEdgeCrossedTwiceTest },
     { "MathRepresentativeLineTest", &MathRepresentativeLineTest },
     { "VisibilityTest", &VisibilityTest },
     { "DirectionalVisibilityTest", &DirectionalVisibilityTest },
