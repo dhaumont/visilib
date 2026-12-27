@@ -554,3 +554,77 @@ bool LazyFloatAgreementTest(std::string&)
     }
     return result;
 }
+
+/* A vertex given twice in a row (the cuts of a polygon through one of its vertices make such copies): the light or the
+receiver is the same polygon, and so must be the answer and the light its points receive. Each vertex of two triangles is
+repeated in turn: v0 v1 v1 v2 has no two consecutive edges to make its plane from. */
+bool RepeatedVertexTest(std::string& errorMessage)
+{
+    const std::vector<float> polygons[2] = { { 0, -1, -1, 0, 1, -1, 0, 0, 1 }, { 2, -1, -1, 2, 0, 1, 2, 1, -1 } };
+    const struct { const char* name; std::vector<HelperTriangleMesh*> walls; VisibilityResult expected; } scenes[] =
+    {
+        { "empty scene", {}, VISIBLE },
+        { "half wall", { createWall(1.0f, -3.0f, 0.0f, -3.0f, 3.0f) }, VISIBLE },
+        { "full wall", { createWall(1.0f, -3.0f, 3.0f, -3.0f, 3.0f) }, HIDDEN }
+    };
+    size_t failures = 0, queries = 0;
+    for (const auto& scene : scenes)
+    {
+        GeometryOccluderSet* occluders = createWallScene(scene.walls);
+        for (auto precision : { VisibilityExactQueryConfiguration::DOUBLE, VisibilityExactQueryConfiguration::GMP_RATIONAL })
+        {
+            if (skipPrecision("RepeatedVertexTest", precision))
+            {
+                continue;
+            }
+            for (auto solver : { VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER, VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER })
+            {
+                double reference = 0.0;
+                // repeated: 0 for none, then the vertices of the light, then those of the receiver
+                for (size_t repeated = 0; repeated <= 6; repeated++)
+                {
+                    std::vector<float> given[2] = { polygons[0], polygons[1] };
+                    if (repeated > 0)
+                    {
+                        std::vector<float>& polygon = given[(repeated - 1) / 3];
+                        const size_t at = 3 * ((repeated - 1) % 3);
+                        const std::vector<float> copy(polygon.begin() + at, polygon.begin() + at + 3);
+                        polygon.insert(polygon.begin() + at, copy.begin(), copy.end());
+                    }
+                    VisibilityExactQueryConfiguration config;
+                    config.precision = precision;
+                    config.solverType = solver;
+                    config.detectApertureOnly = false;
+                    config.postProcessing = VisibilityExactQueryConfiguration::LIGHTING;
+                    config.silent = true;
+                    VisibilityQueryResult result;
+                    result.getTimeout().setMaximumDuration(queryBudgetSeconds());
+                    const VisibilityResult answer = visilib::computeVisibility(occluders, &given[0][0], given[0].size() / 3, &given[1][0], given[1].size() / 3, config, result);
+                    std::shared_ptr<const VisibilitySplitTree> tree = result.getSplitTree();
+                    double visible = -1.0;
+                    if (tree != nullptr && tree->isValid())
+                    {
+                        visible = tree->light(MathVector3d(2.0, 0.1, -0.3), MathVector3d(-1, 0, 0)).visible;
+                    }
+                    if (repeated == 0)
+                    {
+                        reference = visible;
+                    }
+                    queries++;
+                    if (answer != scene.expected || visible < 0.0 || std::fabs(visible - reference) > 1e-9)
+                    {
+                        std::cout << "RepeatedVertexTest: " << scene.name << ", solver " << int(solver) << ", precision " << int(precision) << ", repeated " << repeated
+                                  << ": answered " << int(answer) << ", expected " << int(scene.expected) << ", light " << visible << " against " << reference << std::endl;
+                        failures++;
+                    }
+                }
+            }
+        }
+    }
+    std::cout << "RepeatedVertexTest: " << queries - failures << " of " << queries << " queries passed" << std::endl;
+    if (failures > 0)
+    {
+        errorMessage = "a repeated vertex changes the answer or the light received";
+    }
+    return failures == 0;
+}

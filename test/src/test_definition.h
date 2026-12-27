@@ -53,6 +53,7 @@ bool testConfiguration(bool& retflag);
 bool VisibilityTest(std::string&);
 bool DirectionalVisibilityTest(std::string&);
 bool PointVisibilityTest(std::string&);
+bool RepeatedVertexTest(std::string&);
 bool LazyFloatAgreementTest(std::string&);
 bool SolverConsistencyTest(std::string&);
 bool SolverFatRayTest(std::string&);

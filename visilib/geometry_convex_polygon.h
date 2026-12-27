@@ -20,6 +20,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <algorithm>
 #include <vector>
 #include "math_vector_2.h"
 #include "math_vector_3.h"
@@ -86,6 +87,12 @@ namespace visilib
 
         bool isValid()const;
 
+        /** @brief Remove the vertices at the place of the next one (within 1e-9 of the longest edge), and return whether there
+        were any. A polygon with fewer than three places is left as it is. The plane is not computed again.
+
+        A repeated vertex makes an edge of length zero, which has no hyperplane, and doubles every line through it.*/
+        bool removeRepeatedVertices();
+
     private:
         void computePlane();
 
@@ -136,6 +143,32 @@ namespace visilib
     inline const MathVector3d& GeometryConvexPolygon::getVertex(size_t i)const
     {
         return mVertices[i];
+    }
+
+    inline bool GeometryConvexPolygon::removeRepeatedVertices()
+    {
+        const double cRelativeTolerance = 1e-9;
+        const size_t count = mVertices.size();
+        double longest = 0.0;
+        for (size_t i = 0; i < count; i++)
+        {
+            longest = std::max(longest, (mVertices[(i + 1) % count] - mVertices[i]).getNorm());
+        }
+
+        std::vector<MathVector3d> kept;
+        for (size_t i = 0; i < count; i++)
+        {
+            if ((mVertices[(i + 1) % count] - mVertices[i]).getNorm() > cRelativeTolerance * longest)
+            {
+                kept.push_back(mVertices[i]);
+            }
+        }
+        if (kept.size() == count || kept.size() < 3)
+        {
+            return false;
+        }
+        mVertices.swap(kept);
+        return true;
     }
 
     inline bool GeometryConvexPolygon::isValid()const

@@ -93,6 +93,7 @@ const TestDefinition cTests[] =
     { "VisibilityTest", &VisibilityTest },
     { "DirectionalVisibilityTest", &DirectionalVisibilityTest },
     { "PointVisibilityTest", &PointVisibilityTest },
+    { "RepeatedVertexTest", &RepeatedVertexTest },
     { "LazyFloatAgreementTest", &LazyFloatAgreementTest },
     { "SolverConsistencyTest", &SolverConsistencyTest },
     { "SolverFatRayTest", &SolverFatRayTest },

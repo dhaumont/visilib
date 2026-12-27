@@ -776,6 +776,15 @@ namespace visilib
         GeometryConvexPolygon myQuery0(vertices0, numVertices0);
         GeometryConvexPolygon myQuery1(vertices1, numVertices1);
 
+        // the plane of a polygon comes from consecutive edges, that a repeated vertex breaks: computed again without it
+        for (GeometryConvexPolygon* polygon : { &myQuery0, &myQuery1 })
+        {
+            if (polygon->removeRepeatedVertices())
+            {
+                polygon->setPlane(MathGeometry::computePlane(*polygon));
+            }
+        }
+
         MathVector3d g1 = MathGeometry::getGravityCenter(myQuery0);
         MathVector3d g2 = MathGeometry::getGravityCenter(myQuery1);
 
@@ -864,6 +873,10 @@ namespace visilib
 
         V_ASSERT(MathPredicates::getRelativePosition(myQuery0.getVertices(), myQuery1.getPlane()) == ON_POSITIVE_SIDE);
         V_ASSERT(MathPredicates::getRelativePosition(myQuery1.getVertices(), myQuery0.getPlane()) == ON_POSITIVE_SIDE);
+
+        // the clipping may have put a vertex on another one
+        myQuery0.removeRepeatedVertices();
+        myQuery1.removeRepeatedVertices();
 
         mQueryPolygon[0] = new GeometryConvexPolygon(myQuery0);
         mQueryPolygon[1] = new GeometryConvexPolygon(myQuery1);
