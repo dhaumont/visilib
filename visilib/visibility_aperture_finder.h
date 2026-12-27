@@ -298,16 +298,15 @@ namespace visilib
 #ifdef OUTPUT_DEBUG_FILE
                 V_LOG(debugOutput, "RAY REJECTED (INVALID)", occlusionTreeNodeSymbol);
 #endif
-                if (!VisibilitySolver<P, S>::mQuery->isComputingShadowDiscontinuities())
+                if (!VisibilitySolver<P, S>::mQuery->isKeepingEveryVisibleCell())
                 {
                     // given up without a line of it: neither seen visible nor hidden
                     VisibilitySolver<P, S>::mQuery->onCellUndecided(aPolytope, myPolyhedron);
                     return HIDDEN;
                 }
-                /* No line of the cell could be cast, which says nothing of the lines it holds: the shadow
-                discontinuities need every visible cell, so the cell is not dropped but split further by the edges
-                of all the silhouettes, without the occluders a ray would have narrowed them to. Its leaves are
-                certified one by one. */
+                /* No line of the cell could be cast, which says nothing of the lines it holds: a query that needs
+                every visible cell does not drop it, but splits it further by the edges of all the silhouettes, without
+                the occluders a ray would have narrowed them to. Its leaves are certified one by one. */
                 myOccluders.clear();
                 polytopeLines.clear();
             }

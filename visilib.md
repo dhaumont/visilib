@@ -592,6 +592,9 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   seen under more than 140 degrees along the segment, or pierced by its line, is first cut by planes through the
   segment, each a split of the tree (the hyperplane of a parallel to the segment). Width 0.7 of the length: at 0.01,
   the aperture finder left up to 35% of the lines of a receiver undecided and lost up to 89%; at 0.7 at most 1.4%.
+  Part of it came from the cells it gave up when no line could be cast through them: a query that needs every visible
+  cell (`isKeepingEveryVisibleCell`: arcs, measure or split tree) now splits them further instead (2026-12-27). On light 1
+  of `checkBakeSegment`, the error at a point went from 0.081 at most to 0.0015, that of the sequential solver.
   The sequential solver used to mark visible lines hidden there (light 1 of `checkBakeSegment`, up to 0.43 of the
   light at a point, a quad light too): one line answered for cells of several families. Fixed by the outline (section 4.2),
   0.0015 at most now.

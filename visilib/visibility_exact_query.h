@@ -140,6 +140,13 @@ namespace visilib
             return mScene->getGrid();
         }
 
+        /**@brief Whether the query needs every visible cell, not only the answer: for the shadow discontinuities, the
+        visibility measure or the split tree. No cell may then be given up while it can still be split.*/
+        bool isKeepingEveryVisibleCell() const
+        {
+            return mExtractingShadows || mMeasuring || mRecording;
+        }
+
         /**@brief Whether the query gathers the shadow discontinuities of its visible cells*/
         bool isComputingShadowDiscontinuities() const
         {
@@ -1471,8 +1478,8 @@ namespace visilib
     template<class P, class S>
     bool VisibilityExactQuery_<P, S>::isOccluded(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron, const std::vector <Silhouette*> & aSilhouettes, const std::vector<P> & polytopeLines)
     {
-        // the strict reading keeps every visible cell: the shadow discontinuities and the visibility measure need them all
-        return SilhouetteContainer::isOccluded(polytope, polyhedron, aSilhouettes, polytopeLines, mTolerance, mExtractingShadows || mMeasuring || mRecording);
+        // the strict reading keeps every visible cell
+        return SilhouetteContainer::isOccluded(polytope, polyhedron, aSilhouettes, polytopeLines, mTolerance, isKeepingEveryVisibleCell());
     }
 
     template<class P, class S>
