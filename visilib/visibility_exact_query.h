@@ -2254,8 +2254,9 @@ namespace visilib
         bool hit = findSceneIntersection(centerLine.first, centerLine.second, intersectedFaces);
 
         /* A line this close to the boundary of the leaf may hit, in the floats of the cast, a face the leaf only touches
-        (an exact arithmetic calls it inside, however close): another line of the leaf may prove it visible. */
-        if (hit && myRepresentative.insideCell && myRepresentative.margin < MathGeometry::cGrazingMargin
+        (an exact arithmetic calls it inside, however close), and a constructed line may be of another family of lines than
+        most of the leaf: another line of the leaf may prove it visible. */
+        if (hit && myRepresentative.insideCell && (myRepresentative.margin < MathGeometry::cGrazingMargin || myRepresentative.constructed)
             && findLeafWitness(aPolytope, polyhedron) == 1)
         {
             return 1;

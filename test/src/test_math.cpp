@@ -2397,6 +2397,92 @@ bool MathExactToleranceTest(std::string&)
 	return true;
 }
 
+/* The representative line of a cell that holds lines is inside it. The cells are those of two squares split by random
+edges between them. A cell holds lines when the segment from the sum of its vertices to one of them crosses the quadric
+inside the cell, found here by bisection: the line must then be inside, whatever the first steps of the search did. */
+bool MathRepresentativeLineTest(std::string&)
+{
+#define LINE_CHECK(condition) if (!(condition)) { std::cout << "Error in line " << __LINE__ << ": " #condition << std::endl; return false; }
+	typedef PluckerPolytope<MathPlucker6d> Polytope;
+	const double tolerance = MathArithmetic<double>::Tolerance();
+	const MathPluckerNormalization<MathPlucker6d, double> normalization;
+	const float light[] = { -1, -1, -1, -1, -1, 1, -1, 1, 1, -1, 1, -1 };
+	const float receiver[] = { 1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1 };
+	GeometryConvexPolygon a(light, 4);
+	GeometryConvexPolygon b(receiver, 4);
+	srand(31);
+	auto r = [](double aSize) { return aSize * (2.0 * (rand() / (double)RAND_MAX) - 1.0); };
+	size_t cells = 0, witnessed = 0, outside = 0;
+
+	for (int scene = 0; scene < 60; scene++)
+	{
+		PluckerPolyhedron<MathPlucker6d> polyhedron;
+		PluckerPolytopeBuilder<MathPlucker6d, double> builder(normalization, tolerance);
+		Polytope* polytope = builder.build(a, b, &polyhedron);
+
+		for (int depth = 0; depth < 12; depth++)
+		{
+			const MathPlucker6d plane(MathVector3d(r(0.7), r(0.8), r(0.8)), MathVector3d(r(0.7), r(0.8), r(0.8)));
+			const size_t index = polyhedron.add(plane, ON_BOUNDARY, false, tolerance);
+			Polytope* children[] = { new Polytope(), new Polytope() };
+			if (PluckerPolytopeSplitter<MathPlucker6d, double>::split(&polyhedron, plane, polytope, children[0], children[1], index, normalization, tolerance) == ON_BOTH_SIDES)
+			{
+				Polytope* next = nullptr;
+				for (Polytope* child : children)
+				{
+					child->computeEdgesIntersectingQuadric(&polyhedron, tolerance);
+					if (!child->containsRealLines()) continue;
+					cells++;
+					if (next == nullptr || rand() % 2 == 0) next = child;
+
+					std::vector<Polytope::CellFacet> facets;
+					bool flat = false;
+					child->getCellFacets(&polyhedron, tolerance, facets, flat);
+					MathPlucker6d center = MathPlucker6d::Zero();
+					for (size_t v : child->getVertices()) center += polyhedron.get(v);
+					bool holdsLines = false;
+					for (size_t v : child->getVertices())
+					{
+						const MathPlucker6d vertex = polyhedron.get(v);
+						if (!(center.dot(center) * vertex.dot(vertex) < 0.0)) continue;
+						double t0 = 0.0, t1 = 1.0;
+						for (int k = 0; k < 60; k++)
+						{
+							const double t = 0.5 * (t0 + t1);
+							const MathPlucker6d x = center * (1.0 - t) + vertex * t;
+							(x.dot(x) * center.dot(center) > 0.0 ? t0 : t1) = t;
+						}
+						const RepresentativeLine<MathPlucker6d> witness = MathGeometry::verifyRepresentativeLine<MathPlucker6d, double>(center * (1.0 - t0) + vertex * t0, &polyhedron, tolerance, facets);
+						holdsLines = holdsLines || (witness.insideCell && witness.margin > 1.01 * MathGeometry::cGrazingMargin);
+					}
+					if (holdsLines)
+					{
+						witnessed++;
+						const RepresentativeLine<MathPlucker6d> line = MathGeometry::representativeLine<MathPlucker6d, double>(child, &polyhedron, tolerance, true);
+						outside += line.insideCell && line.onQuadric ? 0 : 1;
+					}
+				}
+				if (next != nullptr)
+				{
+					delete polytope;
+					polytope = next;
+				}
+			}
+			for (Polytope* child : children)
+			{
+				if (child != polytope) delete child;
+			}
+		}
+		delete polytope;
+	}
+
+	std::cout << "representative line: " << cells << " cells, " << witnessed << " known to hold lines, outside " << outside << " of them" << std::endl;
+	LINE_CHECK(witnessed > 100);
+	LINE_CHECK(outside == 0);
+#undef LINE_CHECK
+	return true;
+}
+
 bool MathPluckerPerspectiveTest(std::string& )
 {
     if (!checkPerspectiveAlgebra<MathPluckerPerspective6f, float>(true))

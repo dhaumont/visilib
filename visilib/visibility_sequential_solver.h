@@ -512,8 +512,9 @@ namespace visilib
 
         /* A line that lies outside the cell tells nothing about it: it may graze an occluder the cell itself does
         not see, or miss one it does. Asked for a certificate, the search says it does not know and the cell is
-        split further instead of concluded from. */
-        if (mOptimisedRepresentativeLine && !representative.insideCell && !representative.boundary)
+        split further instead of concluded from. So it does for a constructed line: it is inside, but a cell so hard to
+        find a line in often holds several families of lines, and concluding from one of them loses the others. */
+        if (mOptimisedRepresentativeLine && ((!representative.insideCell && !representative.boundary) || representative.constructed))
         {
             V_TRACE("polytope " << aPolytope << " has no verified representative line (margin " << representative.margin << ")");
             return UNDEFINED;

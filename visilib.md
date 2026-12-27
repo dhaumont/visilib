@@ -163,7 +163,13 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
   rational arithmetics; hyperplanes scaled by a power of two).
 - `MathGeometry::representativeLine` (`math_geometry.h`): a line standing for the cell. First the gravity centre
   of the vertices projected on the quadric; with `optimisedRepresentativeLine` (default true), when it is not
-  inside, a search for a point of the quadric as far as possible from the facets. Reports `insideCell`, `boundary`,
+  inside, a search for a point of the quadric as far as possible from the facets. The search is local and may stop
+  outside a cell that holds lines: the last resort is the crossing of the quadric by the segment from the gravity centre
+  to a point of the cell on its other side, inside by convexity (`findLineTowardsFarSide`; refused under
+  `cGrazingMargin`). A cell without such a point only touches the quadric. Such a line (`constructed`) may be of a small
+  family of the lines of the cell: the sequential solver does not classify a cell from it (tried: it hid visible lines in
+  `SolverCellFamiliesTest` and `AmbientOcclusionBakeTest`), and a leaf it finds hidden is first given to
+  `findLeafWitness`. Reports `insideCell`, `boundary`,
   `margin` ("Thinnest cell" statistic: `WORST_ACCEPTED_MARGIN`).
 
 ## 3. Silhouettes

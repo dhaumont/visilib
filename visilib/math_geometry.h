@@ -62,6 +62,7 @@ namespace visilib
         bool insideCell;        /**< @brief The line lies inside every facet of the polytope, with the margin the tolerance asks for*/
         bool boundary;          /**< @brief The line lies on the boundary of the polytope, a candidate rather than an interior point*/
         bool direct;            /**< @brief The gravity center of the polytope already lay inside it, which is to say that the two procedures answer the same thing here*/
+        bool constructed;       /**< @brief The line was built when the search failed: it may be of a small family of the lines of the cell (see findLineTowardsFarSide)*/
 
         RepresentativeLine():
             line(P::Zero()),
@@ -69,7 +70,8 @@ namespace visilib
             onQuadric(false),
             insideCell(false),
             boundary(false),
-            direct(false)
+            direct(false),
+            constructed(false)
         {
         }
     };
@@ -253,8 +255,9 @@ namespace visilib
         looks for a point of the quadric as far from the facets of the polytope as possible: the problem is solved
         in double precision whatever the arithmetic of the query is, the search only proposes a candidate, held to
         the sphere the gravity center lies on, and what is said about it is decided afterwards by the exact
-        predicates of the query. The line it gives when it cannot reach the interior is still checked, which is
-        how a wrong answer is tracked down.*/
+        predicates of the query. Where that search stops outside, a line is built on the segment from the gravity
+        center to a point of the cell on the other side of the quadric. The line it gives when none of them reaches the
+        interior is still checked, which is how a wrong answer is tracked down.*/
         template<class P, class S> static RepresentativeLine<P> computeRepresentativeLine(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* polyhedron, const S & tolerance, bool optimised);
 
         /** @brief  Check a line against the Plucker quadric and against the given facets of a polytope
@@ -1712,6 +1715,72 @@ namespace visilib
 
             return retractToQuadric(y, radius);
         }
+
+        /* A point of the quadric strictly inside a cell, by construction. The center is strictly inside the cell: when
+        the cell has a point m on the other side of the quadric, the segment from the center to m crosses the quadric at
+        a point that is strictly inside too, by convexity. The points tried are the vertices of the cell, and on an edge
+        whose ends are on the same side, the point where the quadratic form is extremal. The crossing deepest in the
+        facets is taken. False when no such point is on the other side: the cell only touches the quadric, if at all.*/
+        template<class P>
+        bool findLineTowardsFarSide(const PluckerPolytope<P>* polytope, const PluckerPolyhedron<P>* polyhedron, const MathPlucker6d& center,
+                                    const std::vector<typename PluckerPolytope<P>::CellFacet>& facets, MathPlucker6d& result)
+        {
+            const double centerForm = center.dot(center);
+            double bestMargin = 0.0;
+            bool found = false;
+
+            auto tryPoint = [&](const MathPlucker6d& m)
+            {
+                const double farForm = m.dot(m);
+                if (!(centerForm * farForm < 0.0)) return;
+
+                /* The form on center + t (m - center) is a t^2 + 2 b t + centerForm, of opposite signs at nought and
+                one: a single root between them. The two roots are centerForm / w and w / a, w without cancellation.*/
+                const double mixed = center.dot(m);
+                const double a = centerForm - 2.0 * mixed + farForm;
+                const double b = mixed - centerForm;
+                const double root = MathArithmetic<double>::getSqrt(std::max(0.0, b * b - a * centerForm));
+                const double w = b < 0.0 ? root - b : -root - b;
+                double t = centerForm / w;
+                if (!(t >= 0.0 && t <= 1.0)) t = w / a;
+                if (!(t >= 0.0 && t <= 1.0)) return;
+
+                const MathPlucker6d candidate = center * (1.0 - t) + m * t;
+                const double norm = MathArithmetic<double>::getSqrt(candidate.scalarDot(candidate));
+                if (!(norm > 0.0)) return;
+
+                const double margin = worstCellFacetSlack<P>(facets, candidate, norm);
+                if (!found || margin > bestMargin)
+                {
+                    found = true;
+                    bestMargin = margin;
+                    result = candidate;
+                }
+            };
+
+            for (size_t vertex : polytope->getVertices())
+            {
+                tryPoint(polyhedron->getApproximation(vertex));
+            }
+
+            for (const std::pair<size_t, size_t>& edge : polytope->getEdges())
+            {
+                const MathPlucker6d v1 = polyhedron->getApproximation(edge.first);
+                const MathPlucker6d v2 = polyhedron->getApproximation(edge.second);
+                const double form1 = v1.dot(v1);
+                const double form2 = v2.dot(v2);
+
+                // an edge with its ends on both sides has a vertex on the other side, tried above
+                if (!(form1 * form2 > 0.0)) continue;
+
+                const double mixed = v1.dot(v2);
+                const double a = form1 - 2.0 * mixed + form2;
+                const double t = a != 0.0 ? (form1 - mixed) / a : 0.0;
+                if (t > 0.0 && t < 1.0) tryPoint(v1 * (1.0 - t) + v2 * t);
+            }
+
+            return found;
+        }
     }
 
     template<class P, class S>
@@ -1927,6 +1996,19 @@ namespace visilib
         walked.direct = false;
 
         if (walked.insideCell) return walked;
+
+        /* The walk is local, and may stop where several facets meet: a line is then built from the gravity center and the
+        points of the cell on the other side of the quadric (see findLineTowardsFarSide). One that nearly lies on a facet
+        is left out: its cast, in floats, could answer for the neighbours of the cell (see cGrazingMargin).*/
+        MathPlucker6d crossing;
+        if (!flat && findLineTowardsFarSide<P>(polytope, polyhedron, start, facets, crossing))
+        {
+            RepresentativeLine<P> constructed = verifyRepresentativeLine<P, S>(toRealLineIn<P, S>(crossing, polyhedron, facets), polyhedron, tolerance, facets);
+            constructed.direct = false;
+            constructed.constructed = true;
+
+            if (constructed.insideCell && constructed.margin >= cGrazingMargin) return constructed;
+        }
 
         /* The walk could not do better than the first step: where that step certified its line, it stands as the
         answer. It is the only line of the cell that is neither outside of it nor lying on its own walls, and a line

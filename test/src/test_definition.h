@@ -47,6 +47,7 @@ bool LazyAmbientOcclusionTest(std::string&);
 bool AmbientOcclusionBakeTest(std::string&);
 bool SoftShadowVolumeTest(std::string&);
 bool MathExactToleranceTest(std::string&);
+bool MathRepresentativeLineTest(std::string&);
 bool SolverOrderingTest(std::string&);
 bool SolverMinimumApertureTest(std::string&);
 bool testConfiguration(bool& retflag);
