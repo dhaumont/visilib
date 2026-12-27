@@ -783,7 +783,7 @@ namespace
             << cMaxVertexCount << "], keeping " << value << std::endl;
     }
 
-    /* Enum fields are stored as their numeric value, as in the previous text format, and
+    /* The other enum fields are stored as their numeric value, as in the previous text format, and
     must stay inside the enumerators the scene builders know about. */
     template <typename T>
     void readEnum(const nlohmann::json& root, const char* key, T& value, int count)
@@ -801,6 +801,18 @@ namespace
         }
         std::cerr << "config: key '" << key << "' must be an integer in [0, " << count
             << "[, keeping " << static_cast<int>(value) << std::endl;
+    }
+
+    /* The arithmetic is stored by its name, which does not depend on the libraries the enum was compiled with. One that
+    the solver was not compiled for is kept: it is the one of the file. */
+    void readPrecision(const nlohmann::json& root, const char* key, VisibilityExactQueryConfiguration::PrecisionType& value)
+    {
+        if (!root.contains(key))
+            return;
+        if (root[key].is_string() && VisibilityExactQueryConfiguration::findPrecision(root[key].get<std::string>(), value))
+            return;
+        std::cerr << "config: key '" << key << "' must be the name of an arithmetic, such as \"DOUBLE\", keeping "
+            << VisibilityExactQueryConfiguration::getPrecisionName(value) << std::endl;
     }
 
     std::string tolowerCopy(const std::string& text)
@@ -949,7 +961,7 @@ std::string DemoConfiguration::jsonString() const
     root["orderingRayCount"] = orderingRayCount;
     root["measureSamples"] = measureSamples;
     root["largeOccluders"] = largeOccluders;
-    root["precisionType"] = precisionType;
+    root["precisionType"] = VisibilityExactQueryConfiguration::getPrecisionName(precisionType);
     root["normalizationType"] = int(normalization);
     root["tolerance"] = tolerance;
     root["edgeChainTolerance"] = edgeChainTolerance;
@@ -1229,7 +1241,7 @@ void DemoConfiguration::readConfig(const std::string& filename)
     occluders.clear();
     readString(root, "occluders", occluders);
     readNumber(root, "globalScaling", globalScaling);
-    readEnum(root, "precisionType", precisionType, VisibilityExactQueryConfiguration::PRECISION_COUNT);
+    readPrecision(root, "precisionType", precisionType);
     readEnum(root, "solverType", solverType, VisibilityExactQueryConfiguration::SOLVER_COUNT);
     // Monte Carlo is a checkbox of its own: the combo holds the exact solvers only
     if (solverType == VisibilityExactQueryConfiguration::MONTE_CARLO)

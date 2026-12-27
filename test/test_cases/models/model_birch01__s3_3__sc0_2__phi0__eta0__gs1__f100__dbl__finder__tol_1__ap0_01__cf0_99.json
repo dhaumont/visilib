@@ -6,7 +6,7 @@
   "minimumApertureSize": 0.01,
   "normalization": false,
   "phi": 0,
-  "precisionType": 0,
+  "precisionType": "FLOAT",
   "scaling": 0.2,
   "sceneIndex": 30,
   "silhouetteOptimisation": true,

@@ -734,8 +734,14 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
     `visilib/src/query_<arithmetic>.cpp` per arithmetic instantiates `createExactQueryOfArithmetic`
     (`visibility_query_factory.h`) for the three line families. `visilib.h` then stops including `visilib.hpp`: a file that needs the solver templates
     (`test_math.cpp`) includes `visibility_exact_query.h` itself. A new arithmetic needs its `query_*.cpp` file, its
-    line in `visilib/CMakeLists.txt`, and its `extern` line in `visibility_query_factory.h` and its case in
-    `visilib.hpp`.
+    name in `VISILIB_ALL_ARITHMETICS` (root `CMakeLists.txt`), its `extern` line in `visibility_query_factory.h`, its case
+    in `visilib.hpp`, and its name and case in `getPrecisionName` and `isAvailable` (`visilib.h`).
+  - `VISILIB_ARITHMETICS` (CMake, default `DOUBLE;GMP_RATIONAL;LAZY_RATIONAL`) lists the arithmetics compiled. For the
+    others (`VisibilityExactQueryConfiguration::isAvailable` false), a query returns FAILURE, their tests are skipped, and
+    the demo shows the precision of a case as "not compiled". The case files store the precision by name
+    (`getPrecisionName`); the bake hash still holds the value of the enum.
+  - `USE_MPFI` is off by default: the lazy numbers keep their intervals in double only, then ask the values of the
+    arithmetic (`math_lazy.h`).
   - Undefined (option off, or the headers used alone): the header only mode, `visilib.h` brings the whole solver.
 
 ## 9. Investigation recipes that worked

@@ -103,18 +103,11 @@ set(Headers
     )
 
 if (VISILIB_COMPILED_LIBRARY)
-    set(Sources
-        src/visilib.cpp
-        src/query_float.cpp
-        src/query_double.cpp
-        src/query_leda_real.cpp
-        src/query_gmp_float.cpp
-        src/query_gmp_rational.cpp
-        src/query_lazy_rational.cpp
-        src/query_lazy_gmp_float.cpp
-        src/query_mpfr.cpp
-        src/query_lazy_mpfr.cpp
-        )
+    set(Sources src/visilib.cpp)
+    foreach (arithmetic ${VISILIB_ARITHMETICS})
+        string(TOLOWER ${arithmetic} name)
+        list(APPEND Sources src/query_${name}.cpp)
+    endforeach()
 endif()
 
 source_group( geometry FILES ${GeometrySrc} )

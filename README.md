@@ -87,7 +87,9 @@ demo/visilibDemo
 By default, CMake compiles the solver once, in the static library `visilib`, and the programs linked to it only read
 its declarations (the `VISILIB_COMPILED` definition, which the CMake target sets). Configure with
 `-DVISILIB_COMPILED_LIBRARY=OFF` for the header-only mode, where every file including `visilib.h` compiles the whole
-solver. A program that only includes the headers, without this CMake project, is in the header-only mode.
+solver. `-DVISILIB_ARITHMETICS="DOUBLE;GMP_RATIONAL;LAZY_RATIONAL"` (the default) lists the arithmetics the solver is
+compiled for, among `FLOAT`, `DOUBLE`, `LEDA_REAL`, `GMP_FLOAT`, `GMP_RATIONAL`, `MPFR`, `LAZY_RATIONAL`,
+`LAZY_GMP_FLOAT` and `LAZY_MPFR`; `-DUSE_MPFI=ON` adds MPFI intervals to the lazy ones. A program that only includes the headers, without this CMake project, is in the header-only mode.
 
 WINDOWS
 

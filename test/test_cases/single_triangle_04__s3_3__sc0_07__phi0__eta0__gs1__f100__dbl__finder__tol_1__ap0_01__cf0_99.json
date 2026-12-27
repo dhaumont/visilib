@@ -7,7 +7,7 @@
   "minimumApertureSize": 0.01,
   "normalization": false,
   "phi": 0.0,
-  "precisionType": 1,
+  "precisionType": "DOUBLE",
   "scaling": 0.07000001,
   "sceneIndex": 3,
   "silhouetteOptimisation": true,

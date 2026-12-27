@@ -55,19 +55,31 @@ namespace visilib
 #define VISILIB_QUERY_OF_ARITHMETIC(S) \
         template VisibilityExactQuery* createExactQueryOfArithmetic<S>(GeometryOccluderSet*, const VisibilityExactQueryConfiguration&, VisibilityQueryResult&)
 
+#ifndef VISILIB_NO_FLOAT
     extern VISILIB_QUERY_OF_ARITHMETIC(float);
+#endif
+#ifndef VISILIB_NO_DOUBLE
     extern VISILIB_QUERY_OF_ARITHMETIC(double);
-#ifdef ENABLE_LEDA
+#endif
+#if defined(ENABLE_LEDA) && !defined(VISILIB_NO_LEDA_REAL)
     extern VISILIB_QUERY_OF_ARITHMETIC(MathLedaReal);
 #endif
-#ifdef ENABLE_GMP
+#if defined(ENABLE_GMP) && !defined(VISILIB_NO_GMP_FLOAT)
     extern VISILIB_QUERY_OF_ARITHMETIC(MathGmpFloat);
+#endif
+#if defined(ENABLE_GMP) && !defined(VISILIB_NO_GMP_RATIONAL)
     extern VISILIB_QUERY_OF_ARITHMETIC(MathGmpRational);
+#endif
+#if defined(ENABLE_MPFR) && !defined(VISILIB_NO_MPFR)
+    extern VISILIB_QUERY_OF_ARITHMETIC(MathMpfr);
+#endif
+#if defined(ENABLE_GMP) && !defined(VISILIB_NO_LAZY_RATIONAL)
     extern VISILIB_QUERY_OF_ARITHMETIC(MathLazyRational);
+#endif
+#if defined(ENABLE_GMP) && !defined(VISILIB_NO_LAZY_GMP_FLOAT)
     extern VISILIB_QUERY_OF_ARITHMETIC(MathLazyGmpFloat);
 #endif
-#ifdef ENABLE_MPFR
-    extern VISILIB_QUERY_OF_ARITHMETIC(MathMpfr);
+#if defined(ENABLE_MPFR) && !defined(VISILIB_NO_LAZY_MPFR)
     extern VISILIB_QUERY_OF_ARITHMETIC(MathLazyMpfr);
 #endif
 #endif

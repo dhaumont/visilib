@@ -698,6 +698,10 @@ namespace
 #endif
              })
         {
+            if (skipPrecision("ShadowDiscontinuityTest", precision))
+            {
+                continue;
+            }
             std::vector<std::pair<MathVector3d, MathVector3d>> a, b;
             if (!traceCase(small, precision, a) || !traceCase(large, precision, b))
             {
@@ -899,6 +903,7 @@ namespace
         int rejected = 0;
         double seconds = 0.0;
         bool timedOut = false;
+        bool skipped = false; // the solver is not compiled for the arithmetic of the case
     };
 
     bool replayShadowCase(const std::string& aPath, VisibilityExactQueryConfiguration::SolverType aSolver, bool aRejectUselessEdges,
@@ -909,6 +914,11 @@ namespace
         if (!c.isShadowDiscontinuity())
         {
             return false;
+        }
+        if (skipPrecision("ShadowDiscontinuityTest", c.precisionType))
+        {
+            aReplay.skipped = true;
+            return true;
         }
         if (aLightSize > 0.0f)
         {
@@ -984,6 +994,10 @@ namespace
                 message += "useless edge rejection: case file missing\n";
                 return false;
             }
+            if (with.skipped)
+            {
+                continue;
+            }
             std::cout << "  glasses, " << run.name << ": with the rejection " << with.splits << " splits, " << with.rejected << " edges rejected, "
                       << std::fixed << std::setprecision(2) << with.seconds << "s" << (with.timedOut ? " (TIMEOUT)" : "") << ", " << with.arcs.size()
                       << " arcs; without " << without.splits << " splits, " << without.seconds << "s" << (without.timedOut ? " (TIMEOUT)" : "")
@@ -1044,6 +1058,10 @@ namespace
                 {
                     message += "cracked cubes: case file missing\n";
                     return false;
+                }
+                if (replay.skipped)
+                {
+                    continue;
                 }
 
                 // the arcs along the crack (x), near it: their y and their range of x
@@ -1118,6 +1136,10 @@ namespace
             {
                 message += "cracked cubes symmetry: case file missing\n";
                 return false;
+            }
+            if (replay.skipped)
+            {
+                continue;
             }
 
             // the arcs as polylines on the receiver plane, EEE apart from the others
@@ -1275,9 +1297,11 @@ bool ShadowDiscontinuityTest(std::string& message)
 #if defined(ENABLE_GMP)
                 // in exact arithmetic, every decision of the CSG is exact and its ties are broken by the simulation of
                 // simplicity: the lazy rational, which has the values of GMP rational, decided by intervals first
-                ok = checkPlanarOccluder(scene, phi, silhouette, false, VisibilityExactQueryConfiguration::LAZY_RATIONAL, message) && ok;
+                ok = (skipPrecision("ShadowDiscontinuityTest", VisibilityExactQueryConfiguration::LAZY_RATIONAL)
+                      || checkPlanarOccluder(scene, phi, silhouette, false, VisibilityExactQueryConfiguration::LAZY_RATIONAL, message)) && ok;
 #elif defined(ENABLE_GMP)
-                ok = checkPlanarOccluder(scene, phi, silhouette, false, VisibilityExactQueryConfiguration::GMP_RATIONAL, message) && ok;
+                ok = (skipPrecision("ShadowDiscontinuityTest", VisibilityExactQueryConfiguration::GMP_RATIONAL)
+                      || checkPlanarOccluder(scene, phi, silhouette, false, VisibilityExactQueryConfiguration::GMP_RATIONAL, message)) && ok;
 #endif
             }
         }

@@ -573,7 +573,8 @@ namespace
         {
             const size_t variantId = nextVariantId();
 
-            if (!isVariantSelected(variantId))
+            // a variant left out keeps its number: those of the others do not depend on the arithmetics compiled
+            if (!isVariantSelected(variantId) || skipPrecision("Solver suites", it->mPrecision))
             {
                 continue;
             }
@@ -626,6 +627,21 @@ double gQueryBudgetSeconds = cDefaultQueryBudgetSeconds;
 /* NO_TIMEOUT has the last word: a suite that asks for a budget of its own must not put the limit
 back on a run the command line took it off. */
 bool gQueryBudgetDisabled = false;
+
+bool skipPrecision(const char* aSuite, VisibilityExactQueryConfiguration::PrecisionType aPrecision)
+{
+    if (VisibilityExactQueryConfiguration::isAvailable(aPrecision))
+    {
+        return false;
+    }
+    static std::set<std::pair<std::string, int>> printed;
+    if (printed.insert({ aSuite, int(aPrecision) }).second)
+    {
+        std::cout << "  " << aSuite << ": the tests in " << VisibilityExactQueryConfiguration::getPrecisionName(aPrecision)
+                  << " are skipped, the solver is not compiled for it" << std::endl;
+    }
+    return true;
+}
 
 double queryBudgetSeconds()
 {
@@ -1850,6 +1866,10 @@ bool SolverCellFamiliesTest(std::string& errorMessage)
 
         for (VisibilityExactQueryConfiguration::PrecisionType precision : { VisibilityExactQueryConfiguration::DOUBLE, VisibilityExactQueryConfiguration::GMP_RATIONAL })
         {
+            if (skipPrecision("SolverCellFamiliesTest", precision))
+            {
+                continue;
+            }
             for (bool optimized : { true, false })
             {
                 VisibilityExactQueryConfiguration query;

@@ -46,15 +46,35 @@ option (USE_EMBREE "Fast ray casts with Intel Embree 4" ON)
 #visilib.h. OFF: the header only mode, where the library is empty and visilib.h brings the whole solver.
 option (VISILIB_COMPILED_LIBRARY "Compile the solver once in the visilib library" ON)
 
+#VISILIB_ARITHMETICS: the arithmetics the solver is compiled for, a list among VISILIB_ALL_ARITHMETICS. Each one left out
+#is quicker to build; a query asking for it fails, and its tests are skipped (see
+#VisibilityExactQueryConfiguration::isAvailable). DOUBLE, the default of a query, is always needed.
+set (VISILIB_ALL_ARITHMETICS FLOAT DOUBLE LEDA_REAL GMP_FLOAT GMP_RATIONAL MPFR LAZY_RATIONAL LAZY_GMP_FLOAT LAZY_MPFR)
+set (VISILIB_ARITHMETICS "DOUBLE;GMP_RATIONAL;LAZY_RATIONAL" CACHE STRING "The arithmetics the solver is compiled for")
+foreach (arithmetic ${VISILIB_ARITHMETICS})
+    if (NOT arithmetic IN_LIST VISILIB_ALL_ARITHMETICS)
+        message(FATAL_ERROR "VISILIB_ARITHMETICS: unknown arithmetic ${arithmetic} (among ${VISILIB_ALL_ARITHMETICS})")
+    endif()
+endforeach()
+if (NOT DOUBLE IN_LIST VISILIB_ARITHMETICS)
+    message(FATAL_ERROR "VISILIB_ARITHMETICS: DOUBLE is missing, the default arithmetic of a query")
+endif()
+foreach (arithmetic ${VISILIB_ALL_ARITHMETICS})
+    if (NOT arithmetic IN_LIST VISILIB_ARITHMETICS)
+        add_definitions(-DVISILIB_NO_${arithmetic})
+    endif()
+endforeach()
+message(STATUS "Arithmetics of the solver: ${VISILIB_ARITHMETICS}")
+
 #Set USE_LEDA flag to True to enable exact arithmetic computation with LEDA library (default:false)
 set (USE_LEDA True)
 set (USE_GMP True)
 set (USE_MPFR True)
 
-#Set USE_MPFI to ON to add the MPFI intervals to the lazy exact rational (LAZY_RATIONAL: GMP rational filtered by double
-#intervals, then MPFI intervals), when MPFI is found (default: ON). Without it, LAZY_RATIONAL is still built with GMP, its
-#comparisons close to a tie decided by the exact values directly (the same answers, slower on deep expressions).
-option (USE_MPFI "Filter the lazy exact rational with MPFI intervals" ON)
+#The lazy numbers (LAZY_RATIONAL, LAZY_GMP_FLOAT, LAZY_MPFR) keep their intervals in double only: a comparison these do not
+#decide is decided by the values of the arithmetic. Set USE_MPFI to ON to add, between the two, MPFI intervals of 256 bits,
+#when MPFI is found (default: OFF). The answers of LAZY_RATIONAL are the same, only its cost differs.
+option (USE_MPFI "Filter the lazy numbers with MPFI intervals after the double ones" OFF)
 
 if (USE_GMP)
    add_definitions(-DENABLE_GMP)

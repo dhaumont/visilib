@@ -67,6 +67,88 @@ namespace visilib
             , PRECISION_COUNT
         };
 
+        /** @brief The name of an arithmetic, the one of its enumerator: the case files and the trace store it.*/
+        static const char* getPrecisionName(PrecisionType aPrecision)
+        {
+            switch (aPrecision)
+            {
+            case FLOAT: return "FLOAT";
+            case DOUBLE: return "DOUBLE";
+#ifdef ENABLE_LEDA
+            case LEDA_REAL: return "LEDA_REAL";
+#endif
+#ifdef ENABLE_GMP
+            case GMP_FLOAT: return "GMP_FLOAT";
+            case GMP_RATIONAL: return "GMP_RATIONAL";
+#endif
+#ifdef ENABLE_MPFR
+            case MPFR: return "MPFR";
+#endif
+#if defined(ENABLE_GMP)
+            case LAZY_RATIONAL: return "LAZY_RATIONAL";
+            case LAZY_GMP_FLOAT: return "LAZY_GMP_FLOAT";
+#endif
+#ifdef ENABLE_MPFR
+            case LAZY_MPFR: return "LAZY_MPFR";
+#endif
+            default: return "UNKNOWN";
+            }
+        }
+
+        /** @brief The arithmetic of a name (see getPrecisionName); false, and aPrecision untouched, when there is none.*/
+        static bool findPrecision(const std::string& aName, PrecisionType& aPrecision)
+        {
+            for (int i = 0; i < PRECISION_COUNT; i++)
+            {
+                if (aName == getPrecisionName(PrecisionType(i)))
+                {
+                    aPrecision = PrecisionType(i);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** @brief Whether the solver was compiled for an arithmetic: every one of PrecisionType, but those left out by a
+        VISILIB_NO_... definition (the CMake variable VISILIB_ARITHMETICS). They keep their place in the enum; a
+        query asking for one fails.*/
+        static bool isAvailable(PrecisionType aPrecision)
+        {
+            switch (aPrecision)
+            {
+#ifndef VISILIB_NO_FLOAT
+            case FLOAT:
+#endif
+#ifndef VISILIB_NO_DOUBLE
+            case DOUBLE:
+#endif
+#if defined(ENABLE_LEDA) && !defined(VISILIB_NO_LEDA_REAL)
+            case LEDA_REAL:
+#endif
+#if defined(ENABLE_GMP) && !defined(VISILIB_NO_GMP_FLOAT)
+            case GMP_FLOAT:
+#endif
+#if defined(ENABLE_GMP) && !defined(VISILIB_NO_GMP_RATIONAL)
+            case GMP_RATIONAL:
+#endif
+#if defined(ENABLE_MPFR) && !defined(VISILIB_NO_MPFR)
+            case MPFR:
+#endif
+#if defined(ENABLE_GMP) && !defined(VISILIB_NO_LAZY_RATIONAL)
+            case LAZY_RATIONAL:
+#endif
+#if defined(ENABLE_GMP) && !defined(VISILIB_NO_LAZY_GMP_FLOAT)
+            case LAZY_GMP_FLOAT:
+#endif
+#if defined(ENABLE_MPFR) && !defined(VISILIB_NO_LAZY_MPFR)
+            case LAZY_MPFR:
+#endif
+                return true;
+            default:
+                return false;
+            }
+        }
+
         /** @brief The order in which the sequential solver subtracts the occluders and their faces (see VisibilityOccluderOrdering)*/
         enum OccluderOrderingType
         {

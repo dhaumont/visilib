@@ -102,6 +102,10 @@ bool VisibilityTest(std::string& )
     {
         for (auto precision : precisions)
         {
+            if (skipPrecision("VisibilityTest", precision))
+            {
+                continue;
+            }
             for (auto globalScaling : globalScalings)
             {
                 for (auto v0 : vertexCount)
@@ -260,6 +264,10 @@ namespace
 #endif
         for (auto precision : precisions)
         {
+            if (skipPrecision("PointVisibilityTest", precision))
+            {
+                continue;
+            }
             for (auto normalization : { NO_NORMALIZATION, CHART_NORMALIZATION, HYPERSPHERE_NORMALIZATION })
             {
                 // the from-region query always runs the aperture finder
@@ -482,6 +490,10 @@ bool LazyFloatAgreementTest(std::string&)
     bool result = true;
     for (const auto& pair : pairs)
     {
+        if (skipPrecision("LazyFloatAgreementTest", pair.first) || skipPrecision("LazyFloatAgreementTest", pair.second))
+        {
+            continue;
+        }
         size_t agreed = 0, skipped = 0, count = 0;
         double eagerSeconds = 0.0, lazySeconds = 0.0;
 #if defined(ENABLE_GMP)

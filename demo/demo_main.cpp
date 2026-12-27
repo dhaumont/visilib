@@ -1601,6 +1601,13 @@ namespace visilibDemo
         }
 
         /* Compute the current settings: at the next frame, once the polygons are up to date. */
+        /* Whether the exact queries of the settings cannot run: the solver was not compiled for their arithmetic. The
+        ambient occlusion runs none. */
+        bool isPrecisionMissing() const
+        {
+            return !mDemoConfiguration.isAmbientOcclusion() && !VisibilityExactQueryConfiguration::isAvailable(mDemoConfiguration.precisionType);
+        }
+
         void requestCompute()
         {
             mComputeRequested = true;
@@ -1693,7 +1700,7 @@ namespace visilibDemo
 
             /* The animation moves the light once the query of its last position is answered, and computes the new
             position: each step is computed in full, but the interface is not frozen meanwhile. */
-            if (animated && !mDemoConfiguration.isAmbientOcclusion() && !isQueryRunning() && !mComputeRequested && !isBakeLocked())
+            if (animated && !mDemoConfiguration.isAmbientOcclusion() && !isQueryRunning() && !mComputeRequested && !isBakeLocked() && !isPrecisionMissing())
             {
                 stepAnimation();
                 mComputeRequested = true;
@@ -2371,6 +2378,14 @@ namespace visilibDemo
             }
         }
 
+        /* Why the button drawn last is disabled, when it is for its arithmetic. */
+        void showPrecisionMissing()
+        {
+            if (isPrecisionMissing() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("This build has no solver in %s: choose another Precision, or add it to VISILIB_ARITHMETICS (CMake).",
+                    VisibilityExactQueryConfiguration::getPrecisionName(mDemoConfiguration.precisionType));
+        }
+
         /* The top pane of the window, always visible: the Compute button and the status. A splitter below it sets
         its height; the settings scroll in the pane beneath. */
         void drawComputePane()
@@ -2402,10 +2417,11 @@ namespace visilibDemo
                 else
                 {
                     // the occluder set is still the one of before the edit: the edit is applied first
-                    ImGui::BeginDisabled(mEditingOccluders);
+                    ImGui::BeginDisabled(mEditingOccluders || isPrecisionMissing());
                     if (ImGui::Button("Bake##bake", buttonSize))
                         startBake();
                     ImGui::EndDisabled();
+                    showPrecisionMissing();
                 }
                 ImGui::SameLine();
                 ImGui::BeginDisabled(!mBakeOnDisk || mBaker.isRunning());
@@ -2428,12 +2444,14 @@ namespace visilibDemo
             else
             {
                 // the occluder set is still the one of before the edit: the edit is applied first
-                ImGui::BeginDisabled(mEditingOccluders);
+                ImGui::BeginDisabled(mEditingOccluders || isPrecisionMissing());
                 if (ImGui::Button(mDemoConfiguration.isAmbientOcclusion() ? "Render##compute" : "Compute##compute", buttonSize))
                     requestCompute();
                 ImGui::EndDisabled();
                 if (mEditingOccluders && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     ImGui::SetTooltip("Uncheck Edit in Occluders first: the transform is applied to the scene.");
+                else
+                    showPrecisionMissing();
             }
             if (split)
             {
@@ -2974,34 +2992,24 @@ namespace visilibDemo
 
             ImGui::Text("Arithmetic");
             ImGui::Indent();
-            const char* precision_items[] = {
-                "FLOAT",
-                "DOUBLE"
-#ifdef ENABLE_LEDA
-                , "LEDA_REAL"
-#endif
-#ifdef ENABLE_GMP
-                , "GMP_FLOAT"
-                , "GMP_RATIONAL"
-#endif
-#ifdef ENABLE_MPFR
-                , "MPFR"
-#endif
-#if defined(ENABLE_GMP)
-                , "LAZY_RATIONAL"
-                , "LAZY_GMP_FLOAT"
-#endif
-#ifdef ENABLE_MPFR
-                , "LAZY_MPFR"
-#endif
-            };
-            int precisionType = c.precisionType;
-            if (ImGui::Combo("Precision", &precisionType, precision_items, IM_ARRAYSIZE(precision_items)))
+            // the arithmetics the solver was compiled for; the one of a case file may be another
+            const std::string precisionName = std::string(VisibilityExactQueryConfiguration::getPrecisionName(c.precisionType))
+                + (VisibilityExactQueryConfiguration::isAvailable(c.precisionType) ? "" : " (not compiled)");
+            if (ImGui::BeginCombo("Precision", precisionName.c_str()))
             {
-                c.precisionType = (VisibilityExactQueryConfiguration::PrecisionType)precisionType;
-                forceDisplay = true;
+                for (int i = 0; i < VisibilityExactQueryConfiguration::PRECISION_COUNT; i++)
+                {
+                    const VisibilityExactQueryConfiguration::PrecisionType precision = VisibilityExactQueryConfiguration::PrecisionType(i);
+                    if (VisibilityExactQueryConfiguration::isAvailable(precision)
+                        && ImGui::Selectable(VisibilityExactQueryConfiguration::getPrecisionName(precision), c.precisionType == precision))
+                    {
+                        c.precisionType = precision;
+                        forceDisplay = true;
+                    }
+                }
+                ImGui::EndCombo();
             }
-            ImGui::TextDisabled("%s", DemoConfiguration::toStr(c.precisionType).c_str()); // validate that the enum and the string list match up
+            ImGui::TextDisabled("%s", DemoConfiguration::toStr(c.precisionType).c_str());
 
             const char* normalization_items[] = { "None", "Hypersphere", "Chart" };
             int normalization = int(c.normalization);
@@ -3159,7 +3167,7 @@ namespace visilibDemo
 
                 ImGui::Separator();
                 // they move the light: not while a bake on disk freezes it
-                ImGui::BeginDisabled(isQueryRunning() || isBakeLocked() || mDemoConfiguration.isAmbientOcclusion());
+                ImGui::BeginDisabled(isQueryRunning() || isBakeLocked() || mDemoConfiguration.isAmbientOcclusion() || isPrecisionMissing());
                 if (ImGui::Button("step")) {
                     // one step of the animation, computed
                     animated = false;
@@ -3598,9 +3606,12 @@ namespace visilibDemo
             case '9': selectOccluders("noisy_cube"); break;
 
             case 'e':
+                // the next arithmetic the solver was compiled for (DOUBLE always is)
                 current = static_cast<int>(mDemoConfiguration.precisionType);
-                current++;
-                if (current >= static_cast<int>(VisibilityExactQueryConfiguration::PRECISION_COUNT)) current = VisibilityExactQueryConfiguration::FLOAT;
+                do
+                {
+                    current = (current + 1) % static_cast<int>(VisibilityExactQueryConfiguration::PRECISION_COUNT);
+                } while (!VisibilityExactQueryConfiguration::isAvailable(static_cast<VisibilityExactQueryConfiguration::PrecisionType>(current)));
                 mDemoConfiguration.precisionType = static_cast<VisibilityExactQueryConfiguration::PrecisionType>(current);
                 displaySettings();
                 forceDisplay = true;

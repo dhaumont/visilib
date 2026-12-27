@@ -49,40 +49,55 @@ inline void configureArithmeticPrecision()
     S::set_default_precision(MathArithmetic<S>::bitsCount());
 }
 
-/* The query of the arithmetic and of the light the configuration asks for. */
+/* The query of the arithmetic and of the light the configuration asks for; null when the solver was not compiled for that
+arithmetic (see VisibilityExactQueryConfiguration::isAvailable). */
 inline VisibilityExactQuery* createExactQuery(GeometryOccluderSet* scene, const VisibilityExactQueryConfiguration& configuration, VisibilityQueryResult& result)
 {
     switch (configuration.precision)
     {
-#ifdef ENABLE_LEDA
+#if defined(ENABLE_LEDA) && !defined(VISILIB_NO_LEDA_REAL)
     case VisibilityExactQueryConfiguration::LEDA_REAL:
         return createExactQueryOfArithmetic<MathLedaReal>(scene, configuration, result);
 #endif
-#ifdef ENABLE_GMP
+#if defined(ENABLE_GMP) && !defined(VISILIB_NO_GMP_FLOAT)
     case VisibilityExactQueryConfiguration::GMP_FLOAT:
         configureArithmeticPrecision<MathGmpFloat>();
         return createExactQueryOfArithmetic<MathGmpFloat>(scene, configuration, result);
+#endif
+#if defined(ENABLE_GMP) && !defined(VISILIB_NO_GMP_RATIONAL)
     case VisibilityExactQueryConfiguration::GMP_RATIONAL:
         return createExactQueryOfArithmetic<MathGmpRational>(scene, configuration, result);
+#endif
+#if defined(ENABLE_GMP) && !defined(VISILIB_NO_LAZY_RATIONAL)
     case VisibilityExactQueryConfiguration::LAZY_RATIONAL:
         return createExactQueryOfArithmetic<MathLazyRational>(scene, configuration, result);
+#endif
+#if defined(ENABLE_GMP) && !defined(VISILIB_NO_LAZY_GMP_FLOAT)
     case VisibilityExactQueryConfiguration::LAZY_GMP_FLOAT:
         // the precision of the GMP floats the lazy values compute when the intervals do not decide
         configureArithmeticPrecision<MathGmpFloat>();
         return createExactQueryOfArithmetic<MathLazyGmpFloat>(scene, configuration, result);
 #endif
-#ifdef ENABLE_MPFR
+#if defined(ENABLE_MPFR) && !defined(VISILIB_NO_MPFR)
     case VisibilityExactQueryConfiguration::MPFR:
         configureArithmeticPrecision<MathMpfr>();
         return createExactQueryOfArithmetic<MathMpfr>(scene, configuration, result);
+#endif
+#if defined(ENABLE_MPFR) && !defined(VISILIB_NO_LAZY_MPFR)
     case VisibilityExactQueryConfiguration::LAZY_MPFR:
         configureArithmeticPrecision<MathMpfr>();
         return createExactQueryOfArithmetic<MathLazyMpfr>(scene, configuration, result);
 #endif
+#ifndef VISILIB_NO_DOUBLE
     case VisibilityExactQueryConfiguration::DOUBLE:
         return createExactQueryOfArithmetic<double>(scene, configuration, result);
-    default:
+#endif
+#ifndef VISILIB_NO_FLOAT
+    case VisibilityExactQueryConfiguration::FLOAT:
         return createExactQueryOfArithmetic<float>(scene, configuration, result);
+#endif
+    default:
+        return nullptr;
     }
 }
 
@@ -146,6 +161,14 @@ inline VisibilityResult runExactQuery(GeometryOccluderSet* scene, const float* v
     }
 
     VisibilityExactQuery* query = createExactQuery(scene, myConfiguration, result);
+    if (query == nullptr)
+    {
+        if (!configuration.silent)
+            std::cerr << "Error: the library was built without the arithmetic of the query (see VISILIB_ARITHMETICS)" << std::endl;
+        result.clear();
+        result.setVisibility(FAILURE, false);
+        return FAILURE;
+    }
 
     VisibilityResult visibility = query->arePolygonsVisible(vertices0, numVertices0, vertices1, numVertices1);
 

@@ -338,30 +338,7 @@ namespace visilib
 
         static const char* getName(VisibilityExactQueryConfiguration::PrecisionType aType)
         {
-            typedef VisibilityExactQueryConfiguration C;
-            switch (aType)
-            {
-            case C::FLOAT: return "FLOAT";
-            case C::DOUBLE: return "DOUBLE";
-#ifdef ENABLE_LEDA
-            case C::LEDA_REAL: return "LEDA_REAL";
-#endif
-#ifdef ENABLE_GMP
-            case C::GMP_FLOAT: return "GMP_FLOAT";
-            case C::GMP_RATIONAL: return "GMP_RATIONAL";
-#endif
-#ifdef ENABLE_MPFR
-            case C::MPFR: return "MPFR";
-#endif
-#if defined(ENABLE_GMP)
-            case C::LAZY_RATIONAL: return "LAZY_RATIONAL";
-            case C::LAZY_GMP_FLOAT: return "LAZY_GMP_FLOAT";
-#endif
-#ifdef ENABLE_MPFR
-            case C::LAZY_MPFR: return "LAZY_MPFR";
-#endif
-            default: return "UNKNOWN";
-            }
+            return VisibilityExactQueryConfiguration::getPrecisionName(aType);
         }
 
         static const char* getName(VisibilityExactQueryConfiguration::SolverType aType)

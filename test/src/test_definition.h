@@ -18,6 +18,13 @@ You should have received a copy of the GNU General Public License
 along with Visilib. If not, see <http://www.gnu.org/licenses/>
 */
 
+#pragma once
+
+#include "visilib.h"
+
+/* Whether the solver was not compiled for aPrecision (see VISILIB_ARITHMETICS): the tests in that arithmetic do not run,
+which is printed once for each suite.*/
+bool skipPrecision(const char* aSuite, visilib::VisibilityExactQueryConfiguration::PrecisionType aPrecision);
 
 bool MathCombinatorialTest(std::string&);
 bool MathPluckerParallelTest(std::string&);
