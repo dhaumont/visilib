@@ -142,7 +142,8 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
     the cell lies on (`sign` 1: the cell is where the plane is negative). An overload takes candidate hyperplanes
     (every registered edge the cell lies behind). These facets bound a **superset** of the cell's real lines.
   - `computeEdgesIntersectingQuadric`, `containsRealLines`, `computeExtremalStabbingLines` (every crossing of an
-    edge with the quadric, unfiltered: the witnesses and the representative line are built on them).
+    edge with the quadric, unfiltered: the witnesses and the representative line are built on them). When no edge
+    crosses it, the segments between the other pairs of vertices stand in: their lines are real, not extremal.
   - `getExtremalStabbingLinesBackTo3D(lines, polygon0, polygon1)`, what `extractStabbingLines` draws: only the ESL
     that cross both query planes inside both polygons (tolerance 1e-6 of the polygon size). A crossing that lies in
     the plane of a polygon (it meets the lines of all its edges) or crosses it outside is no line from the source to
@@ -827,16 +828,23 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   over every triangle 1.0; image mean 0.2248 vs 0.2325). The sequential solver's tree is right there. Not
   investigated: a visible cell of the AF ending as HIDDEN (dropped without a verdict, then `finish`) or a split the
   tree does not see. The random-point checks of 7.2 missed it (the streak is thin); the Monte Carlo image finds it.
-- Pieces of a split cell are dropped when `containsRealLines()` is false, that is when no edge of the polytope crosses the
-  quadric. Until 2026-12-27 it was also false for a cell whose vertices all lie on one side of the quadric, although an
+- Pieces of a split cell are dropped when `containsRealLines()` is false, that is when no edge of the polytope, nor any
+  segment between two of its vertices, crosses the quadric. Until 2026-12-27 it was also false for a cell whose vertices all lie on one side of the quadric, although an
   edge can cross it twice between two such ends: these cells hold real lines, and were lost (0.2% of the lines of the
   sequential solver on `degenerate_occlusion_fusion`, 16 lines of `SolverCellFamiliesTest`). Every edge is looked at
-  now (`MathEdgeCrossedTwiceTest`). Whether a cell without a crossing edge can still hold real lines is open.
-- **Sequential solver, visible leaves with blocked lines** (2026-12-27): on `degenerate_cube_grid` (light 0.1, double),
-  5 of the 289 visible leaves hold blocked lines too, though no occluder hyperplane cuts them. A cell whose
-  representative line misses a patch is taken as outside it without asking the outline (`classifyRelativeToSilhouette`),
-  the likely cause, not verified. Before the fix above there were 3 such leaves: the pieces it keeps change the later
-  splits, and 24 points of the receiver are brighter or darker for it (error against rays 0.36 before, 0.92 after, summed).
+  now. A cell without a crossing edge can still hold real lines: the quadric enters it through a face. The segments
+  between the other pairs of vertices are then looked at too, and one that crosses the quadric proves it
+  (`MathEdgeCrossedTwiceTest`). Summed over the degenerate scenes, the error against dense rays went from 22.5 to 8.1
+  (sequential) and from 81.2 to 20.2 (aperture finder). In theory the quadric can also miss every such segment and
+  still enter the cell; none was found among some 3000 dropped children.
+- **Sequential solver, visible leaves with blocked lines** (2026-12-27). The main cause is fixed: a child holding blocked
+  lines was dropped for want of a crossing edge (see above), the other child was outside the patch, so the pass found
+  nothing blocked and was reverted, blocked lines included. On `degenerate_occlusion_fusion` (light 0.3) 13 such leaves
+  became 2, on `degenerate_cube_grid` (light 0.1) 5 became 4.
+  - Most of what is left comes from cells built too small, for want of edges in their skeleton (next entry): the lines
+    lost were outside the hull of the child as built. A few on `degenerate_spike` have another cause, not traced.
+  - Asking the outline when the representative line misses the patch is no remedy: in the classification it changes
+    nothing, and cutting the cells with it makes `degenerate_spike` and `model_hand` worse.
 - **What the lattice check found** (`VISILIB_CHECK_LATTICE`, 2026-12-27). Not fixed, but the first:
   - Cells whose vertices all lie on one side of the quadric were taken for cells without a real line. Fixed the same
     day, see above.

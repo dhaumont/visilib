@@ -101,7 +101,8 @@ namespace visilib
         }
 
         /** @brief Return the subset of edges of the polytope that have an intersection with the Plucker Quadric (ie reprsents real line)
-       @return: a set containing all the edges <i,j> joining the vertices i and j with an intersection with the Plucker Quadric
+       @return: a set containing all the edges <i,j> joining the vertices i and j with an intersection with the Plucker Quadric;
+       when no edge has one, the other segments between two vertices that do (their real lines are in the cell, not extremal)
        */
 
         inline const std::set<std::pair<size_t, size_t>>& getEdgesIntersectingQuadric()
@@ -119,7 +120,8 @@ namespace visilib
 
         /** @brief Test if the polytope is valid (fast check)
 
-        A polytope is containsRealLines if it has edges, if the number of edges is not too high and if at least one edge crosses the Plucker Quadric
+        A polytope is containsRealLines if it has edges, if the number of edges is not too high and if at least one edge, or one segment between
+        two vertices, crosses the Plucker Quadric (see computeEdgesIntersectingQuadric)
         */
         inline bool containsRealLines() const;
 
@@ -157,7 +159,8 @@ namespace visilib
         template<class S> void computeExtremalStabbingLines(PluckerPolyhedron<P>* polyhedron, S Tolerance);
 
 
-        /** @brief Compute the list of edges intersecting the Plucker quadric*/
+        /** @brief Compute the list of edges intersecting the Plucker quadric, or of the segments between two vertices when no
+        edge does (see getEdgesIntersectingQuadric)*/
         template<class S> void computeEdgesIntersectingQuadric(PluckerPolyhedron<P>* aPolyhedron, S Tolerance, HelperStatisticCollector* aStatistic = nullptr);
 
 
@@ -485,6 +488,9 @@ namespace visilib
         bool mHasKeptFacets = false;                                     /** < @brief See getKeptFacets*/
         std::vector<size_t> mSplitPlanes;                                /** < @brief The hyperplanes of the splits of the ancestors (see getSplitPlanes)*/
         std::vector<GeometryPositionType> mSplitSides;                   /** < @brief The side of each of them the cell lies on (see getSplitPlaneSide)*/
+        /** @brief Whether the segment between two vertices crosses the Plucker quadric*/
+        template<class S> static bool isSegmentCrossingQuadric(const std::pair<size_t, size_t>& aSegment, PluckerPolyhedron<P>* aPolyhedron, S aTolerance, HelperStatisticCollector* aStatistic);
+
         std::set<std::pair<size_t, size_t> > mEdges;                      /** < @brief The edges of the polytope, each edge is defined by the indices of the two vertices supporting it*/
         std::set<std::pair<size_t, size_t> > mEdgesProcessed;
         std::vector<P> mExtremalStabbingLines;                           /** < @brief The ESL of the polytope, at the intersection of an edge and the Plucker Quadric*/
@@ -984,6 +990,34 @@ namespace visilib
     }
 
     template<class P> template<class S>
+    bool PluckerPolytope<P>::isSegmentCrossingQuadric(const std::pair<size_t, size_t>& aSegment, PluckerPolyhedron<P>* aPolyhedron, S aTolerance, HelperStatisticCollector* aStatistic)
+    {
+        const P& v1 = aPolyhedron->get(aSegment.first);
+        const P& v2 = aPolyhedron->get(aSegment.second);
+        const GeometryPositionType p1 = aPolyhedron->getQuadricRelativePosition(aSegment.first);
+        const GeometryPositionType p2 = aPolyhedron->getQuadricRelativePosition(aSegment.second);
+        /* With the symbolic perturbation the positions of the ends are exact, and so is the decision: the signs of the
+        quadric at the ends, and the exact comparisons of the apex of the quadratic. A tangency is one real line and no
+        interior. */
+        if constexpr (MathSoSSupported<P, S>::value)
+        {
+            /* An exact arithmetic, with or without the perturbation: the decision by exact comparisons, with no square
+            root (the roots of the quadratic have no exact value, and nothing is taken for zero). */
+            bool tangent = false;
+            const bool crosses = MathSoS<P, S>::edgeCrossesQuadric(v1, v2, p1, p2, tangent);
+            if (tangent && aStatistic != nullptr)
+            {
+                aStatistic->inc(SOS_TANGENCY_COUNT);
+            }
+            return crosses;
+        }
+        else
+        {
+            return MathGeometry::hasPluckerEdgeWithQuadricIntersection(v1, v2, p1, p2, aTolerance);
+        }
+    }
+
+    template<class P> template<class S>
     void PluckerPolytope<P>::computeEdgesIntersectingQuadric(PluckerPolyhedron<P>* polyhedron, S tolerance, HelperStatisticCollector* aStatistic)
     {
         //Only compute if the function has not been called already
@@ -993,40 +1027,35 @@ namespace visilib
             twice between two ends on the same side, and the cell holds real lines then. */
             if (mEdges.size() > 0)
             {
-                V_ASSERT(mEdgesIntersectingQuadric.empty());
                 V_ASSERT(!mVertices.empty());
 
-                for (auto iter = mEdges.begin(); iter != mEdges.end(); iter++)
+                for (const std::pair<size_t, size_t>& edge : mEdges)
                 {
-                    V_ASSERT(std::find(mVertices.begin(), mVertices.end(), iter->first) != mVertices.end());
-                    V_ASSERT(std::find(mVertices.begin(), mVertices.end(), iter->second) != mVertices.end());
-                
-                    const P& v1 = polyhedron->get(iter->first);
-                    const P& v2 = polyhedron->get(iter->second);
-                    GeometryPositionType p1 = polyhedron->getQuadricRelativePosition(iter->first);
-                    GeometryPositionType p2 = polyhedron->getQuadricRelativePosition(iter->second);
-                    /* With the symbolic perturbation the positions of the ends are exact, and so is the decision: the
-                    signs of the quadric at the ends, and the exact comparisons of the apex of the quadratic. A tangency
-                    is one real line and no interior. */
-                    bool crosses = false;
-                    if constexpr (MathSoSSupported<P, S>::value)
+                    V_ASSERT(std::find(mVertices.begin(), mVertices.end(), edge.first) != mVertices.end());
+                    V_ASSERT(std::find(mVertices.begin(), mVertices.end(), edge.second) != mVertices.end());
+
+                    if (isSegmentCrossingQuadric(edge, polyhedron, tolerance, aStatistic))
                     {
-                        /* An exact arithmetic, with or without the perturbation: the decision by exact comparisons, with no
-                        square root (the roots of the quadratic have no exact value, and nothing is taken for zero). */
-                        bool tangent = false;
-                        crosses = MathSoS<P, S>::edgeCrossesQuadric(v1, v2, p1, p2, tangent);
-                        if (tangent && aStatistic != nullptr)
+                        mEdgesIntersectingQuadric.insert(edge);
+                    }
+                }
+
+                /* The quadric can enter the cell through a face and leave its edges alone. The segment between any two
+                vertices is in the cell: one that crosses the quadric holds real lines of the cell, and stands for an edge. */
+                if (mEdgesIntersectingQuadric.empty())
+                {
+                    for (auto first = mVertices.begin(); first != mVertices.end(); first++)
+                    {
+                        for (auto second = std::next(first); second != mVertices.end(); second++)
                         {
-                            aStatistic->inc(SOS_TANGENCY_COUNT);
+                            const std::pair<size_t, size_t> segment(std::min(*first, *second), std::max(*first, *second));
+                            // the edges have been looked at above
+                            if (mEdges.count(segment) == 0 && mEdges.count(std::make_pair(segment.second, segment.first)) == 0
+                                && isSegmentCrossingQuadric(segment, polyhedron, tolerance, aStatistic))
+                            {
+                                mEdgesIntersectingQuadric.insert(segment);
+                            }
                         }
-                    }
-                    else
-                    {
-                        crosses = MathGeometry::hasPluckerEdgeWithQuadricIntersection(v1, v2, p1, p2, tolerance);
-                    }
-                    if (crosses)
-                    {
-                        mEdgesIntersectingQuadric.insert(*iter);
                     }
                 }
             }

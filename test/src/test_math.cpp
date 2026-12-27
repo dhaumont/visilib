@@ -2440,12 +2440,62 @@ static bool checkEdgeCrossedTwice(const char* aName)
 	return true;
 }
 
+/* The quadric can enter a cell through a face and leave its edges alone. The cell is a quadrilateral whose diagonals
+cross in m: the quadric is m.m + 1 and m.m + 4 at the ends of each, and stays above m.m + 0.8 on the sides. */
+template<class S>
+static bool checkFaceCrossedInside(const char* aName)
+{
+	typedef MathPlucker6<S> L;
+	const S tolerance = MathArithmetic<S>::Tolerance();
+	const double middles[] = { -0.25, 0.25, 0.0 };
+	const bool expected[] = { true, false, false };
+	for (int i = 0; i < 3; i++)
+	{
+		if (i == 2 && !MathIsExact<S>::value)
+		{
+			continue; // a tangency is told from a crossing in an exact arithmetic only
+		}
+		PluckerPolyhedron<L> polyhedron;
+		PluckerPolytope<L> polytope;
+		const double y[] = { 1, 0, -1, 0 };
+		const double z[] = { 0, 2, 0, -2 };
+		size_t corners[4];
+		for (int k = 0; k < 4; k++)
+		{
+			const L point(S(1), S(y[k]), S(z[k]), S(middles[i]), S(y[k]), S(z[k]));
+			corners[k] = polyhedron.add(point, MathPredicates::getQuadricRelativePosition(point, tolerance), false, tolerance);
+			polyhedron.initFacetsDescription(corners[k], { 100, 101, size_t(102 + k), size_t(102 + (k + 1) % 4) });
+		}
+		for (int k = 0; k < 4; k++)
+		{
+			polytope.addEdge(corners[k], corners[(k + 1) % 4], &polyhedron);
+		}
+		polytope.computeEdgesIntersectingQuadric(&polyhedron, tolerance);
+		if (polytope.containsRealLines() != expected[i])
+		{
+			std::cout << aName << ", face crossed inside: real lines " << polytope.containsRealLines() << ", expected " << expected[i] << " (middle " << middles[i] << ")" << std::endl;
+			return false;
+		}
+		for (const auto& segment : polytope.getEdgesIntersectingQuadric())
+		{
+			if (polytope.getEdges().count(segment) != 0)
+			{
+				std::cout << aName << ", face crossed inside: no side crosses the quadric" << std::endl;
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 bool MathEdgeCrossedTwiceTest(std::string&)
 {
-	bool ok = checkEdgeCrossedTwice<double>("double");
+	bool ok = checkEdgeCrossedTwice<double>("double") && checkFaceCrossedInside<double>("double");
 #ifdef ENABLE_GMP
 	ok = checkEdgeCrossedTwice<MathGmpRational>("GMP rational") && ok;
+	ok = checkFaceCrossedInside<MathGmpRational>("GMP rational") && ok;
 	ok = checkEdgeCrossedTwice<MathLazyRational>("lazy rational") && ok;
+	ok = checkFaceCrossedInside<MathLazyRational>("lazy rational") && ok;
 #endif
 	return ok;
 }
