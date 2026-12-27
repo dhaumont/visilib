@@ -457,6 +457,10 @@ namespace visilib
 
         aLeft->removeCollapsedEdges(aPolyhedron, tolerance, aStatistic);
         aRight->removeCollapsedEdges(aPolyhedron, tolerance, aStatistic);
+        // a merge in one of them changes vertices of the other: until neither has any (each merge takes an edge away)
+        while (aLeft->updateCollapsedEdges(aPolyhedron, tolerance, aStatistic) || aRight->updateCollapsedEdges(aPolyhedron, tolerance, aStatistic))
+        {
+        }
         V_ASSERT(aLeft->getEdgeCount() > 0);
         V_ASSERT(aRight->getEdgeCount() > 0);
         //V_ASSERT(aLeft->isValid(aPolyhedron, normalization.isUnitNorm(), tolerance));

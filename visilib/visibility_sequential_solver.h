@@ -813,6 +813,8 @@ namespace visilib
             {
                 continue;
             }
+            // the splits of other cells since this one was made may have proven some of its vertices one point
+            polytope->updateCollapsedEdges(polyhedron, mTolerance, query->getStatistic());
             polytope->computeEdgesIntersectingQuadric(polyhedron, mTolerance);
             if (isBlockedBySilhouette(polytope, polyhedron, aSilhouette) == OUTSIDE)
             {
@@ -1016,6 +1018,11 @@ namespace visilib
                 {
                     HelperScopedTimer timer(VisibilitySolver<P, S>::mQuery->getStatistic(), POLYTOPE_SPLIT);
 
+                    // the splits of other cells since this one was made may have proven some of its vertices one point
+                    if (myPolytopeToSplit->updateCollapsedEdges(myPolyhedron, mTolerance, VisibilitySolver<P, S>::mQuery->getStatistic()))
+                    {
+                        myPolytopeToSplit->computeEdgesIntersectingQuadric(myPolyhedron, mTolerance);
+                    }
                     myResult = PluckerPolytopeSplitter<P, S>::split(myPolyhedron, myHyperplane, myPolytopeToSplit, myPolytopeLeft, myPolytopeRight, myPolyhedronFace, mNormalization, mTolerance, VisibilitySolver<P, S>::mQuery->getStatistic());
                     VisibilitySolver<P, S>::mQuery->getStatistic()->countSplit(myResult);
 

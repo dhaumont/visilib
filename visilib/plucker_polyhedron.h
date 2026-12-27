@@ -265,7 +265,7 @@ namespace visilib
             mHasApproximation[anIndex] = 0;
             mSerials[anIndex] = mNextSerial++;
             mSideCache[anIndex].clear();
-            mDescriptionVersion++;
+            mDescriptionVersions[anIndex] = ++mDescriptionVersion;
         }
 
         /** @brief Add a facet (index of an hyperplane) to the combinatorial description of a vertex
@@ -290,7 +290,7 @@ namespace visilib
             facets = someFacets;
             std::sort(facets.begin(), facets.end());
             facets.erase(std::unique(facets.begin(), facets.end()), facets.end());
-            mDescriptionVersion++;
+            mDescriptionVersions[aVertex] = ++mDescriptionVersion;
         }
 
 
@@ -345,6 +345,13 @@ namespace visilib
             return mDescriptionVersion;
         }
 
+        /** @brief The version of the descriptions (see getDescriptionVersion) when the one of the vertex aVertex last changed,
+        or when the vertex was added.*/
+        unsigned long long getDescriptionVersion(size_t aVertex) const
+        {
+            return mDescriptionVersions[aVertex];
+        }
+
     private:
         /**@brief Check that the vertex has a valid facet description
 
@@ -365,6 +372,7 @@ namespace visilib
         unsigned long long mNextSerial = 0;                           /** < @brief The serial number of the next point*/
         std::vector<std::vector<std::pair<unsigned long long, signed char>>> mSideCache; /** < @brief The sides of each point of the hyperplanes, by their serial number*/
         unsigned long long mDescriptionVersion = 0;                   /** < @brief See getDescriptionVersion*/
+        std::vector<unsigned long long> mDescriptionVersions;         /** < @brief The version of the last change of each point (see getDescriptionVersion)*/
         mutable std::vector<MathPlucker6d> mApproximations;           /** < @brief The double approximation of each point, once asked (see getApproximation)*/
         mutable std::vector<char> mHasApproximation;                  /** < @brief Whether the approximation of each point has been computed*/
         std::vector<P> mPerturbations;                                /** < @brief The perturbation direction of each perturbed hyperplane*/
@@ -386,6 +394,7 @@ namespace visilib
         mHasInputLine.push_back(0);
         mHigherTerms.push_back(std::vector<P>());
         mSerials.push_back(mNextSerial++);
+        mDescriptionVersions.push_back(mDescriptionVersion);
         mSideCache.push_back(std::vector<std::pair<unsigned long long, signed char>>());
         mApproximations.push_back(MathPlucker6d::Zero());
         mHasApproximation.push_back(0);
@@ -424,6 +433,7 @@ namespace visilib
             mSerials.push_back(mNextSerial++);
         }
         mSerials.resize(size);
+        mDescriptionVersions.resize(size, mDescriptionVersion);
         mSideCache.resize(size);
         mDescriptionVersion++;
         mApproximations.resize(size, MathPlucker6d::Zero());
@@ -449,7 +459,7 @@ namespace visilib
     void PluckerPolyhedron<P>::addToFacetsDescription(size_t aVertice, size_t aFace)
     {
         V_ASSERT(isValid(aVertice));
-        mDescriptionVersion++;
+        mDescriptionVersions[aVertice] = ++mDescriptionVersion;
 
         size_t length = mFacetsDescription[aVertice].size();
 

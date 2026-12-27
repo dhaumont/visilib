@@ -20,6 +20,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -134,9 +135,18 @@ namespace visilib
 
         @param polyhedron: the polyhedron containing all the vertices definition
         @param S: the tolerance against which the length of the edges is tested
+        @return true when vertices were merged: the edges crossing the quadric and the extremal stabbing lines have to be
+        computed again
         */
 
         template<class S> bool removeCollapsedEdges(PluckerPolyhedron<P>* polyhedron, S Tolerance, HelperStatisticCollector* aStatistic = nullptr);
+
+        /** @brief removeCollapsedEdges, when the description of a vertex has changed since it last ran on this polytope.
+
+        A split leaves no collapsed edge in the cells it makes, but the cells share their vertices: the split of another
+        cell may add to two of them hyperplanes that prove them one point. So a solver calls this on each cell it comes
+        back to.*/
+        template<class S> bool updateCollapsedEdges(PluckerPolyhedron<P>* aPolyhedron, S aTolerance, HelperStatisticCollector* aStatistic = nullptr);
 
 
         /** @brief Compute the extremal stabbing lines of the polytope.
@@ -442,6 +452,8 @@ namespace visilib
         bool mHasCachedFacets = false;
         const void* mCachedFacetsPolyhedron = nullptr;
         unsigned long long mCachedFacetsVersion = 0;
+        unsigned long long mCollapseVersion = 0;                         /** < @brief The version of the descriptions when removeCollapsedEdges last ran (see updateCollapsedEdges)*/
+        bool mHasCollapseVersion = false;                                /** < @brief Whether removeCollapsedEdges has run*/
         std::shared_ptr<RepresentativeLine<P>> mCachedRepresentative;    /** < @brief The representative line (see getCachedRepresentativeLine)*/
         const void* mCachedRepresentativePolyhedron = nullptr;
         bool mCachedRepresentativeOptimised = false;
@@ -607,6 +619,9 @@ namespace visilib
         The ends of the collapsed edges are merged (the lowest index stands for its group, and lies on every hyperplane
         of the group), and the other edges are carried to the merged vertices, the ones joining a group to itself left
         out. */
+        mCollapseVersion = polyhedron->getDescriptionVersion();
+        mHasCollapseVersion = true;
+
         bool symbolic = false;
         if constexpr (MathSoSSupported<P, S>::value)
         {
@@ -741,6 +756,8 @@ namespace visilib
         const std::set<std::pair<size_t, size_t>> edges = mEdges;
         mEdges.clear();
         mVertices.clear();
+        mEdgesIntersectingQuadric.clear();
+        mExtremalStabbingLines.clear();
         invalidateCaches();
         for (const auto& edge : edges)
         {
@@ -752,6 +769,16 @@ namespace visilib
             }
         }
         return true;
+    }
+
+    template<class P> template<class S>
+    bool PluckerPolytope<P>::updateCollapsedEdges(PluckerPolyhedron<P>* aPolyhedron, S aTolerance, HelperStatisticCollector* aStatistic)
+    {
+        const bool hasChanged = !mHasCollapseVersion || std::any_of(mVertices.begin(), mVertices.end(), [&](size_t aVertex)
+        {
+            return aPolyhedron->getDescriptionVersion(aVertex) > mCollapseVersion;
+        });
+        return hasChanged && removeCollapsedEdges(aPolyhedron, aTolerance, aStatistic);
     }
 
     template<class P> template<class S>

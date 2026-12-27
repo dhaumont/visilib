@@ -250,6 +250,8 @@ namespace visilib
         }
         {
             HelperScopedTimer timer(VisibilitySolver<P, S>::mQuery->getStatistic(), STABBING_LINE_EXTRACTION);
+            // the splits of other cells since this one was made may have proven some of its vertices one point
+            aPolytope->updateCollapsedEdges(myPolyhedron, mTolerance, VisibilitySolver<P, S>::mQuery->getStatistic());
             aPolytope->computeEdgesIntersectingQuadric(myPolyhedron, mTolerance, VisibilitySolver<P, S>::mQuery->getStatistic());
         }
         if (!aPolytope->containsRealLines())
