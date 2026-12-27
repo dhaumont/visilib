@@ -56,6 +56,28 @@ namespace visilib
 
         static constexpr size_t cNoPlaneIndex = static_cast<size_t>(-1);
 
+        /** @brief In an exact arithmetic, the side of the hyperplane aPlaneIndex the polytope lies on when it split an
+        ancestor of the polytope (see PluckerPolytope::getSplitPlaneSide), else ON_UNKNOWN_POSITION. The polytope is the
+        part of that ancestor on one side, whatever splits followed, and the history answers before the vertices: the
+        solvers skip that split, and getRelativePosition answers the same. Asked of a vertex created later at a
+        degenerate point (on the hyperplane, without it in its facet description), the symbolic perturbation can put it
+        on the other side, and the predicates would disagree with the splits that made the cell. A cell that came to lie
+        in the hyperplane answers its side as well.
+        In floating point the computed signs decide, as they did when the splits were made: a cell the rounding shows
+        across the hyperplane is cut, and the predicates agree with the splits. Taking the history there changed answers
+        on grazing cells and slowed some queries down (breakfast room, 2026-12-27).*/
+        template <class P, class S> static GeometryPositionType getSplitHistorySide(const PluckerPolytope<P>* aPolytope, size_t aPlaneIndex)
+        {
+            if constexpr (MathIsExact<S>::value)
+            {
+                return aPolytope->getSplitPlaneSide(aPlaneIndex);
+            }
+            else
+            {
+                return ON_UNKNOWN_POSITION;
+            }
+        }
+
         /** @brief With the symbolic perturbation of an exact arithmetic (see MathSoS), the side of the vertex v of the
         hyperplane aPlane, perturbed when it is the polyhedron hyperplane aPlaneIndex: write it to aPosition and return
         true. Return false, leaving aPosition, when the polyhedron does not carry the perturbation.*/
@@ -289,14 +311,10 @@ namespace visilib
         bool hasPointOnTheRight = false;
         bool hasPointOnBoundary = false;
 
-        /* A hyperplane that split an ancestor of the polytope: the polytope is the part of the ancestor on one side of
-        it, and stays there whatever splits followed. The history answers before the vertices. Asked of a vertex created
-        later at a degenerate point (on the hyperplane, without it in its facet description), the symbolic perturbation
-        can put that vertex on the other side, and the predicates would then disagree with the splits that made the cell
-        (see PluckerPolytope::getSplitPlaneSide). A cell that came to lie in the hyperplane answers its side as well.*/
+        // a hyperplane that split an ancestor of the polytope, in an exact arithmetic: the history answers (see getSplitHistorySide)
         if (aPlaneIndex != cNoPlaneIndex)
         {
-            const GeometryPositionType knownSide = aPolytope->getSplitPlaneSide(aPlaneIndex);
+            const GeometryPositionType knownSide = getSplitHistorySide<P, S>(aPolytope, aPlaneIndex);
             if (knownSide != ON_UNKNOWN_POSITION)
             {
                 return knownSide;

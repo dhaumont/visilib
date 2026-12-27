@@ -825,8 +825,8 @@ namespace visilib
             }
 
             const OutlinePlane &plane = mOutlinePlanes[planeToCut];
-            // a cell on one side of the plane of a split of its ancestors: the plane cannot cut it
-            if (polytope->getSplitPlaneSide(plane.mHyperplane) != ON_UNKNOWN_POSITION)
+            // a cell on one side of the plane of a split of its ancestors, in an exact arithmetic: the plane cannot cut it
+            if (MathPredicates::getSplitHistorySide<P, S>(polytope, plane.mHyperplane) != ON_UNKNOWN_POSITION)
             {
                 query->getStatistic()->inc(SPLIT_PLANE_SKIPPED_COUNT);
                 continue;
@@ -1004,8 +1004,9 @@ namespace visilib
                 V_TRACE("Creating myPolytopeLeft: " << myPolytopeLeft);
                 V_TRACE("Creating myPolytopeRight: " << myPolytopeRight);
                 /* A cell on one side of the plane of a split of its ancestors (a collinear piece of this pass, or of
-                another occluder, cut it there): the split cannot cut it, and its side is known. */
-                const GeometryPositionType knownSide = myPolytopeToSplit->getSplitPlaneSide(myPolyhedronFace);
+                another occluder, cut it there): the split cannot cut it, and its side is known in an exact arithmetic
+                (see MathPredicates::getSplitHistorySide). */
+                const GeometryPositionType knownSide = MathPredicates::getSplitHistorySide<P, S>(myPolytopeToSplit, myPolyhedronFace);
                 if (knownSide != ON_UNKNOWN_POSITION)
                 {
                     VisibilitySolver<P, S>::mQuery->getStatistic()->inc(SPLIT_PLANE_SKIPPED_COUNT);

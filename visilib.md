@@ -222,7 +222,10 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
     hyperplane, without it in its facet description) gets a symbolic (SoS) side that can contradict the history:
     `SolverCellFamiliesTest` (GMP_RATIONAL) lost 656 visible lines to a cell whose outline plane was skipped, then
     ignored after the pass (`skipStraddleScan`). A cell lying flat in the hyperplane answers its side, not
-    `ON_BOUNDARY` (2026-12-27; findings in `plans/plan_split_skip.md`);
+    `ON_BOUNDARY` (2026-12-27; findings in `plans/plan_split_skip.md`). All of this in the exact arithmetics only
+    (`MathPredicates::getSplitHistorySide`, `MathIsExact`): in DOUBLE the computed signs decide as before, the splits
+    run and only the counting changed. With the history in DOUBLE, the breakfast room (every 40th patch) flipped 4
+    grazing sides, 3 of them away from the GMP_RATIONAL answer, and 3 queries that took 6–19 s went past 30 s;
   - "Splits" (`POLYTOPE_SPLIT_COUNT`) counts the cuts only (2026-12-26; it counted every split run before):
     `SPLIT_PLANE_SKIPPED_COUNT` the splits skipped as above, `SPLIT_MISSED_COUNT` those run that cut nothing;
   - statistics: `SILHOUETTE_PIECE_COUNT`, `SILHOUETTE_MERGED_EDGE_COUNT`, `SILHOUETTE_LINE_COUNT`,

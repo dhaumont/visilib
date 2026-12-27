@@ -463,8 +463,9 @@ namespace visilib
                 PluckerPolytope<P>* myPolytopeRight = new PluckerPolytope<P>();
 
                 /* A cell on one side of the plane of a split of its ancestors (an edge on the same line, of another
-                silhouette, cut it there): the split cannot cut it, and its side is known. */
-                const GeometryPositionType knownSide = aPolytope->getSplitPlaneSide(myPolyhedronFace);
+                silhouette, cut it there): the split cannot cut it, and its side is known in an exact arithmetic (see
+                MathPredicates::getSplitHistorySide). */
+                const GeometryPositionType knownSide = MathPredicates::getSplitHistorySide<P, S>(aPolytope, myPolyhedronFace);
                 if (knownSide != ON_UNKNOWN_POSITION)
                 {
                     VisibilitySolver<P, S>::mQuery->getStatistic()->inc(SPLIT_PLANE_SKIPPED_COUNT);
