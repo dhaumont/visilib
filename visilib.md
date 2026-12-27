@@ -762,6 +762,10 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   replays a case file (both solvers, several light sizes) and prints arcs; compile with the flags of
   `release/test/CMakeFiles/visilibTest.dir/flags.make` plus `demo/demo_helper.cpp`, linking LEDA, MPFI, MPFR, GMP,
   GLUT.
+- **Checking every cell**: with the environment variable `VISILIB_CHECK_POLYTOPES=1`, in release as in debug,
+  `PluckerPolytope::checkValidity` runs the complete test `isValid` on the initial cell, on each cell the aperture finder
+  visits and on each cell the sequential solver keeps after a split. The first invalid one is described on the error
+  output and the program aborts. Off by default (unset, empty or 0), in debug too; read once per process.
 - **Temporary instrumentation** guarded by an environment variable (`if (getenv("DBG...")) fprintf(stderr, ...)`),
   every line tagged with a marker comment, then removed by `git checkout` of the file once the cause is known.
 - **Follow one line**: pick a line known to be free (a ray cast with clearance against the boxes, in Python), then

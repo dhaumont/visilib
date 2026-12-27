@@ -876,6 +876,7 @@ namespace visilib
                     continue;
                 }
                 const int index = int(complex->getPolytopeCount());
+                piece->checkValidity(polyhedron, mNormalization.isUnitNorm(), mTolerance);
                 complex->appendPolytope(piece);
                 size_t pieceSlot = slot;
                 if (isSlotTaken)
@@ -1047,6 +1048,7 @@ namespace visilib
                     }
                     if (myPolytopeLeft->containsRealLines() && !smallLeft)
                     {
+                        myPolytopeLeft->checkValidity(myPolyhedron, mNormalization.isUnitNorm(), mTolerance);
                         complex->appendPolytope(myPolytopeLeft);
                     }
                     else
@@ -1069,6 +1071,7 @@ namespace visilib
                     }
                     if (myPolytopeRight->containsRealLines() && !smallRight)
                     {
+                        myPolytopeRight->checkValidity(myPolyhedron, mNormalization.isUnitNorm(), mTolerance);
                         complex->appendPolytope(myPolytopeRight);
                     }
                     else

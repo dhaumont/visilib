@@ -21,10 +21,13 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
+#include <iostream>
 #include <memory>
 #include <map>
 #include <type_traits>
 #include <set>
+#include <string>
 #include <unordered_set>
 #include "visibility_cell_status.h"
 #include "math_plucker_6.h"
@@ -379,6 +382,14 @@ namespace visilib
         The test performs a complete validation of the validity of the polytope
         */
         template<class S> bool isValid(PluckerPolyhedron<P>* polyhedron, bool normalization, S tolerance);
+
+        /** @brief Whether checkValidity tests the cells: the environment variable VISILIB_CHECK_POLYTOPES is set, to
+        something else than 0. Off by default, in release as in debug. The variable is read once, at the first cell.*/
+        static bool isValidityCheckEnabled();
+
+        /** @brief When isValidityCheckEnabled, test the polytope with isValid, and stop the program on an invalid one, its
+        errors written on the error output. Not an assertion: it runs in release too.*/
+        template<class S> void checkValidity(PluckerPolyhedron<P>* aPolyhedron, bool aNormalization, S aTolerance);
 
         /** @brief The representative line found for the polytope in the polyhedron (see MathGeometry::representativeLine),
         while the polytope and the facet descriptions of the polyhedron have not changed since: write it to aLine and
@@ -746,12 +757,27 @@ namespace visilib
     template<class P> template<class S>
     bool PluckerPolytope<P>::hasSomeEdgesCollapsed(PluckerPolyhedron<P>* polyhedron, S tolerance)
     {
+        /* With the symbolic perturbation, two ends are one point when they are equal in every term of epsilon, as in
+        removeCollapsedEdges: an edge epsilon long joins two different points of the perturbed scene, and is kept.*/
+        bool symbolic = false;
+        if constexpr (MathSoSSupported<P, S>::value)
+        {
+            symbolic = polyhedron->isSymbolic();
+        }
+
         for (auto iter = mEdges.begin(); iter != mEdges.end(); iter++)
         {
             const P& v1 = polyhedron->get(iter->first);
             const P& v2 = polyhedron->get(iter->second);
 
-            if (MathPredicates::isEdgeCollapsed(v1, v2, tolerance))
+            if constexpr (MathSoSSupported<P, S>::value)
+            {
+                if (symbolic && MathSoS<P, S>::areEqual(polyhedron->getSymbolicPoint(iter->first), polyhedron->getSymbolicPoint(iter->second)))
+                {
+                    return true;
+                }
+            }
+            if (!symbolic && MathPredicates::isEdgeCollapsed(v1, v2, tolerance))
             {
                 return true;
             }
@@ -855,7 +881,7 @@ namespace visilib
         if (hasSomeEdgesCollapsed(polyhedron, tolerance))
         {
             std::cerr << "   IsValid error: hasSomeEdgesCollapsed" << std::endl;
-            outputProperties(std::cout);
+            outputProperties(std::cerr);
 
             isValid = false;
         }
@@ -891,10 +917,31 @@ namespace visilib
 
         if (!isValid)
         {
-            outputProperties(std::cout,polyhedron);
+            outputProperties(std::cerr, polyhedron);
         }
 
         return isValid;
+    }
+
+    template<class P>
+    bool PluckerPolytope<P>::isValidityCheckEnabled()
+    {
+        static const bool isEnabled = []()
+        {
+            const char* value = std::getenv("VISILIB_CHECK_POLYTOPES");
+            return value != nullptr && std::string(value) != "" && std::string(value) != "0";
+        }();
+        return isEnabled;
+    }
+
+    template<class P> template<class S>
+    void PluckerPolytope<P>::checkValidity(PluckerPolyhedron<P>* aPolyhedron, bool aNormalization, S aTolerance)
+    {
+        if (isValidityCheckEnabled() && !isValid(aPolyhedron, aNormalization, aTolerance))
+        {
+            std::cerr << "Error: invalid polytope, the program is stopped (VISILIB_CHECK_POLYTOPES is set)" << std::endl;
+            std::abort();
+        }
     }
 
     template<class P> template<class S>

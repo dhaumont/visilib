@@ -261,7 +261,7 @@ namespace visilib
             return HIDDEN;
         }
 
-        V_ASSERT(aPolytope->isValid(myPolyhedron, mNormalization.isUnitNorm(), mTolerance));
+        aPolytope->checkValidity(myPolyhedron, mNormalization.isUnitNorm(), mTolerance);
 
         bool hasRay = false;
         std::vector<Silhouette*> myOccluders = anOccluders;

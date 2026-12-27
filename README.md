@@ -59,6 +59,8 @@ We also use [Doxygen](https://www.doxygen.nl/index.html) for documentation gener
 Visilib is partially unit tested, using the CMake framework. The implementation of the unit test is provided in the [/test/src/](https://github.com/dhaumont/visilib/tree/main/test/src) folder. 
 The name of executable to run the unit tests is **visilibTest**.
 
+Set the environment variable `VISILIB_CHECK_POLYTOPES=1` to check the validity of the polytopes during the computations (in release and in debug, off by default). The program stops at the first invalid one.
+
 ## How do I get set up? 
 
 * Summary of set up

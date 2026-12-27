@@ -302,7 +302,7 @@ namespace visilib
         }
 
         myPolytope->computeEdgesIntersectingQuadric(aPolyhedron, mTolerance);
-        V_ASSERT(myPolytope->isValid(aPolyhedron, mNormalization.isUnitNorm(), mTolerance));
+        myPolytope->checkValidity(aPolyhedron, mNormalization.isUnitNorm(), mTolerance);
 
         return myPolytope;
     }
