@@ -289,6 +289,20 @@ namespace visilib
         bool hasPointOnTheRight = false;
         bool hasPointOnBoundary = false;
 
+        /* A hyperplane that split an ancestor of the polytope: the polytope is the part of the ancestor on one side of
+        it, and stays there whatever splits followed. The history answers before the vertices. Asked of a vertex created
+        later at a degenerate point (on the hyperplane, without it in its facet description), the symbolic perturbation
+        can put that vertex on the other side, and the predicates would then disagree with the splits that made the cell
+        (see PluckerPolytope::getSplitPlaneSide). A cell that came to lie in the hyperplane answers its side as well.*/
+        if (aPlaneIndex != cNoPlaneIndex)
+        {
+            const GeometryPositionType knownSide = aPolytope->getSplitPlaneSide(aPlaneIndex);
+            if (knownSide != ON_UNKNOWN_POSITION)
+            {
+                return knownSide;
+            }
+        }
+
         const auto& myVertices = aPolytope->getVertices();
 
         /* In an exact arithmetic, the side of a vertex of a hyperplane of the polyhedron is recorded the first time it is

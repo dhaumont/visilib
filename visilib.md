@@ -212,7 +212,19 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
     (`isEdgeUselessForCell`, per piece); the hyperplane, the split tree and the logs take the first piece. The
     occluder ordering ranks an edge as its best ranked piece. The sequential solver walks the pieces, grouped by face
     (the three planes of a face in a row): a piece useless for a cell may have a collinear piece that is not, so a
-    hyperplane is not skipped for having been used already in the pass;
+    hyperplane is not skipped for having been used already in the pass. It is skipped per cell instead: a cell whose
+    ancestors were split by that hyperplane lies on one side of it (`PluckerPolytope::getSplitPlaneSide`, the planes
+    and sides of the splits kept by `inheritSplitPlanes`), so both solvers take that side without running the split
+    (the aperture finder then marks the edge processed, the sequential solver tries the face shadow, as after a split
+    that cuts nothing). On SINGLE_TRIANGLE_04 in the shadow mode, 38 of 44 attempts were such. The history also
+    answers first in `MathPredicates::getRelativePosition` (polytope overload, given the plane index), so every
+    predicate agrees with the skips. Without it, a vertex made by a later split at a degenerate point (exactly on the
+    hyperplane, without it in its facet description) gets a symbolic (SoS) side that can contradict the history:
+    `SolverCellFamiliesTest` (GMP_RATIONAL) lost 656 visible lines to a cell whose outline plane was skipped, then
+    ignored after the pass (`skipStraddleScan`). A cell lying flat in the hyperplane answers its side, not
+    `ON_BOUNDARY` (2026-12-27; findings in `plans/plan_split_skip.md`);
+  - "Splits" (`POLYTOPE_SPLIT_COUNT`) counts the cuts only (2026-12-26; it counted every split run before):
+    `SPLIT_PLANE_SKIPPED_COUNT` the splits skipped as above, `SPLIT_MISSED_COUNT` those run that cut nothing;
   - statistics: `SILHOUETTE_PIECE_COUNT`, `SILHOUETTE_MERGED_EDGE_COUNT`, `SILHOUETTE_LINE_COUNT`,
     `SILHOUETTE_CHAINED_PIECE_COUNT`.
   - measured (2026-12-23): `VisibilityTest` fails the same non-`LEDA_REAL` configurations as before. On the breakfast

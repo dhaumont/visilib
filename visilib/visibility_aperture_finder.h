@@ -462,16 +462,25 @@ namespace visilib
                 PluckerPolytope<P>* myPolytopeLeft = new PluckerPolytope<P>();
                 PluckerPolytope<P>* myPolytopeRight = new PluckerPolytope<P>();
 
+                /* A cell on one side of the plane of a split of its ancestors (an edge on the same line, of another
+                silhouette, cut it there): the split cannot cut it, and its side is known. */
+                const GeometryPositionType knownSide = aPolytope->getSplitPlaneSide(myPolyhedronFace);
+                if (knownSide != ON_UNKNOWN_POSITION)
+                {
+                    VisibilitySolver<P, S>::mQuery->getStatistic()->inc(SPLIT_PLANE_SKIPPED_COUNT);
+                    myResult = knownSide;
+                }
+                else
                 {
                     HelperScopedTimer timer(VisibilitySolver<P, S>::mQuery->getStatistic(), POLYTOPE_SPLIT);
-                    VisibilitySolver<P, S>::mQuery->getStatistic()->inc(POLYTOPE_SPLIT_COUNT);
 
 #ifdef OUTPUT_DEBUG_FILE
                     V_LOG(debugOutput, "PERFORM THE SPLIT", occlusionTreeNodeSymbol);
 #endif
                     myResult = PluckerPolytopeSplitter<P, S>::split(myPolyhedron, myHyperplane, aPolytope, myPolytopeLeft, myPolytopeRight, myPolyhedronFace, mNormalization, mTolerance, VisibilitySolver<P, S>::mQuery->getStatistic());
+                    VisibilitySolver<P, S>::mQuery->getStatistic()->countSplit(myResult);
 
-                    if (!VisibilitySolver<P, S>::mQuery->getConfiguration().silent && VisibilitySolver<P, S>::mQuery->getStatistic()->hasToDisplaySplitCount())
+                    if (myResult == ON_BOTH_SIDES && !VisibilitySolver<P, S>::mQuery->getConfiguration().silent && VisibilitySolver<P, S>::mQuery->getStatistic()->hasToDisplaySplitCount())
                     {
                         VisibilitySolver<P, S>::mQuery->getStatistic()->displayCounts();
                         std::cout << std::endl;

@@ -259,11 +259,30 @@ namespace visilib
             return mSplitPlanes;
         }
 
-        /** @brief The split planes of a cell made by splitting aParent with the hyperplane aPlane.*/
-        void inheritSplitPlanes(const PluckerPolytope<P>* aParent, size_t aPlane)
+        /** @brief The split planes of a cell made by splitting aParent with the hyperplane aPlane, the cell lying on the
+        side aSide of it (ON_NEGATIVE_SIDE or ON_POSITIVE_SIDE).*/
+        void inheritSplitPlanes(const PluckerPolytope<P>* aParent, size_t aPlane, GeometryPositionType aSide)
         {
             mSplitPlanes = aParent->mSplitPlanes;
             mSplitPlanes.push_back(aPlane);
+            mSplitSides = aParent->mSplitSides;
+            mSplitSides.push_back(aSide);
+        }
+
+        /** @brief The side of the hyperplane aPlane the cell lies on when an ancestor was split with it (ON_NEGATIVE_SIDE or
+        ON_POSITIVE_SIDE), else ON_UNKNOWN_POSITION. A cell made by a split lies on one side of its plane, and so do the
+        cells split from it, whether or not the plane is still one of their facets: a split with that plane cannot cut
+        it, and gives that side (a cell made without the history of its splits finds no plane).*/
+        GeometryPositionType getSplitPlaneSide(size_t aPlane) const
+        {
+            for (size_t i = 0; i < mSplitPlanes.size(); i++)
+            {
+                if (mSplitPlanes[i] == aPlane)
+                {
+                    return mSplitSides[i];
+                }
+            }
+            return ON_UNKNOWN_POSITION;
         }
 
         /** @brief The node of the cell in the split tree of the query (see VisibilitySplitTree), -1 when none.*/
@@ -423,6 +442,7 @@ namespace visilib
         std::vector<KeptFacet> mKeptFacets;                              /** < @brief See getKeptFacets*/
         bool mHasKeptFacets = false;                                     /** < @brief See getKeptFacets*/
         std::vector<size_t> mSplitPlanes;                                /** < @brief The hyperplanes of the splits of the ancestors (see getSplitPlanes)*/
+        std::vector<GeometryPositionType> mSplitSides;                   /** < @brief The side of each of them the cell lies on (see getSplitPlaneSide)*/
         std::set<std::pair<size_t, size_t> > mEdges;                      /** < @brief The edges of the polytope, each edge is defined by the indices of the two vertices supporting it*/
         std::set<std::pair<size_t, size_t> > mEdgesProcessed;
         std::vector<P> mExtremalStabbingLines;                           /** < @brief The ESL of the polytope, at the intersection of an edge and the Plucker Quadric*/

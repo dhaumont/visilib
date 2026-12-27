@@ -462,8 +462,9 @@ namespace visilib
         //V_ASSERT(aLeft->isValid(aPolyhedron, normalization.isUnitNorm(), tolerance));
         //V_ASSERT(aRight->isValid(aPolyhedron, normalization.isUnitNorm(), tolerance));
 
-        aLeft->inheritSplitPlanes(aPolytope, aPlaneID);
-        aRight->inheritSplitPlanes(aPolytope, aPlaneID);
+        // the left cell on the negative side of the plane, the right one on its positive side
+        aLeft->inheritSplitPlanes(aPolytope, aPlaneID, ON_NEGATIVE_SIDE);
+        aRight->inheritSplitPlanes(aPolytope, aPlaneID, ON_POSITIVE_SIDE);
         return ON_BOTH_SIDES;
     }
 }

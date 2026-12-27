@@ -825,14 +825,23 @@ namespace visilib
             }
 
             const OutlinePlane &plane = mOutlinePlanes[planeToCut];
+            // a cell on one side of the plane of a split of its ancestors: the plane cannot cut it
+            if (polytope->getSplitPlaneSide(plane.mHyperplane) != ON_UNKNOWN_POSITION)
+            {
+                query->getStatistic()->inc(SPLIT_PLANE_SKIPPED_COUNT);
+                continue;
+            }
             const P hyperplane = polyhedron->get(plane.mHyperplane);
             PluckerPolytope<P> *pieces[2] = { new PluckerPolytope<P>(), new PluckerPolytope<P>() };
             GeometryPositionType result = ON_UNKNOWN_POSITION;
             {
                 HelperScopedTimer timer(query->getStatistic(), POLYTOPE_SPLIT);
-                query->getStatistic()->inc(POLYTOPE_SPLIT_COUNT);
-                query->getStatistic()->inc(OUTLINE_SPLIT_COUNT);
                 result = PluckerPolytopeSplitter<P, S>::split(polyhedron, hyperplane, polytope, pieces[0], pieces[1], plane.mHyperplane, mNormalization, mTolerance, query->getStatistic());
+                query->getStatistic()->countSplit(result);
+                if (result == ON_BOTH_SIDES)
+                {
+                    query->getStatistic()->inc(OUTLINE_SPLIT_COUNT);
+                }
             }
             if (result != ON_BOTH_SIDES)
             {
@@ -993,13 +1002,22 @@ namespace visilib
                 PluckerPolytope<P> *myPolytopeRight = new PluckerPolytope<P>();
                 V_TRACE("Creating myPolytopeLeft: " << myPolytopeLeft);
                 V_TRACE("Creating myPolytopeRight: " << myPolytopeRight);
+                /* A cell on one side of the plane of a split of its ancestors (a collinear piece of this pass, or of
+                another occluder, cut it there): the split cannot cut it, and its side is known. */
+                const GeometryPositionType knownSide = myPolytopeToSplit->getSplitPlaneSide(myPolyhedronFace);
+                if (knownSide != ON_UNKNOWN_POSITION)
+                {
+                    VisibilitySolver<P, S>::mQuery->getStatistic()->inc(SPLIT_PLANE_SKIPPED_COUNT);
+                    myResult = knownSide;
+                }
+                else
                 {
                     HelperScopedTimer timer(VisibilitySolver<P, S>::mQuery->getStatistic(), POLYTOPE_SPLIT);
-                    VisibilitySolver<P, S>::mQuery->getStatistic()->inc(POLYTOPE_SPLIT_COUNT);
 
                     myResult = PluckerPolytopeSplitter<P, S>::split(myPolyhedron, myHyperplane, myPolytopeToSplit, myPolytopeLeft, myPolytopeRight, myPolyhedronFace, mNormalization, mTolerance, VisibilitySolver<P, S>::mQuery->getStatistic());
+                    VisibilitySolver<P, S>::mQuery->getStatistic()->countSplit(myResult);
 
-                    if (!VisibilitySolver<P, S>::mQuery->getConfiguration().silent && VisibilitySolver<P, S>::mQuery->getStatistic()->hasToDisplaySplitCount())
+                    if (myResult == ON_BOTH_SIDES && !VisibilitySolver<P, S>::mQuery->getConfiguration().silent && VisibilitySolver<P, S>::mQuery->getStatistic()->hasToDisplaySplitCount())
                     {
                         VisibilitySolver<P, S>::mQuery->getStatistic()->displayCounts();
                         V_TRACE("");

@@ -23,7 +23,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <map>
 #include <vector>
 #include <iomanip>
+#include <string>
 #include "visilib_core.h"
+#include "geometry_position_type.h"
 
 #ifdef WIN32
 #include "windows.h"
@@ -48,7 +50,11 @@ namespace visilib
     enum CounterType
     {
         RAY_COUNT,
+        /** @brief The splits that cut a cell in two; the splits SKIPPED, the cell lying on one side of the plane of a
+        split of its ancestors (see PluckerPolytope::getSplitPlaneSide); the splits run that cut nothing (MISSED).*/
         POLYTOPE_SPLIT_COUNT,
+        SPLIT_PLANE_SKIPPED_COUNT,
+        SPLIT_MISSED_COUNT,
         OCCLUDER_TRIANGLE_COUNT,
         /** @brief The representative lines the search asked for, and how each one came out
 
@@ -295,6 +301,8 @@ namespace visilib
         {
             counts["Rays"] = mCounts[RAY_COUNT];
             counts["Splits"] = mCounts[POLYTOPE_SPLIT_COUNT];
+            counts["Splits skipped"] = mCounts[SPLIT_PLANE_SKIPPED_COUNT];
+            counts["Splits without a cut"] = mCounts[SPLIT_MISSED_COUNT];
             counts["Occluders"] = mCounts[OCCLUDER_TRIANGLE_COUNT];
             counts["Rep. lines"] = mCounts[REPRESENTATIVE_LINE_ASKED_COUNT];
             counts["  in cell"] = mCounts[REPRESENTATIVE_LINE_DIRECT_COUNT];
@@ -363,10 +371,26 @@ namespace visilib
             std::cout << std::endl;
         }
 
+        /** @brief The splits skipped and those without a cut, after the split count, when there are any*/
+        std::string getSplitDetails() const
+        {
+            if (mCounts[SPLIT_PLANE_SKIPPED_COUNT] == 0 && mCounts[SPLIT_MISSED_COUNT] == 0)
+            {
+                return std::string();
+            }
+            return " (" + std::to_string(mCounts[SPLIT_PLANE_SKIPPED_COUNT]) + " skipped, " + std::to_string(mCounts[SPLIT_MISSED_COUNT]) + " without a cut)";
+        }
+
+        /** @brief Count a split that gave aResult: a cut when the cell is on both sides, else a split without a cut*/
+        void countSplit(GeometryPositionType aResult)
+        {
+            inc(aResult == ON_BOTH_SIDES ? POLYTOPE_SPLIT_COUNT : SPLIT_MISSED_COUNT);
+        }
+
         void displayCounts()
         {
             std::cout << "  [Rays:           " << mCounts[RAY_COUNT] << "]"<< std::endl
-                      << "  [Splits:         " << mCounts[POLYTOPE_SPLIT_COUNT] << "]" << std::endl
+                      << "  [Splits:         " << mCounts[POLYTOPE_SPLIT_COUNT] << getSplitDetails() << "]" << std::endl
                       << "  [Occluder:       " << mCounts[OCCLUDER_TRIANGLE_COUNT] << "]" << std::endl
                       << "  [Rep. lines:     " << mCounts[REPRESENTATIVE_LINE_ASKED_COUNT]
                       << " (in cell " << mCounts[REPRESENTATIVE_LINE_DIRECT_COUNT]
