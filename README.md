@@ -61,6 +61,8 @@ The name of executable to run the unit tests is **visilibTest**.
 
 Set the environment variable `VISILIB_CHECK_POLYTOPES=1` to check the validity of the polytopes during the computations (in release and in debug, off by default). The program stops at the first invalid one.
 
+Set `VISILIB_CHECK_LATTICE=1` to measure how often the skeletons of the polytopes differ from the full face lattice (`VISILIB_CHECK_LATTICE=10` checks one split in ten). The totals are written on the error output at the end of the program; the results do not change.
+
 ## How do I get set up? 
 
 * Summary of set up

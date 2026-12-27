@@ -846,6 +846,7 @@ namespace visilib
                     query->getStatistic()->inc(OUTLINE_SPLIT_COUNT);
                 }
             }
+            query->onSplitDone(polytope, pieces[0], pieces[1], polyhedron, plane.mHyperplane, result);
             if (result != ON_BOTH_SIDES)
             {
                 delete pieces[0];
@@ -1033,6 +1034,7 @@ namespace visilib
                         V_TRACE("");
                     }
                 }
+                VisibilitySolver<P, S>::mQuery->onSplitDone(myPolytopeToSplit, myPolytopeLeft, myPolytopeRight, myPolyhedron, myPolyhedronFace, myResult);
 
                   V_TRACE("result:  " << myResult);
          

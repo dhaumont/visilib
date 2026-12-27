@@ -155,6 +155,10 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
   vertices' signs: new vertices where edges cross, new edges from the **combinatorial facet descriptions** (in the
   general space a vertex lies on four facets and an edge joins two vertices sharing three; in a line family, two and
   one). Returns ON_BOTH_SIDES, or the side the whole cell lies on.
+- `plucker_polytope_lattice_check.h`, `PluckerPolytopeLatticeChecker`: with the environment variable
+  `VISILIB_CHECK_LATTICE`, measures how often the skeletons differ from what the full face lattice would give: missing
+  and spurious edges, cells wrongly taken for cells without a real line, vertices the region of the splitting
+  hyperplanes has and the cell does not (section 9 for its use, section 10 for what it found). It only reads the cells.
 - `plucker_polytope_complex.h`: the root polytope and the polyhedron.
 
 ### 2.4 Normalization and the representative line
@@ -778,6 +782,17 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   `PluckerPolytope::checkValidity` runs the complete test `isValid` on the initial cell, on each cell the aperture finder
   visits and on each cell the sequential solver keeps after a split. The first invalid one is described on the error
   output and the program aborts. Off by default (unset, empty or 0), in debug too; read once per process.
+- **Measuring the skeletons**: with `VISILIB_CHECK_LATTICE=1`, in release as in debug, every split is checked against
+  the face lattice (section 2.3); `VISILIB_CHECK_LATTICE=10` checks one split in ten. Off by default (unset, empty or
+  0), read once per process. It never stops the program: the counts are in the statistics of the query, and the totals
+  of the process are written on the error output at its end. `VISILIB_CHECK_LATTICE_FILE=cells.jsonl` appends one JSON
+  object per inconsistent cell (its hyperplanes, the edges concerned with both descriptions, the corners found
+  missing). The answers do not change, but the queries get slower (about 3 to 20 times when every split is checked), so
+  use `NO_TIMEOUT` with `visilibTest`. `SolverCellFamiliesTest` and `ShadowDiscontinuityTest` keep a budget of 60 s for
+  some queries, and can fail for that reason alone: they pass with one split in ten.
+  - *Inconsistent*: a missing, spurious or wrong element of the skeleton, or a wrong answer to "has a real line".
+    *Introduced*: the parent was consistent. The other counters are facts, not errors.
+  - A spurious edge only adds lines that are not extremal; a missing one can lose real lines.
 - **Monster cases** (2026-12-27, `plans/plan_monster_cases.md`): a query that runs longer than
   `monsterCaseSeconds`, or splits a cell more than `monsterCaseDepth` times (`getSplitPlanes().size()` of a child,
   checked in `onCellSplit`), writes a case to `monsterCaseFolder` and stops, incomplete
@@ -817,6 +832,18 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   `degenerate_occlusion_fusion`, about 0.2% of the lines are wrongly hidden by it. `SolverCellFamiliesTest`
   allows for one such cell (GMP_RATIONAL without the silhouettes). The aperture finder uses the same
   test. Open.
+- **What the lattice check found** (`VISILIB_CHECK_LATTICE`, 2026-12-27). Not fixed:
+  - `containsRealLines()` is false for a cell whose vertices all lie on one side of the quadric, even when one of its
+    edges crosses the quadric twice: `computeEdgesIntersectingQuadric` looks at no edge then
+    (`hasPluckerPolytopeIntersectionWithQuadric`). The cell is dropped although it holds real lines, in every
+    arithmetic. It is the only cause seen of the "real lines missed" on occlusion fusion.
+  - The rule "three common facets make an edge" fails without any rounding, for hyperplanes in general position. A
+    face common to a source edge and a receiver edge holds the four lines joining their ends, which are not in one
+    plane of the Plücker space: a hyperplane can cut it in four points, and the rule joins the six pairs, two diagonals
+    included. The next split then drops crossings on the same hyperplanes, and edges go missing.
+    `SolverLatticeCheckTest` checks that the skeletons go wrong exactly at such a split.
+  - The vertices of a cell are not all the corners of the region its hyperplanes bound: nearly every cell has another
+    corner, or is open. The hull of the vertices has dimension 5, where the splitter counts four facets per vertex.
 - SINGLE_TRIANGLE_03/04 planar checks (silhouettes on) reported missing arcs from the Fig. 3 rejection until
   the two-phase refactor (36 failing lines of ShadowDiscontinuityTest). They all pass since Phase 2 replays the
   cells against the final registry (section 1.1): 0 missing and 0 spurious points. For example, SINGLE_TRIANGLE_04

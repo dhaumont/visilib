@@ -488,6 +488,7 @@ namespace visilib
                         std::cout << std::endl;
                     }
                 }
+                VisibilitySolver<P, S>::mQuery->onSplitDone(aPolytope, myPolytopeLeft, myPolytopeRight, myPolyhedron, myPolyhedronFace, myResult);
 
                 std::vector <PluckerPolytope<P>*> myPolytopes;
                 std::vector <std::string> postFix;

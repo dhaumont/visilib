@@ -272,6 +272,24 @@ namespace visilib
             return mSplitPlanes;
         }
 
+        /** @brief The side of each split plane the cell lies on, in the order of getSplitPlanes.*/
+        const std::vector<GeometryPositionType>& getSplitSides() const
+        {
+            return mSplitSides;
+        }
+
+        /** @brief What the lattice check last found on the cell (see PluckerPolytopeLatticeChecker): 0 not checked, 1
+        consistent, 2 inconsistent.*/
+        int getLatticeState() const
+        {
+            return mLatticeState;
+        }
+
+        void setLatticeState(int aState)
+        {
+            mLatticeState = int8_t(aState);
+        }
+
         /** @brief The split planes of a cell made by splitting aParent with the hyperplane aPlane, the cell lying on the
         side aSide of it (ON_NEGATIVE_SIDE or ON_POSITIVE_SIDE).*/
         void inheritSplitPlanes(const PluckerPolytope<P>* aParent, size_t aPlane, GeometryPositionType aSide)
@@ -461,6 +479,7 @@ namespace visilib
 
         int mHistoryNode = -1;                                           /** < @brief The node of the cell in the split tree (see getHistoryNode)*/
         VisibilityCellStatus mCellStatus = VisibilityCellStatus::UNSET;                              /** < @brief See getCellStatus*/
+        int8_t mLatticeState = 0;                                        /** < @brief See getLatticeState*/
         int mComplexIndex = -1;                                          /** < @brief See getComplexIndex*/
         std::vector<KeptFacet> mKeptFacets;                              /** < @brief See getKeptFacets*/
         bool mHasKeptFacets = false;                                     /** < @brief See getKeptFacets*/

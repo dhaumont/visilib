@@ -146,6 +146,45 @@ namespace visilib
         ORDERING_RAY_CAST_COUNT,
         ORDERING_RAY_KEPT_COUNT,
         ORDERING_RAY_ADDED_COUNT,
+        /** @brief What the lattice check found (VISILIB_CHECK_LATTICE, see PluckerPolytopeLatticeChecker), all zero when it
+        is off. Cells: CHECKED, INCONSISTENT, and those whose split INTRODUCED it (the parent was consistent).
+        Vertices: NON SIMPLE (more facets than independent ones), NON VERTEX (a point inside a face), DUPLICATE. Their
+        descriptions: FOREIGN (a recorded hyperplane that is no facet of the cell), MISSING INCIDENCE (a facet not
+        recorded), WRONG INCIDENCE (a recorded hyperplane the vertex is off). Edges: MISSING, SPURIOUS, those of them that
+        cross the quadric (MISSED and SPURIOUS ESL), DEPENDENT (joined on hyperplanes too few of which are independent, with
+        no other vertex on them), UNDECIDED (within rounding). LOW DEGREE vertices and DISCONNECTED
+        skeletons. REAL LINES MISSED: a cell taken for one without a real line, though a true edge crosses the quadric;
+        REAL LINES SPURIOUS: the opposite. Against the hyperplanes that cut the cell: OUTSIDE VERTEX, MISSING VERTEX (a
+        cell with a corner beyond its vertices), OPEN CELL, and LP UNRESOLVED. Then the dimension of the hull.*/
+        LATTICE_CHECKED_CELL_COUNT,
+        LATTICE_INCONSISTENT_CELL_COUNT,
+        LATTICE_INTRODUCED_COUNT,
+        LATTICE_NON_SIMPLE_VERTEX_COUNT,
+        LATTICE_NON_VERTEX_COUNT,
+        LATTICE_DUPLICATE_VERTEX_COUNT,
+        LATTICE_FOREIGN_FACET_COUNT,
+        LATTICE_MISSING_INCIDENCE_COUNT,
+        LATTICE_WRONG_INCIDENCE_COUNT,
+        LATTICE_MISSING_EDGE_COUNT,
+        LATTICE_MISSED_ESL_COUNT,
+        LATTICE_SPURIOUS_EDGE_COUNT,
+        LATTICE_SPURIOUS_ESL_COUNT,
+        LATTICE_DEPENDENT_EDGE_COUNT,
+        LATTICE_UNDECIDED_EDGE_COUNT,
+        LATTICE_LOW_DEGREE_VERTEX_COUNT,
+        LATTICE_DISCONNECTED_COUNT,
+        LATTICE_REAL_LINES_MISSED_COUNT,
+        LATTICE_REAL_LINES_SPURIOUS_COUNT,
+        LATTICE_OUTSIDE_VERTEX_COUNT,
+        LATTICE_MISSING_VERTEX_COUNT,
+        LATTICE_OPEN_CELL_COUNT,
+        LATTICE_LP_UNRESOLVED_COUNT,
+        LATTICE_DIMENSION_0_COUNT,
+        LATTICE_DIMENSION_1_COUNT,
+        LATTICE_DIMENSION_2_COUNT,
+        LATTICE_DIMENSION_3_COUNT,
+        LATTICE_DIMENSION_4_COUNT,
+        LATTICE_DIMENSION_5_COUNT,
         COUNTER_LAST
     };
 
@@ -209,6 +248,19 @@ namespace visilib
         int get(CounterType counter) const
         {
             return mCounts[counter];
+        }
+
+        /**@brief The name of a counter of the lattice check, LATTICE_CHECKED_CELL_COUNT and the ones after it*/
+        static const char* getLatticeName(int aCounter)
+        {
+            static const char* const names[] = {
+                "cells checked", "inconsistent cells", "introduced by the split", "non simple vertices", "non vertices",
+                "duplicate vertices", "foreign facets", "missing incidences", "wrong incidences", "missing edges", "missed ESL",
+                "spurious edges", "spurious ESL", "dependent edges", "undecided edges", "low degree vertices", "disconnected cells",
+                "real lines missed", "real lines spurious", "outside vertices", "cells with a missing vertex", "open cells",
+                "LP unresolved", "dimension 0", "dimension 1", "dimension 2", "dimension 3", "dimension 4", "dimension 5" };
+            static_assert(sizeof(names) / sizeof(names[0]) == size_t(COUNTER_LAST) - size_t(LATTICE_CHECKED_CELL_COUNT), "a name per counter");
+            return names[aCounter - LATTICE_CHECKED_CELL_COUNT];
         }
 
         /**@brief Keep a measurement, of which only the smallest value seen is kept
@@ -345,6 +397,13 @@ namespace visilib
             counts["Ordering rays cast"] = mCounts[ORDERING_RAY_CAST_COUNT];
             counts["Ordering rays kept"] = mCounts[ORDERING_RAY_KEPT_COUNT];
             counts["Ordering rays added"] = mCounts[ORDERING_RAY_ADDED_COUNT];
+            if (mCounts[LATTICE_CHECKED_CELL_COUNT])
+            {
+                for (int i = LATTICE_CHECKED_CELL_COUNT; i < COUNTER_LAST; i++)
+                {
+                    counts[std::string("Lattice ") + getLatticeName(i)] = mCounts[i];
+                }
+            }
         }
 
         /**@brief The real valued statistics, of which only the smallest seen is kept
@@ -462,6 +521,19 @@ namespace visilib
                           << mCounts[LAZY_INTERVAL_DECISION_COUNT] << " MPFI, "
                           << mCounts[LAZY_EXACT_DECISION_COUNT] << " exact decisions, "
                           << mCounts[LAZY_EXACT_EVALUATION_COUNT] << " exact evaluations]" << std::endl;
+            }
+
+            if (mCounts[LATTICE_CHECKED_CELL_COUNT])
+            {
+                std::cout << "  [Lattice check:  ";
+                for (int i = LATTICE_CHECKED_CELL_COUNT; i < COUNTER_LAST; i++)
+                {
+                    if (mCounts[i])
+                    {
+                        std::cout << (i == LATTICE_CHECKED_CELL_COUNT ? "" : ", ") << mCounts[i] << " " << getLatticeName(i);
+                    }
+                }
+                std::cout << "]" << std::endl;
             }
 
             if (mMeasuresSet[WORST_ACCEPTED_MARGIN])

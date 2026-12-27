@@ -42,6 +42,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "test_definition.h"
 #include "test_image.h"
 #include "visibility_occluder_ordering.h"
+#include "plucker_polytope_builder.h"
+#include "plucker_polytope_lattice_check.h"
+#include "plucker_polytope_splitter.h"
 
 #include "geometry_convex_polygon.h"
 #include "geometry_occluder_set.h"
@@ -2289,3 +2292,241 @@ bool SolverMinimumApertureTest(std::string& errorMessage)
     }
     return ok;
 }
+
+/* The lattice check (PluckerPolytopeLatticeChecker) on cells whose answer is known. */
+#define LATTICE_CHECK(condition) if (!(condition)) { std::cout << "Error in line " << __LINE__ << ": " #condition << std::endl; return false; }
+
+/* Whether three vertices or more of a cell lie on the hyperplane aPlane and on two others they share. The descriptions
+are those of the splitter. */
+template<class L>
+static bool hasFaceCutTwice(PluckerPolyhedron<L>& aPolyhedron, const PluckerPolytope<L>& aPolytope, size_t aPlane)
+{
+    std::map<std::pair<size_t, size_t>, size_t> counts;
+    for (size_t v : aPolytope.getVertices())
+    {
+        const std::vector<size_t>& facets = aPolyhedron.getFacetsDescription(v);
+        if (!MathCombinatorial::hasFacet(facets, aPlane))
+        {
+            continue;
+        }
+        for (size_t i = 0; i < facets.size(); i++)
+        {
+            for (size_t j = i + 1; j < facets.size(); j++)
+            {
+                if (facets[i] != aPlane && facets[j] != aPlane && ++counts[std::make_pair(facets[i], facets[j])] > 2)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+/* The cells of two squares split by hyperplanes in general position. The vertices of a face common to two facets are not
+in one plane (the four lines joining the ends of two segments are not): a hyperplane can cut such a face in four points,
+which the rule of the splitter joins all, diagonals included. The skeletons are right up to the first such split, and
+wrong after it; the check has to tell exactly that. Then it has to find each fault put in a right cell. */
+template<class S>
+static bool checkLatticeOfSplits(size_t aSceneCount)
+{
+    typedef MathPlucker6<S> L;
+    typedef PluckerPolytope<L> Polytope;
+    typedef PluckerPolytopeLatticeChecker<L, S> Checker;
+    const S tolerance = MathArithmetic<S>::Tolerance();
+    const MathPluckerNormalization<L, S> normalization;
+    const float light[] = { -1, -1, -1, -1, -1, 1, -1, 1, 1, -1, 1, -1 };
+    const float receiver[] = { 1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1 };
+    GeometryConvexPolygon a(light, 4);
+    GeometryConvexPolygon b(receiver, 4);
+    std::mt19937 generator(17);
+    std::uniform_real_distribution<double> uniform(-0.8, 0.8);
+    size_t cells = 0, cutTwice = 0;
+
+    for (size_t scene = 0; scene < aSceneCount; scene++)
+    {
+        PluckerPolyhedron<L> polyhedron;
+        PluckerPolytopeBuilder<L, S> builder(normalization, tolerance);
+        std::vector<std::unique_ptr<Polytope>> owned;
+        owned.emplace_back(builder.build(a, b, &polyhedron));
+        Polytope* polytope = owned.back().get();
+        HelperStatisticCollector statistic;
+        Checker checker(tolerance, &statistic, 1);
+        checker.setInitialCell(&polyhedron, polytope);
+        LATTICE_CHECK(statistic.get(LATTICE_CHECKED_CELL_COUNT) == 1 && polytope->getLatticeState() == Checker::cConsistent);
+
+        bool isCutTwice = false;
+        for (int depth = 0; depth < 6 && !isCutTwice; depth++)
+        {
+            double c[6];
+            for (double& value : c)
+            {
+                value = uniform(generator);
+            }
+            const L plane{ S(c[0]), S(c[1]), S(c[2]), S(c[3]), S(c[4]), S(c[5]) };
+            const size_t index = polyhedron.add(plane, ON_BOUNDARY, false, tolerance);
+            owned.emplace_back(new Polytope());
+            Polytope* left = owned.back().get();
+            owned.emplace_back(new Polytope());
+            Polytope* right = owned.back().get();
+            const GeometryPositionType result = PluckerPolytopeSplitter<L, S>::split(&polyhedron, plane, polytope, left, right, index, normalization, tolerance);
+            checker.checkSplit(&polyhedron, polytope, left, right, index, result);
+            if (result == ON_BOTH_SIDES)
+            {
+                isCutTwice = hasFaceCutTwice(polyhedron, *left, index);
+                LATTICE_CHECK((left->getLatticeState() == Checker::cInconsistent) == isCutTwice);
+                LATTICE_CHECK((right->getLatticeState() == Checker::cInconsistent) == isCutTwice);
+                polytope = generator() % 2 == 0 ? left : right;
+            }
+        }
+        cells += size_t(statistic.get(LATTICE_CHECKED_CELL_COUNT));
+        cutTwice += isCutTwice ? 1 : 0;
+        LATTICE_CHECK(statistic.get(LATTICE_INTRODUCED_COUNT) == (isCutTwice ? 2 : 0));
+        LATTICE_CHECK((statistic.get(LATTICE_SPURIOUS_EDGE_COUNT) > 0) == isCutTwice);
+        for (CounterType counter : { LATTICE_NON_SIMPLE_VERTEX_COUNT, LATTICE_NON_VERTEX_COUNT, LATTICE_FOREIGN_FACET_COUNT, LATTICE_MISSING_INCIDENCE_COUNT,
+                                     LATTICE_WRONG_INCIDENCE_COUNT, LATTICE_MISSING_EDGE_COUNT, LATTICE_LOW_DEGREE_VERTEX_COUNT,
+                                     LATTICE_DISCONNECTED_COUNT, LATTICE_OUTSIDE_VERTEX_COUNT })
+        {
+            if (statistic.get(counter) != 0)
+            {
+                std::cout << "scene " << scene << ": " << statistic.get(counter) << " " << HelperStatisticCollector::getLatticeName(counter) << std::endl;
+                return false;
+            }
+        }
+    }
+    std::cout << "lattice check: " << cells << " cells, a face cut in more than two points in " << cutTwice << " of " << aSceneCount << " scenes" << std::endl;
+    LATTICE_CHECK(cells > 2 * aSceneCount && cutTwice > 0 && cutTwice < aSceneCount);
+
+    // the initial cell, an edge left out: it is missing, and its ends being real lines, so is an extremal stabbing line
+    PluckerPolyhedron<L> polyhedron;
+    PluckerPolytopeBuilder<L, S> builder(normalization, tolerance);
+    std::unique_ptr<Polytope> polytope(builder.build(a, b, &polyhedron));
+    Checker checker(tolerance, nullptr, 1);
+    checker.setInitialCell(&polyhedron, polytope.get());
+    Polytope cut;
+    const std::pair<size_t, size_t> removed = *polytope->getEdges().begin();
+    for (const std::pair<size_t, size_t>& edge : polytope->getEdges())
+    {
+        if (edge != removed)
+        {
+            cut.addEdge(edge.first, edge.second, &polyhedron);
+        }
+    }
+    typename Checker::Report missing;
+    checker.analyse(&polyhedron, &cut, missing);
+    LATTICE_CHECK(missing.isInconsistent());
+    LATTICE_CHECK(missing[LATTICE_MISSING_EDGE_COUNT] == 1 && missing.missingEdges[0] == removed);
+    LATTICE_CHECK(missing[LATTICE_MISSED_ESL_COUNT] == 1 && missing[LATTICE_SPURIOUS_EDGE_COUNT] == 0);
+
+    // a hyperplane through a vertex that is no facet (a real line meets itself), then one the vertex is off
+    const size_t vertex = removed.first;
+    const size_t through = polyhedron.add(polyhedron.get(vertex), ON_BOUNDARY, false, tolerance);
+    polyhedron.addToFacetsDescription(vertex, through);
+    typename Checker::Report foreign;
+    checker.analyse(&polyhedron, polytope.get(), foreign);
+    LATTICE_CHECK(foreign[LATTICE_FOREIGN_FACET_COUNT] == 1 && !foreign.isInconsistent());
+    const size_t off = polyhedron.add(L(S(0.3), S(0.1), S(-0.2), S(0.7), S(0.5), S(0.4)), ON_BOUNDARY, false, tolerance);
+    polyhedron.addToFacetsDescription(vertex, off);
+    typename Checker::Report wrong;
+    checker.analyse(&polyhedron, polytope.get(), wrong);
+    LATTICE_CHECK(wrong[LATTICE_WRONG_INCIDENCE_COUNT] == 1 && wrong.isInconsistent());
+    return true;
+}
+
+/* A cube of dimension 5, in the chart of the lines of direction (1, y, z): its region is closed, unlike the one of the
+first cells of a query, and every corner is known. */
+static bool checkLatticeOfCube()
+{
+    typedef PluckerPolytope<MathPlucker6d> Polytope;
+    typedef PluckerPolytopeLatticeChecker<MathPlucker6d, double> Checker;
+    const double tolerance = MathArithmetic<double>::Tolerance();
+    PluckerPolyhedron<MathPlucker6d> polyhedron;
+    // the hyperplanes 2 k and 2 k + 1: the coordinate k is 1, and -1 (the swap of the direction and the location is the Klein form)
+    for (size_t k = 0; k < 5; k++)
+    {
+        for (double sign : { 1.0, -1.0 })
+        {
+            double form[6] = { -1.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+            form[k + 1] = sign;
+            polyhedron.add(MathPlucker6d(form[3], form[4], form[5], form[0], form[1], form[2]), ON_BOUNDARY, false, tolerance);
+        }
+    }
+    const size_t first = 10;
+    for (size_t corner = 0; corner < 32; corner++)
+    {
+        double x[6] = { 1.0 };
+        std::vector<size_t> facets;
+        for (size_t k = 0; k < 5; k++)
+        {
+            const bool isLow = ((corner >> k) & 1) != 0;
+            x[k + 1] = isLow ? -1.0 : 1.0;
+            facets.push_back(2 * k + (isLow ? 1 : 0));
+        }
+        const MathPlucker6d point(x[0], x[1], x[2], x[3], x[4], x[5]);
+        polyhedron.initFacetsDescription(polyhedron.add(point, MathPredicates::getQuadricRelativePosition(point, tolerance), false, tolerance), facets);
+    }
+    // the cube without the corner aSkipped (32: none of them)
+    auto fill = [&](Polytope& aPolytope, size_t aSkipped)
+    {
+        for (size_t corner = 0; corner < 32; corner++)
+        {
+            for (size_t k = 0; k < 5; k++)
+            {
+                const size_t other = corner ^ (size_t(1) << k);
+                if (corner < other && corner != aSkipped && other != aSkipped)
+                {
+                    aPolytope.addEdge(first + corner, first + other, &polyhedron);
+                }
+            }
+        }
+    };
+
+    Polytope cube;
+    fill(cube, 32);
+    Checker checker(tolerance, nullptr, 1);
+    checker.setInitialCell(&polyhedron, &cube);
+    Checker::Report whole;
+    checker.analyse(&polyhedron, &cube, whole);
+    LATTICE_CHECK(!whole.isInconsistent() && whole[LATTICE_DIMENSION_5_COUNT] == 1);
+    LATTICE_CHECK(whole[LATTICE_MISSING_VERTEX_COUNT] == 0 && whole[LATTICE_OPEN_CELL_COUNT] == 0 && whole[LATTICE_LP_UNRESOLVED_COUNT] == 0);
+
+    // the diagonal of a square face shares three hyperplanes, as an edge does: the rule of the splitter would join it
+    cube.addEdge(first, first + 3, &polyhedron);
+    Checker::Report diagonal;
+    checker.analyse(&polyhedron, &cube, diagonal);
+    LATTICE_CHECK(diagonal[LATTICE_SPURIOUS_EDGE_COUNT] == 1 && diagonal.spuriousEdges[0] == std::make_pair(first, first + 3) && diagonal.isInconsistent());
+
+    // each corner left out is one the linear programs can find: at least one of the 32 is, and what they find is that corner
+    size_t found = 0;
+    for (size_t corner = 0; corner < 32; corner++)
+    {
+        Polytope open;
+        fill(open, corner);
+        Checker::Report report;
+        checker.analyse(&polyhedron, &open, report);
+        LATTICE_CHECK(report[LATTICE_OUTSIDE_VERTEX_COUNT] == 0);
+        found += report[LATTICE_MISSING_VERTEX_COUNT];
+        for (const std::array<double, 6>& point : report.missingVertices)
+        {
+            const MathPlucker6d expected = polyhedron.get(first + corner);
+            const double scale = 1.0 / point[0];
+            LATTICE_CHECK(std::fabs(point[1] * scale - expected.getDirection().y) < 1e-6 && std::fabs(point[5] * scale - expected.getLocation().z) < 1e-6);
+        }
+    }
+    std::cout << "lattice check: " << found << " of the 32 corners found when left out" << std::endl;
+    LATTICE_CHECK(found > 0);
+    return true;
+}
+
+bool SolverLatticeCheckTest(std::string&)
+{
+    LATTICE_CHECK(PluckerLatticeCheckSwitch::parsePeriod("") == 0 && PluckerLatticeCheckSwitch::parsePeriod("0") == 0);
+    LATTICE_CHECK(PluckerLatticeCheckSwitch::parsePeriod("1") == 1 && PluckerLatticeCheckSwitch::parsePeriod("10") == 10 && PluckerLatticeCheckSwitch::parsePeriod("on") == 1);
+    LATTICE_CHECK(checkLatticeOfSplits<double>(40));
+#ifdef ENABLE_GMP
+    LATTICE_CHECK(checkLatticeOfSplits<MathGmpRational>(6));
+#endif
+    LATTICE_CHECK(checkLatticeOfCube());
+    return true;
+}
+#undef LATTICE_CHECK

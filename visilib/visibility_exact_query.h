@@ -39,6 +39,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "plucker_polytope.h"
 #include "plucker_polytope_builder.h"
 #include "plucker_polytope_complex.h"
+#include "plucker_polytope_lattice_check.h"
 #include "visibility_aperture_finder.h"
 #include "visibility_aggressive_solver.h"
 #include "visibility_sequential_solver.h"
@@ -402,6 +403,16 @@ namespace visilib
             setHistoryStatus(polytope, VisibilityCellStatus::HIDDEN);
         }
 
+        /**@brief A split of aParent by the hyperplane aPlane that gave aResult: with VISILIB_CHECK_LATTICE, its cells are
+        checked (see PluckerPolytopeLatticeChecker). It only reads them; nothing otherwise.*/
+        void onSplitDone(PluckerPolytope<P>* aParent, PluckerPolytope<P>* aLeft, PluckerPolytope<P>* aRight, PluckerPolyhedron<P>* aPolyhedron, size_t aPlane, GeometryPositionType aResult)
+        {
+            if (mLatticeChecker)
+            {
+                mLatticeChecker->checkSplit(aPolyhedron, aParent, aLeft, aRight, aPlane, aResult);
+            }
+        }
+
         /**@brief A cell split in two by the hyperplane aPlane of the polyhedron, the hyperplane of the occluder edge from
         aBegin to anEnd: its children aLeft (the negative side) and aRight join the split tree, when one is recorded.*/
         void onCellSplit(PluckerPolytope<P>* aParent, PluckerPolytope<P>* aLeft, PluckerPolytope<P>* aRight, PluckerPolyhedron<P>* polyhedron, size_t aPlane, const MathVector3d& aBegin, const MathVector3d& anEnd)
@@ -679,6 +690,7 @@ namespace visilib
 
         S mTolerance;                                           /**< @brief The tolerance parameter used during computation*/
         MathPluckerNormalization<P, S> mNormalization;          /**< @brief How the Plucker points of the query are normalized*/
+        std::unique_ptr<PluckerPolytopeLatticeChecker<P, S>> mLatticeChecker; /**< @brief The lattice check of the splits, null when it is off (see onSplitDone)*/
         MathVector3d mApproximateNormal;
         /** @brief The links between the polytopes and the silhouettes*/
  //      std::unordered_map<VisibilitySilhouette*, std::unordered_set<PluckerPolytope<P>*>> mSilhouetteToPolytopeDictionary;
@@ -1209,6 +1221,12 @@ namespace visilib
                 builder.setSourceAxis(getRayAxis());
                 PluckerPolytope<P>* myPolytope = builder.build(*mQueryPolygon[0], *mQueryPolygon[1], getComplex()->getPolyhedron());
                 getComplex()->appendPolytope(myPolytope);
+                mLatticeChecker.reset();
+                if (PluckerLatticeCheckSwitch::isEnabled())
+                {
+                    mLatticeChecker.reset(new PluckerPolytopeLatticeChecker<P, S>(mTolerance, getStatistic()));
+                    mLatticeChecker->setInitialCell(getComplex()->getPolyhedron(), myPolytope);
+                }
 
                 /* The measure of all the lines is that of the initial cell: the beam through both polygons, which the
                 polygons alone do not give when a light is not an area one (the lines of a directional light through the
