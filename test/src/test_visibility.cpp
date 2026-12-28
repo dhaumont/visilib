@@ -90,7 +90,8 @@ bool VisibilityTest(std::string& )
     precisions.push_back(VisibilityExactQueryConfiguration::LAZY_RATIONAL);
 #endif
     std::vector<float> globalScalings = {0.05f, 0.1f, 1.f, 5.0f };
-    std::vector<size_t> vertexCount = { 1,2,3,5,7,9,11 };
+    // 7 at most: the hull of the lines between two polygons of n vertices has about n^4 facets (see visilib.md, section 10)
+    std::vector<size_t> vertexCount = { 1,2,3,5,7 };
     std::vector<NormalizationType> normalizations = { HYPERSPHERE_NORMALIZATION, NO_NORMALIZATION, CHART_NORMALIZATION };
     std::vector<float> phis = { 0.0};
     std::vector<bool> silhouetteOptimization = {true,false};
