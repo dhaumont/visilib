@@ -20,10 +20,17 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <algorithm>
+#include <array>
+#include <bitset>
+#include <cstdint>
+#include <map>
+#include <vector>
 #include "math_predicates.h"
 #include "geometry_convex_polygon.h"
 #include "math_combinatorial.h"
 #include "plucker_polytope.h"
+#include "plucker_polytope_splitter.h"
 #include "math_plucker_normalization.h"
 #include "plucker_polyhedron.h"
 #include "visibility_event_registry.h"
@@ -82,6 +89,19 @@ namespace visilib
         the pencil, the third bounds the half space of the rays going to the receiver; the facets of the corners are the
         receiver's own planes, which come after them. */
         void addPerspectiveScreenCell(PluckerPolytope<P>* polytope, GeometryConvexPolygon& a, GeometryConvexPolygon& b, PluckerPolyhedron<P>* polyhedron);
+
+        /** @brief Add to the polyhedron the facets of the hull of the lines from the vertices of a to those of b, and to the
+        description of each line those it lies on.
+
+        The edges of the sources give some of the facets only. The others stand for no edge of the scene, but without them
+        the descriptions do not tell the edges of the hull (see PluckerPolytopeSplitter::findHullEdges): the four lines
+        joining the ends of an edge of a to those of an edge of b are the corners of a tetrahedron, not of a quadrilateral.
+
+        The facets are the extreme rays of the cone of the linear forms positive on every line, found by the double
+        description method: from a simplex of independent lines, each other line cuts the rays it is negative on, and adds
+        one between each two neighbours it separates. When the lines span less than the whole space (a source that is a
+        point or a segment), the forms are taken on independent coordinates. In an exact arithmetic the facets are exact.*/
+        void addHullFacets(const std::vector<size_t>& someVertices, PluckerPolyhedron<P>* aPolyhedron);
 
         /** @brief Create the edges from the facets representation to obtain the polytope skeleton*/
         void addEdges(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* aPolyhedron);
@@ -146,7 +166,7 @@ namespace visilib
             }
 
             /* We compute an additional vertex that will be used to add two edges to form a valid polygon, in order to make sure that each vertex of the polygon
-                is at the intersection of two edges. This ensure later one in Plucker space that each extremal lines is at the intersection of four hyperplanes.*/
+                is at the intersection of two edges. This ensures later on, in Plucker space, that each extremal line is at the intersection of four hyperplanes of the sources, the other facets coming with addHullFacets.*/
 
             MathVector3d edge = v[2] - v[1];
             MathVector3d e1 = MathVector3d::cross(approximateNormal, edge);
@@ -511,19 +531,330 @@ namespace visilib
     }
 
     template<class P, class S>
-    inline void PluckerPolytopeBuilder<P, S>::addEdges(PluckerPolytope<P> * polytope, PluckerPolyhedron<P> * aPolyhedron)
+    inline void PluckerPolytopeBuilder<P, S>::addHullFacets(const std::vector<size_t>& someVertices, PluckerPolyhedron<P>* aPolyhedron)
     {
-        // We iterate through all the extremal stabbing lines, and creates and edge for the vertices that share at least three common facets
-        // The complexity is O(n^2), and more optimized version could be devised but we keep this one for simplicity
-        for (int i = 0; i < aPolyhedron->getLinesCount(); i++)
+        typedef std::array<S, 6> Form;
+        struct Ray
         {
-            for (int j = i + 1; j < aPolyhedron->getLinesCount(); j++)
+            Form form;                   // the values of the form on the coordinates (direction, then location)
+            std::vector<uint64_t> zeros; // the lines it is zero on, among those treated, as bits
+            MathPlucker6d approximation; // the form as a hyperplane in double, for the sign filter of an exact arithmetic
+        };
+        auto approximate = [](Ray& aRay)
+        {
+            if constexpr (MathHasSignFilter<S>::value)
             {
-                if (MathCombinatorial::haveAtLeastNCommonFacets(aPolyhedron->getFacetsDescription(i), aPolyhedron->getFacetsDescription(j), MathPluckerCellTraits<P>::cCommonFacetsForEdge))
+                const Form& f = aRay.form;
+                aRay.approximation = MathSignFilter::approximate(MathPlucker6<S>{ f[3], f[4], f[5], f[0], f[1], f[2] });
+            }
+        };
+        auto hasZero = [](const std::vector<uint64_t>& someZeros, size_t aLine) { return ((someZeros[aLine / 64] >> (aLine % 64)) & 1) != 0; };
+        auto setZero = [](std::vector<uint64_t>& someZeros, size_t aLine) { someZeros[aLine / 64] |= uint64_t(1) << (aLine % 64); };
+        /* A line on a facet is on it for the splitter too, and so are the points computed between such lines: a small part
+        of its tolerance (zero in an exact arithmetic), as a facet found from two others adds up the distances to them. A line
+        left off a facet it nearly touches costs nothing: no cell is ever split by these hyperplanes.*/
+        const S tolerance = mTolerance * S(0.01);
+        const size_t n = someVertices.size();
+        const size_t words = (n + 63) / 64;
+        auto absolute = [](const S& aValue) { return MathArithmetic<S>::getAbs(aValue); };
+        auto evaluate = [](const Form& aForm, const Form& aPoint)
+        {
+            S sum(0.0);
+            for (size_t k = 0; k < 6; k++)
+            {
+                sum = sum + aForm[k] * aPoint[k];
+            }
+            return sum;
+        };
+        // the scale is free: the largest coordinate is brought to one
+        auto normalize = [&](Form& aForm)
+        {
+            S largest(0.0);
+            for (const S& c : aForm)
+            {
+                largest = absolute(c) > largest ? absolute(c) : largest;
+            }
+            for (S& c : aForm)
+            {
+                c = c / largest;
+            }
+        };
+
+        std::vector<Form> points(n);
+        for (size_t i = 0; i < n; i++)
+        {
+            const P& x = aPolyhedron->get(someVertices[i]);
+            const auto d = x.getDirection();
+            const auto m = x.getLocation();
+            points[i] = { S(d.x), S(d.y), S(d.z), S(m.x), S(m.y), S(m.z) };
+        }
+
+        // independent lines, and the coordinates that tell it, by elimination, the largest value left as the pivot
+        std::vector<size_t> basis;
+        std::vector<size_t> columns;
+        std::vector<Form> rows = points;
+        while (basis.size() < 6)
+        {
+            size_t line = 0;
+            size_t column = 0;
+            for (size_t i = 0; i < n; i++)
+            {
+                for (size_t k = 0; k < 6; k++)
                 {
-                    polytope->addEdge(i, j, aPolyhedron);
+                    if (absolute(rows[i][k]) > absolute(rows[line][column]))
+                    {
+                        line = i;
+                        column = k;
+                    }
                 }
             }
+            if (!(absolute(rows[line][column]) > tolerance))
+            {
+                break;
+            }
+            const Form pivot = rows[line];
+            for (Form& row : rows)
+            {
+                const S factor = row[column] / pivot[column];
+                for (size_t k = 0; k < 6; k++)
+                {
+                    row[k] = row[k] - factor * pivot[k];
+                }
+                row[column] = S(0.0);
+            }
+            rows[line].fill(S(0.0));
+            basis.push_back(line);
+            columns.push_back(column);
+        }
+        const size_t rank = basis.size();
+        aPolyhedron->setCommonFacetsForEdge(rank > 2 ? rank - 2 : 0);
+        if (rank < 2)
+        {
+            return;
+        }
+
+        // the first rays: the form that is one on a line of the basis and zero on the others (Gauss-Jordan inversion)
+        std::vector<std::vector<S>> matrix(rank, std::vector<S>(2 * rank, S(0.0)));
+        for (size_t r = 0; r < rank; r++)
+        {
+            for (size_t c = 0; c < rank; c++)
+            {
+                matrix[r][c] = points[basis[r]][columns[c]];
+            }
+            matrix[r][rank + r] = S(1.0);
+        }
+        for (size_t c = 0; c < rank; c++)
+        {
+            size_t best = c;
+            for (size_t r = c + 1; r < rank; r++)
+            {
+                best = absolute(matrix[r][c]) > absolute(matrix[best][c]) ? r : best;
+            }
+            std::swap(matrix[c], matrix[best]);
+            const S pivot = matrix[c][c];
+            for (S& value : matrix[c])
+            {
+                value = value / pivot;
+            }
+            for (size_t r = 0; r < rank; r++)
+            {
+                if (r == c)
+                {
+                    continue;
+                }
+                const S factor = matrix[r][c];
+                for (size_t k = 0; k < 2 * rank; k++)
+                {
+                    matrix[r][k] = matrix[r][k] - factor * matrix[c][k];
+                }
+            }
+        }
+        std::vector<Ray> rays(rank);
+        for (size_t r = 0; r < rank; r++)
+        {
+            rays[r].form.fill(S(0.0));
+            for (size_t c = 0; c < rank; c++)
+            {
+                rays[r].form[columns[c]] = matrix[c][rank + r];
+            }
+            normalize(rays[r].form);
+            approximate(rays[r]);
+            rays[r].zeros.assign(words, 0);
+            for (size_t other = 0; other < rank; other++)
+            {
+                if (other != r)
+                {
+                    setZero(rays[r].zeros, basis[other]);
+                }
+            }
+        }
+
+        for (size_t i = 0; i < n; i++)
+        {
+            if (std::find(basis.begin(), basis.end(), i) != basis.end())
+            {
+                continue;
+            }
+            std::vector<S> values(rays.size(), S(0.0));
+            std::vector<char> hasValue(rays.size(), 0);
+            std::vector<int> signs;
+            auto getValue = [&](size_t aRay) -> const S&
+            {
+                if (hasValue[aRay] == 0)
+                {
+                    values[aRay] = evaluate(rays[aRay].form, points[i]);
+                    hasValue[aRay] = 1;
+                }
+                return values[aRay];
+            };
+            for (size_t r = 0; r < rays.size(); r++)
+            {
+                Ray& ray = rays[r];
+                int sign = 0;
+                if constexpr (MathHasSignFilter<S>::value)
+                {
+                    // the exact value is asked only when the double one cannot tell its sign, or below to combine two rays
+                    sign = MathSignFilter::sign(ray.approximation, aPolyhedron->getApproximation(someVertices[i]));
+                }
+                if (sign == 0)
+                {
+                    const S& value = getValue(r);
+                    sign = value > tolerance ? 1 : (value < -tolerance ? -1 : 0);
+                }
+                signs.push_back(sign);
+                if (signs.back() == 0)
+                {
+                    setZero(ray.zeros, i);
+                }
+            }
+            std::vector<Ray> next;
+            std::vector<uint64_t> common(words);
+            std::vector<size_t> positives;
+            std::vector<size_t> negatives;
+            // the rays zero on each line, as bits: the other way round
+            const size_t rayWords = (rays.size() + 63) / 64;
+            std::vector<uint64_t> raysOf(n * rayWords, 0);
+            for (size_t r = 0; r < rays.size(); r++)
+            {
+                if (signs[r] != 0)
+                {
+                    (signs[r] > 0 ? positives : negatives).push_back(r);
+                }
+                for (size_t w = 0; w < words; w++)
+                {
+                    for (uint64_t bits = rays[r].zeros[w]; bits != 0; bits &= bits - 1)
+                    {
+                        const size_t line = w * 64 + std::bitset<64>((bits & (~bits + 1)) - 1).count();
+                        raysOf[line * rayWords + r / 64] |= uint64_t(1) << (r % 64);
+                    }
+                }
+            }
+            std::vector<uint64_t> holders(rayWords);
+            for (size_t a : positives)
+            {
+                for (size_t b : negatives)
+                {
+                    // two rays are neighbours when no third one is zero on all the lines both are
+                    size_t count = 0;
+                    for (size_t w = 0; w < words; w++)
+                    {
+                        common[w] = rays[a].zeros[w] & rays[b].zeros[w];
+                        count += std::bitset<64>(common[w]).count();
+                    }
+                    if (count + 2 < rank)
+                    {
+                        continue;
+                    }
+                    std::fill(holders.begin(), holders.end(), ~uint64_t(0));
+                    for (size_t w = 0; w < words; w++)
+                    {
+                        for (uint64_t bits = common[w]; bits != 0; bits &= bits - 1)
+                        {
+                            const uint64_t* ofLine = &raysOf[(w * 64 + std::bitset<64>((bits & (~bits + 1)) - 1).count()) * rayWords];
+                            for (size_t k = 0; k < rayWords; k++)
+                            {
+                                holders[k] &= ofLine[k];
+                            }
+                        }
+                    }
+                    if (count > 0 && PluckerPolytopeSplitter<P, S>::hasThirdBit(holders))
+                    {
+                        continue;
+                    }
+                    const S& positiveValue = getValue(a);
+                    const S& negativeValue = getValue(b);
+                    Ray ray;
+                    for (size_t k = 0; k < 6; k++)
+                    {
+                        ray.form[k] = positiveValue * rays[b].form[k] - negativeValue * rays[a].form[k];
+                    }
+                    normalize(ray.form);
+                    approximate(ray);
+                    ray.zeros = common;
+                    setZero(ray.zeros, i);
+                    next.push_back(ray);
+                }
+            }
+            for (size_t a = 0; a < rays.size(); a++)
+            {
+                if (signs[a] >= 0)
+                {
+                    next.push_back(rays[a]);
+                }
+            }
+            rays.swap(next);
+        }
+
+        // the facets the edges of the sources already give keep their hyperplanes
+        std::map<size_t, std::vector<uint64_t>> known;
+        for (size_t i = 0; i < n; i++)
+        {
+            for (size_t facet : aPolyhedron->getFacetsDescription(someVertices[i]))
+            {
+                std::vector<uint64_t>& zeros = known[facet];
+                zeros.resize(words, 0);
+                setZero(zeros, i);
+            }
+        }
+        for (const Ray& ray : rays)
+        {
+            if (std::any_of(known.begin(), known.end(), [&](const std::pair<const size_t, std::vector<uint64_t>>& aFacet) { return aFacet.second == ray.zeros; }))
+            {
+                continue;
+            }
+            // the hyperplane whose Klein form is the form of the ray: its location goes with the directions
+            const Form& f = ray.form;
+            const P plane = mNormalization.normalizeHyperplane(P{ S(f[3]), S(f[4]), S(f[5]), S(f[0]), S(f[1]), S(f[2]) });
+            const size_t index = aPolyhedron->add(plane, ON_BOUNDARY, mNormalization.isUnitNorm(), mTolerance);
+            for (size_t i = 0; i < n; i++)
+            {
+                if (hasZero(ray.zeros, i))
+                {
+                    aPolyhedron->addToFacetsDescription(someVertices[i], index);
+                }
+            }
+        }
+    }
+
+    template<class P, class S>
+    inline void PluckerPolytopeBuilder<P, S>::addEdges(PluckerPolytope<P> * polytope, PluckerPolyhedron<P> * aPolyhedron)
+    {
+        // the vertices are the points with a description, the hyperplanes have none
+        std::vector<size_t> vertices;
+        for (int i = 0; i < aPolyhedron->getLinesCount(); i++)
+        {
+            if (!aPolyhedron->getFacetsDescription(i).empty())
+            {
+                vertices.push_back(i);
+            }
+        }
+        addHullFacets(vertices, aPolyhedron);
+
+        std::vector<std::pair<size_t, size_t>> edges;
+        PluckerPolytopeSplitter<P, S>::findHullEdges(aPolyhedron, vertices, edges);
+        for (const std::pair<size_t, size_t>& edge : edges)
+        {
+            polytope->addEdge(vertices[edge.first], vertices[edge.second], aPolyhedron);
         }
     }
 }

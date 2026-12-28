@@ -120,7 +120,7 @@ namespace visilib
 
         /** @brief Test if the polytope is valid (fast check)
 
-        A polytope is containsRealLines if it has edges, if the number of edges is not too high and if at least one edge, or one segment between
+        A polytope is containsRealLines if it has edges and if at least one edge, or one segment between
         two vertices, crosses the Plucker Quadric (see computeEdgesIntersectingQuadric)
         */
         inline bool containsRealLines() const;
@@ -525,7 +525,7 @@ namespace visilib
             max = aVertex0;
         }
         V_ASSERT(aVertex0 != aVertex1);
-        V_ASSERT(MathCombinatorial::haveAtLeastNCommonFacets(aPolyhedron->getFacetsDescription(aVertex0), aPolyhedron->getFacetsDescription(aVertex1), MathPluckerCellTraits<P>::cCommonFacetsForEdge));
+        V_ASSERT(MathCombinatorial::haveAtLeastNCommonFacets(aPolyhedron->getFacetsDescription(aVertex0), aPolyhedron->getFacetsDescription(aVertex1), aPolyhedron->getCommonFacetsForEdge()));
         if (mEdges.find(std::pair<size_t, size_t>(min, max)) == mEdges.end())
         {
             mEdges.insert(std::pair<size_t, size_t>(min, max));
@@ -677,7 +677,7 @@ namespace visilib
             {
                 if (symbolic)
                 {
-                    collapsed = MathSoS<P, S>::areEqual(polyhedron->getSymbolicPoint(i1), polyhedron->getSymbolicPoint(i2));
+                    collapsed = polyhedron->template areSymbolicPointsEqual<S>(i1, i2);
                 }
             }
             if (!symbolic)
@@ -692,7 +692,7 @@ namespace visilib
                 {
                     std::vector<size_t> common;
                     MathCombinatorial::getCommonFacets(polyhedron->getFacetsDescription(i1), polyhedron->getFacetsDescription(i2), common);
-                    if (common.size() >= 5 && polyhedron->fixesPoint(common))
+                    if (common.size() >= 5 && polyhedron->fixesPoint(common, i1, i2))
                     {
                         collapsedEdges.push_back(std::make_pair(edge, false));
                     }
@@ -705,9 +705,8 @@ namespace visilib
             }
         }
 
-        /* The ends of an edge that lies on the line of four hyperplanes can both come to lie on a fifth one: they are then on
-        the same hyperplanes, which fix a point, and are not joined (see PluckerPolytopeSplitter::split). When they cannot be
-        merged either, the edge is left out. */
+        /* The two ends of an edge can come to lie on the same hyperplanes, which fix a point, when the rounding keeps them
+        apart: the edge joins two copies of that point. When they cannot be merged, the edge is left out. */
         std::set<std::pair<size_t, size_t>> dropped;
         auto dropSameFacets = [&](const std::pair<size_t, size_t>& anEdge)
         {
@@ -773,6 +772,37 @@ namespace visilib
                     if (!polyhedron->getInputLine(keep, g0, g1))
                     {
                         polyhedron->movePoint(keep, moved, MathPredicates::getQuadricRelativePosition(moved, tolerance));
+                    }
+                }
+            }
+
+            if constexpr (canMove)
+            {
+                if (entry.second && !symbolic)
+                {
+                    /* by the distance: the kept vertex takes the hyperplanes of the other, which it can be more than a
+                    tolerance off. The other vertex, or their middle, may lie on all of them. When neither does
+                    (seen once in 430000 splits), the vertex stays where it is. */
+                    auto isOnAll = [&](const P& aPoint)
+                    {
+                        return std::all_of(myFacets.begin(), myFacets.end(), [&](size_t f)
+                        {
+                            return MathPredicates::getVertexPlaneRelativePosition(polyhedron->get(f), aPoint, tolerance) == ON_BOUNDARY;
+                        });
+                    };
+                    const P keptPoint = polyhedron->get(keep);
+                    const P droppedPoint = polyhedron->get(drop);
+                    MathIntegerPoint g0, g1;
+                    if (!isOnAll(keptPoint) && !polyhedron->getInputLine(keep, g0, g1))
+                    {
+                        for (const P& candidate : { droppedPoint, (keptPoint + droppedPoint) * S(0.5) })
+                        {
+                            if (isOnAll(candidate))
+                            {
+                                polyhedron->movePoint(keep, candidate, MathPredicates::getQuadricRelativePosition(candidate, tolerance));
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -843,7 +873,7 @@ namespace visilib
 
             if constexpr (MathSoSSupported<P, S>::value)
             {
-                if (symbolic && MathSoS<P, S>::areEqual(polyhedron->getSymbolicPoint(iter->first), polyhedron->getSymbolicPoint(iter->second)))
+                if (symbolic && polyhedron->template areSymbolicPointsEqual<S>(iter->first, iter->second))
                 {
                     return true;
                 }
@@ -856,7 +886,7 @@ namespace visilib
             const std::vector<size_t>& facets2 = polyhedron->getFacetsDescription(iter->second);
 
             // two ends on the same hyperplanes are one point when these fix it (see PluckerPolyhedron::fixesPoint)
-            if (facets1.size() == facets2.size() && std::equal(facets1.begin(), facets1.end(), facets2.begin()) && polyhedron->fixesPoint(facets1))
+            if (facets1.size() == facets2.size() && std::equal(facets1.begin(), facets1.end(), facets2.begin()) && polyhedron->fixesPoint(facets1, iter->first, iter->second))
             {
                 return true;
             }
@@ -907,11 +937,6 @@ namespace visilib
         {
             return false;
         }
-        if (mEdges.size() > 5000)
-        {
-            V_ASSERT(0);
-            return false;
-        }
         V_ASSERT(mVertices.size() > 0);
         return true;
     }
@@ -934,7 +959,7 @@ namespace visilib
             isValid = false;
         }
 
-        size_t edgeMax = 2000;
+        size_t edgeMax = 20000;
         if ((size_t)mEdges.size() > edgeMax)
         {
             std::cerr << "   IsValid error: more than " << edgeMax << " edges..." << std::endl;
@@ -1023,7 +1048,18 @@ namespace visilib
             /* An exact arithmetic, with or without the perturbation: the decision by exact comparisons, with no square
             root (the roots of the quadratic have no exact value, and nothing is taken for zero). */
             bool tangent = false;
-            const bool crosses = MathSoS<P, S>::edgeCrossesQuadric(v1, v2, p1, p2, tangent);
+            const MathPlucker6d* approximation1 = nullptr;
+            const MathPlucker6d* approximation2 = nullptr;
+            if constexpr (MathHasSignFilter<S>::value)
+            {
+                if (p1 == p2 && p1 != ON_BOUNDARY)
+                {
+                    aPolyhedron->getApproximation(aSegment.first); // both computed before the addresses are taken
+                    approximation2 = &aPolyhedron->getApproximation(aSegment.second);
+                    approximation1 = &aPolyhedron->getApproximation(aSegment.first);
+                }
+            }
+            const bool crosses = MathSoS<P, S>::edgeCrossesQuadric(v1, v2, p1, p2, tangent, approximation1, approximation2);
             if (tangent && aStatistic != nullptr)
             {
                 aStatistic->inc(SOS_TANGENCY_COUNT);

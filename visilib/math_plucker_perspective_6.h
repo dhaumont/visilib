@@ -419,6 +419,7 @@ namespace visilib
     struct MathPluckerCellTraits<MathPluckerPerspective6<S>>
     {
         static constexpr size_t cCommonFacetsForEdge = 1;
+        static constexpr size_t cFacetsForEvent = 1;
         static constexpr bool cAllLinesReal = true;
         static constexpr bool cPerspectiveScreen = true;
     };

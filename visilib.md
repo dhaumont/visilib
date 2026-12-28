@@ -136,8 +136,9 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
 
 - `plucker_polyhedron.h`, `PluckerPolyhedron<P>`: the global store of every point (vertex) and hyperplane, with each
   vertex's **facet description** (the hyperplanes it lies on), its normalization and its side of the quadric.
-- `plucker_polytope.h`, `PluckerPolytope<P>`: a cell, kept as a **skeleton only**: vertex indices and edges (pairs
-  of vertices). Facets are implicit, from the facet descriptions.
+- `plucker_polytope.h`, `PluckerPolytope<P>`: a cell, the **convex hull of its vertices** (dimension 5 in the space of
+  all lines), kept as a **skeleton only**: vertex indices and edges (pairs of vertices). Facets are implicit, from the
+  facet descriptions.
   - `getCellFacets(polyhedron, tol, facets, flat)`: the hyperplanes of the hull of the vertices, each with the side
     the cell lies on (`sign` 1: the cell is where the plane is negative). An overload takes candidate hyperplanes
     (every registered edge the cell lies behind). These facets bound a **superset** of the cell's real lines.
@@ -152,12 +153,17 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
   - caches the representative line, the facets, and the shadow traces of the cell.
 - `plucker_polytope_builder.h`: the **minimal initial polytope** of all lines through the two sources (Charneau,
   Aveneau, Fuchs 2007). Registers the source edges in the event registry (light = polygon 0, receiver = polygon 1).
+  - `addHullFacets`: the source edges give some of the facets of the hull only. The others are found by the double
+    description method, in the arithmetic of the solver, and added to the polyhedron and to the descriptions. They stand
+    for no edge of the scene: the registry does not know them, and the shadow discontinuities skip them.
+  - Two triangles: 9 vertices and 36 edges. The four lines joining the ends of two skew edges are a tetrahedron, six
+    edges; when the two edges are in one plane it is flat, and its two diagonals are no edges.
+  - A source that is a point or a segment gives a cell of lower dimension: `PluckerPolyhedron::getCommonFacetsForEdge`.
 - `plucker_polytope_splitter.h`, `PluckerPolytopeSplitter::split`: splits a skeleton by a hyperplane, using the
-  vertices' signs: new vertices where edges cross, new edges from the **combinatorial facet descriptions** (in the
-  general space a vertex lies on four facets and an edge joins two vertices sharing three; in a line family, two and
-  one). A face can be cut in more than two points: the points in double then tell its sides from its diagonals
-  (`isFaceDiagonal`), and a line common to the same hyperplanes keeps its two ends (`isInsideLine`). With the symbolic
-  perturbation many points are one in double, and the descriptions decide alone. Returns ON_BOTH_SIDES, or the side the whole cell lies on.
+  vertices' signs: new vertices where edges cross, new edges from the **combinatorial facet descriptions**
+  (`findHullEdges`): two vertices of the cut are joined when no third one is on all the hyperplanes they share. No
+  geometry is asked, and the descriptions are read as bit sets. A side thinner than the tolerance is merged into the
+  hyperplane, and the cell is then not cut. Returns ON_BOTH_SIDES, or the side the whole cell lies on.
 - `plucker_polytope_lattice_check.h`, `PluckerPolytopeLatticeChecker`: with the environment variable
   `VISILIB_CHECK_LATTICE`, measures how often the skeletons differ from what the full face lattice would give: missing
   and spurious edges, cells wrongly taken for cells without a real line, vertices the region of the splitting
@@ -844,28 +850,48 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   nothing blocked and was reverted, blocked lines included. On `degenerate_occlusion_fusion` (light 0.3) 13 such leaves
   became 2, on `degenerate_cube_grid` (light 0.1) 5 became 4.
   - Most of what is left comes from cells built too small: the lines lost were outside the hull of the child as built.
-    It is the model itself (next entry but one), not a wrong skeleton. A few on `degenerate_spike` were not traced.
-  - Asking the outline when the representative line misses the patch is no remedy: in the classification it changes
-    nothing, and cutting the cells with it makes `degenerate_spike` and `model_hand` worse.
+    It was the model itself (next entry but one, fixed), not a wrong skeleton. A few on `degenerate_spike` were not traced.
+  - Cutting the cells with the outline when the representative line misses the patch makes `degenerate_spike` and
+    `model_hand` worse. Asking it for a proof only is right, and done since the true hull (below).
 - **What the lattice check found** (`VISILIB_CHECK_LATTICE`, 2026-12-27). The first two are fixed:
   - Cells whose vertices all lie on one side of the quadric were taken for cells without a real line. Fixed the same
     day, see above.
   - The rule "three common facets make an edge" failed without any rounding, for hyperplanes in general position. A
     face common to a source edge and a receiver edge holds the four lines joining their ends, which are not in one
     plane of the Plücker space: a hyperplane can cut it in four points, and the rule joined the six pairs, two diagonals
-    included. The next split then dropped crossings on the same hyperplanes, and edges went missing. Fixed the same day,
-    but for the queries with the symbolic perturbation (`SolverLatticeCheckTest`): on `model_hand` the missing edges went
-    from 269 to 6. Against dense rays, the summed error of the sequential solver went from 8.3 to 2.4, and that of the
-    aperture finder from 22.3 to 18.0; the sweep takes about 20% longer. Some inconsistent cells are left, on scenes with
-    dependent hyperplanes.
-  - The vertices of a cell are not all the corners of the region its hyperplanes bound: nearly every cell has another
-    corner, or is open. The hull of the vertices has dimension 5, where the splitter counts four facets per vertex.
-- **The skeleton is not the hull of its vertices** (2026-12-27). It joins vertices sharing three hyperplanes, but the hull
-  of the nine lines between two triangles has all 36 pairs as edges, not 18. A split cuts the edges of the skeleton only,
-  so a child can be smaller than the part of its parent on its side, and the lines between are lost. In 86 lines traced to
-  such a split, no pair sharing three hyperplanes gave them back; pairs sharing one or two did for 82. A prototype cutting
-  the true hull took the summed error from 10.7 to 0.38 (sequential) and from 7.8 to 0.32 (aperture finder), 6 to 60
-  times slower, unoptimised: see `plans/plan_full_hull.md`.
+    included. The next split then dropped crossings on the same hyperplanes, and edges went missing. Fixed twice: by
+    the points in double, then by the true hull (next entry).
+  - The vertices of a cell were not all the corners of the region its hyperplanes bound: nearly every cell had another
+    corner, or was open. Fixed by the true hull: in general position (`SolverLatticeCheckTest`) every cell has all its
+    corners and edges. On the degenerate scenes a few edges are still missing, where the tolerance decides an incidence
+    (16 in 3373 cells of `degenerate_spike`), and there are spurious edges, segments inside the cell.
+- **A cell is the convex hull of its vertices** (2026-12-28). Until then the skeleton joined the vertices sharing three
+  hyperplanes: 18 edges for the nine lines between two triangles, whose hull has 36. A split cuts the edges of the
+  skeleton only, so a child could be smaller than the part of its parent on its side, and the lines between were lost: in
+  86 lines traced to such a split, no pair sharing three hyperplanes gave them back; pairs sharing one or two did for 82.
+  Now the initial cell has every facet of its hull, and the edges of each cut are those of the hull (section 2.3).
+  - Summed error against dense rays, 42 pairs of a scene and a light that every version finished and some answer differs:
+
+    | | three hyperplanes (`ecba162`) | without the diagonals (`11185f0`) | true hull |
+    |---|---|---|---|
+    | sequential solver | 21.8 | 18.7 | 0.79 |
+    | aperture finder, but for the checkerboard (below) | 20.3 | 19.8 | 0.51 |
+
+  - The price is time. Against `11185f0`, in double: from 0.6 to 2.5 times on most scenes, 3 to 5 on `cubes_and_grid`,
+    `noisy_cube`, `degenerate_occlusion_fusion` and `model_hand`, 7 on `degenerate_coplanar_checkerboard`, all sequential.
+    About twice in exact arithmetic (`SolverCellFamiliesTest`).
+  - The hull of the lines between two polygons of n vertices has about n^4 facets: 18 for triangles, 44 for quads, 2000
+    for two 10-gons. The initial cell takes 0.1 to 0.3 ms for triangles and quads in double (1 to 11 ms in GMP
+    rational), 10 ms for 8-gons, 0.2 s for 12-gons: cut a source with many vertices, or simplify it.
+  - What made it affordable in double: "do the hyperplanes shared by the two ends fix a point" asked for singular values on
+    each edge, 83 to 96% of the time. The two ends themselves nearly always answer no (`PluckerPolyhedron::fixesPoint`).
+  - In exact arithmetic the test of an edge against the quadric reads the sign of one product, in double when that is
+    enough (`exactEdgeCrossesQuadric`).
+  - A thin cell on the inner side of every edge of a patch could be called outside it, because its representative line,
+    no line of the cell, missed the patch: the outline is asked then too (`classifyRelativeToSilhouette`).
+- **Aperture finder, `degenerate_coplanar_checkerboard`**: the light is wrong by up to 0.4 at 500 points of 3660 (light
+  0.1), where the sequential solver agrees with the rays. The true hull changes little there, nor do the silhouette
+  optimization and the edge rejection: the cells are not the cause. Not investigated yet.
 - SINGLE_TRIANGLE_03/04 planar checks (silhouettes on) reported missing arcs from the Fig. 3 rejection until
   the two-phase refactor (36 failing lines of ShadowDiscontinuityTest). They all pass since Phase 2 replays the
   cells against the final registry (section 1.1): 0 missing and 0 spurious points. For example, SINGLE_TRIANGLE_04

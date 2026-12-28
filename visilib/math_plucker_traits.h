@@ -28,12 +28,17 @@ namespace visilib
 {
     /** @brief Compile time description of the cell dimension the Plucker point type lives in.
 
-    The six dimensional space encodes cells of four dimensions: a vertex of a cell lies
-    at four facets, and an edge joins two vertices sharing three of them. A line family
+    The six dimensional space encodes cells of five dimensions, the convex hulls of their
+    vertices: a vertex of a cell lies at five facets, and an edge joins two vertices sharing
+    four of them. A line family
     whose members all satisfy the quadric, like MathPluckerParallel6, encodes its cells
     on the two dimensional screen of the family: a vertex of a cell lies at two boundary
     lines, and an edge joins two vertices sharing one. The polytopes read the difference
     here rather than carry the general numbers everywhere.
+
+    cFacetsForEvent is the number of edges the lines of a visibility event all meet, a family
+    of one parameter among the real lines: three in the space of all lines (the quadric takes
+    one dimension away from the cells), one in a line family.
 
     cAllLinesReal tells whether every value of the class is a real line, which is what
     makes the quadric corrections of the general space nullities on such a family.
@@ -47,7 +52,8 @@ namespace visilib
     template<class P>
     struct MathPluckerCellTraits
     {
-        static constexpr size_t cCommonFacetsForEdge = 3;
+        static constexpr size_t cCommonFacetsForEdge = 4;
+        static constexpr size_t cFacetsForEvent = 3;
         static constexpr bool cAllLinesReal = false;
         static constexpr bool cPerspectiveScreen = false;
     };

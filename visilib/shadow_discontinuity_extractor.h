@@ -46,11 +46,11 @@ namespace visilib
     Query polygon 0 is the light, query polygon 1 the receiver. Each visible cell of the occlusion tree is a set of free
     lines from the light to the receiver, bounded by the hyperplanes of edges. A visibility event of the cell is a set of
     its hyperplanes whose common lines form a one parameter family: three of them in the general space, the lines
-    meeting three edges (cCommonFacetsForEdge), one in the directional family, the rays meeting one edge. The free part
+    meeting three edges (cFacetsForEvent), one in the directional family, the rays meeting one edge. The free part
     of the event is the range of the family the cell holds: inside every other facet, and meeting the real segments of
     the edges, not only their lines.
 
-    The candidates are the subsets of cCommonFacetsForEdge facets of each vertex of the cell: a face of the cell carrying
+    The candidates are the subsets of cFacetsForEvent facets of each vertex of the cell: a face of the cell carrying
     an event has vertices, and they lie on its facets. Each candidate is read through the registry of the edges:
     - an edge of the receiver: the lines run along the boundary of the receiver, not a shadow. Left out.
     - two edges sharing a real vertex v: the lines through v meeting the remaining edge (a VE event). The other lines
@@ -115,7 +115,7 @@ namespace visilib
         {
             std::vector<uint32_t> mFacets;                        /**< @brief The registered hyperplanes the cell lies on one side of (its facets), in the order of the registry*/
             std::vector<int8_t> mFacetSigns;                      /**< @brief The side of each (see PluckerPolytope::CellFacet)*/
-            std::vector<uint32_t> mCandidates;                    /**< @brief The candidate events whose hyperplanes all carry an edge: cCommonFacetsForEdge hyperplanes each, one after the other*/
+            std::vector<uint32_t> mCandidates;                    /**< @brief The candidate events whose hyperplanes all carry an edge: cFacetsForEvent hyperplanes each, one after the other*/
             MathPlucker6d mCenter = MathPlucker6d::Zero();        /**< @brief A line inside the cell (see addFreeRanges)*/
             size_t mCandidateCount = 0;                           /**< @brief The candidate events, known or not*/
         };
@@ -159,7 +159,7 @@ namespace visilib
             std::set<std::vector<size_t>> candidates;
             for (size_t vertex : aPolytope->getVertices())
             {
-                MathCombinatorial::forEachSubset(aPolyhedron->getFacetsDescription(vertex), MathPluckerCellTraits<P>::cCommonFacetsForEdge,
+                MathCombinatorial::forEachSubset(aPolyhedron->getFacetsDescription(vertex), MathPluckerCellTraits<P>::cFacetsForEvent,
                     [&](const std::vector<size_t>& subset) { candidates.insert(subset); });
             }
 
@@ -213,7 +213,7 @@ namespace visilib
                 sides[index] = sign;
             }
 
-            const size_t width = MathPluckerCellTraits<P>::cCommonFacetsForEdge;
+            const size_t width = MathPluckerCellTraits<P>::cFacetsForEvent;
             std::vector<size_t> features(width);
             std::vector<EventPlane> planes;
             for (size_t c = 0; c + width <= anInput.mCandidates.size(); c += width)

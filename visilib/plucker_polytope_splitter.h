@@ -21,8 +21,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <algorithm>
-#include <array>
-#include <cmath>
+#include <bitset>
+#include <cstdint>
 #include <unordered_map>
 #include "geometry_position_type.h"
 #include "math_plucker_normalization.h"
@@ -36,12 +36,34 @@ namespace visilib
 {
     /** @brief Split a convex polytope into two polytopes, following an hyperplane.
 
-    The polytopes are represented by their skeleton (myVertices and edges) only. The splitting is based on the combinatorial facet description of the vertices and edges */
+    A polytope is the convex hull of its vertices, represented by its skeleton (vertices and edges) only. The splitting is based on the combinatorial facet description of the vertices and edges */
 
     template<class P, class S>
     class PluckerPolytopeSplitter
     {
     public:
+        /** @brief The edges of the hull of someVertices, the vertices of a cut, as pairs of positions in it: two vertices are
+        joined when no third one lies on all the hyperplanes they share. These hyperplanes hold the smallest face with both,
+        which is then the segment between them. The descriptions have to list every facet of the cell on each vertex.*/
+        static void findHullEdges(PluckerPolyhedron<P>* aPolyhedron, const std::vector<size_t>& someVertices, std::vector<std::pair<size_t, size_t>>& someEdges);
+
+        /** @brief Whether more than two bits are set*/
+        static bool hasThirdBit(const std::vector<uint64_t>& someBits)
+        {
+            size_t count = 0;
+            for (uint64_t word : someBits)
+            {
+                for (; word != 0; word &= word - 1)
+                {
+                    if (++count > 2)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         /** @brief Split a polytope by an hyperplane
         @param polyhedron: the polyhedron containing the vertices of the polytopes
         @param aPlane: the splitting hyperplane equation
@@ -58,43 +80,10 @@ namespace visilib
     private:
         static constexpr size_t cNoVertex = static_cast<size_t>(-1); /**< @brief No vertex (see split)*/
 
-        /** @brief Whether two vertices are the same point: within the tolerance, or, with the symbolic perturbation, equal
-        in every term of epsilon (an edge only epsilon long joins two different points and is kept).*/
-        static bool areSameVertex(const PluckerPolyhedron<P>* aPolyhedron, size_t a, size_t b, S tolerance)
+        static size_t countBits(uint64_t aWord)
         {
-            if constexpr (MathSoSSupported<P, S>::value)
-            {
-                if (aPolyhedron->isSymbolic())
-                {
-                    return MathSoS<P, S>::areEqual(aPolyhedron->getSymbolicPoint(a), aPolyhedron->getSymbolicPoint(b));
-                }
-            }
-            return MathPredicates::isEdgeCollapsed(aPolyhedron->get(a), aPolyhedron->get(b), tolerance);
+            return std::bitset<64>(aWord).count();
         }
-
-        typedef std::array<double, 6> CutPoint;
-
-        static constexpr double cSameCrossing = 1e-5;  /**< @brief Two crossings on the same hyperplanes, on the unit sphere, are copies of one point below this distance (rounded arithmetics only)*/
-        static constexpr double cSameDirection = 1e-7; /**< @brief A vertex is on the line of a segment below this distance, relative to the segment (see isFaceDiagonal)*/
-
-        /** @brief The vertices in double, in the chart of their mean direction. Empty when they do not all lie on its
-        positive side: the segments between them are then not those of a chart.*/
-        static std::vector<CutPoint> getCutPoints(const PluckerPolyhedron<P>* aPolyhedron, const std::vector<size_t>& someVertices);
-
-        /** @brief Whether the segment from aFirst to aSecond is no edge of the face whose vertices are these two and
-        someOthers: a diagonal, or the union of two edges. The hyperplanes the two share hold all of these vertices, which
-        are on a line or in a plane when three of the hyperplanes are independent. False when the points do not tell: a
-        diagonal taken for an edge is a segment inside the cell, an edge left out can lose real lines.*/
-        static bool isFaceDiagonal(const std::vector<CutPoint>& somePoints, size_t aFirst, size_t aSecond, const std::vector<size_t>& someOthers);
-
-        /** @brief Whether the vertex aVertex of the cut is no end of the line its hyperplanes leave: two others, farther
-        apart, are on all of them. It is then no corner of the cell, but the end of a diagonal taken for an edge.*/
-        static bool isInsideLine(PluckerPolyhedron<P>* aPolyhedron, const std::vector<CutPoint>& somePoints, const std::vector<size_t>& someVertices, size_t aVertex);
-
-        /** @brief The vertex among someVertices that is on the hyperplanes someFacets, all of them and no other, and is the
-        same point as aVertex, or else, in a rounded arithmetic, the nearest within cSameCrossing: the copies of a
-        degenerate point are scattered farther than the tolerance. cNoVertex if none.*/
-        static size_t findSameCrossing(PluckerPolyhedron<P>* aPolyhedron, const std::vector<size_t>& someVertices, const std::vector<size_t>& someFacets, size_t aVertex, S aTolerance);
 
         /** @brief Whether the polyhedron carries the symbolic perturbation (only ever for an exact arithmetic)*/
         static bool isSymbolic(const PluckerPolyhedron<P>* aPolyhedron)
@@ -145,14 +134,27 @@ namespace visilib
         }
 
         /** @brief Build, normalize and add the vertex where the edge from aNegative to aPositive crosses the perturbed
-        hyperplane aPlaneID; its side of the quadric is the sign of its symbolic quadric. Return its index.*/
+        hyperplane aPlaneID; its side of the quadric is the sign of its symbolic quadric. Return its index.
+        someValues keeps the values of the hyperplane at the ends, for the other edges of the split.*/
         static size_t addSymbolicCrossing(PluckerPolyhedron<P>* aPolyhedron, const P& aPlane, size_t aPlaneID, size_t aNegative, size_t aPositive,
-                                          const MathPluckerNormalization<P, S>& aNormalization, S tolerance)
+                                          const MathPluckerNormalization<P, S>& aNormalization, S tolerance, std::unordered_map<size_t, std::vector<S>>& someValues)
         {
             if constexpr (MathSoSSupported<P, S>::value)
             {
-                MathSymbolicPoint<P> crossing = MathSoS<P, S>::crossing(aPlane, aPolyhedron->getPerturbation(aPlaneID),
-                                                                         aPolyhedron->getSymbolicPoint(aNegative), aPolyhedron->getSymbolicPoint(aPositive));
+                const MathSymbolicPoint<P> negative = aPolyhedron->getSymbolicPoint(aNegative);
+                const MathSymbolicPoint<P> positive = aPolyhedron->getSymbolicPoint(aPositive);
+                auto getValues = [&](size_t aVertex, const MathSymbolicPoint<P>& aPoint) -> const std::vector<S>&
+                {
+                    std::vector<S>& known = someValues[aVertex];
+                    if (known.empty())
+                    {
+                        known = MathSoS<P, S>::values(aPlane, aPolyhedron->getPerturbation(aPlaneID), aPoint);
+                    }
+                    return known;
+                };
+                const std::vector<S>& negativeValues = getValues(aNegative, negative);
+                const std::vector<S>& positiveValues = getValues(aPositive, positive);
+                MathSymbolicPoint<P> crossing = MathSoS<P, S>::crossing(negativeValues, positiveValues, negative, positive);
                 aNormalization.normalizeSymbolic(crossing);
                 size_t order = 0;
                 const int q = MathSoS<P, S>::quadricSign(crossing, order);
@@ -166,189 +168,71 @@ namespace visilib
     };
 
     template<class P, class S>
-    inline std::vector<typename PluckerPolytopeSplitter<P, S>::CutPoint> PluckerPolytopeSplitter<P, S>::getCutPoints(const PluckerPolyhedron<P>* aPolyhedron, const std::vector<size_t>& someVertices)
+    inline void PluckerPolytopeSplitter<P, S>::findHullEdges(PluckerPolyhedron<P>* aPolyhedron, const std::vector<size_t>& someVertices, std::vector<std::pair<size_t, size_t>>& someEdges)
     {
-        std::vector<CutPoint> points;
-        CutPoint mean{};
+        const size_t n = someVertices.size();
+        const size_t required = aPolyhedron->getCommonFacetsForEdge();
+        someEdges.clear();
+
+        // the incidences as bits, both ways: the facets of each vertex, and the vertices of each facet
+        std::vector<size_t> facets;
         for (size_t vertex : someVertices)
         {
-            const MathPlucker6d x = convert<MathPlucker6d>(aPolyhedron->get(vertex));
-            const MathPlucker6d unit = x * (1.0 / std::sqrt(x.scalarDot(x)));
-            const MathVector3d d = unit.getDirection();
-            const MathVector3d m = unit.getLocation();
-            points.push_back({ d.x, d.y, d.z, m.x, m.y, m.z });
-            for (size_t k = 0; k < 3; k++)
-            {
-                mean[k] += points.back()[k];
-            }
+            const std::vector<size_t>& description = aPolyhedron->getFacetsDescription(vertex);
+            facets.insert(facets.end(), description.begin(), description.end());
         }
-        for (CutPoint& point : points)
-        {
-            const double value = point[0] * mean[0] + point[1] * mean[1] + point[2] * mean[2];
-            if (!(value > 1e-9))
-            {
-                return std::vector<CutPoint>();
-            }
-            for (double& c : point)
-            {
-                c /= value;
-            }
-        }
-        return points;
-    }
+        std::sort(facets.begin(), facets.end());
+        facets.erase(std::unique(facets.begin(), facets.end()), facets.end());
 
-    template<class P, class S>
-    inline bool PluckerPolytopeSplitter<P, S>::isFaceDiagonal(const std::vector<CutPoint>& somePoints, size_t aFirst, size_t aSecond, const std::vector<size_t>& someOthers)
-    {
-        if (somePoints.empty() || someOthers.empty())
+        const size_t facetWords = (facets.size() + 63) / 64;
+        const size_t vertexWords = (n + 63) / 64;
+        std::vector<uint64_t> facetsOf(n * facetWords, 0);
+        std::vector<uint64_t> verticesOf(facets.size() * vertexWords, 0);
+        for (size_t v = 0; v < n; v++)
         {
-            return false;
-        }
-        const CutPoint& first = somePoints[aFirst];
-        auto dot = [](const CutPoint& a, const CutPoint& b)
-        {
-            double sum = 0.0;
-            for (size_t k = 0; k < 6; k++)
+            for (size_t facet : aPolyhedron->getFacetsDescription(someVertices[v]))
             {
-                sum += a[k] * b[k];
+                const size_t f = std::lower_bound(facets.begin(), facets.end(), facet) - facets.begin();
+                facetsOf[v * facetWords + f / 64] |= uint64_t(1) << (f % 64);
+                verticesOf[f * vertexWords + v / 64] |= uint64_t(1) << (v % 64);
             }
-            return sum;
-        };
-        auto subtract = [](const CutPoint& a, const CutPoint& b)
-        {
-            CutPoint difference;
-            for (size_t k = 0; k < 6; k++)
-            {
-                difference[k] = a[k] - b[k];
-            }
-            return difference;
-        };
-
-        CutPoint axis = subtract(somePoints[aSecond], first);
-        const double length = std::sqrt(dot(axis, axis));
-        if (!(length > 1e-9))
-        {
-            return false;
-        }
-        for (double& c : axis)
-        {
-            c /= length;
         }
 
-        bool hasReference = false;
-        bool hasBothSides = false;
-        CutPoint reference{};
-        for (size_t other : someOthers)
+        std::vector<uint64_t> shared(facetWords);
+        std::vector<uint64_t> holders(vertexWords);
+        for (size_t a = 0; a < n; a++)
         {
-            CutPoint offset = subtract(somePoints[other], first);
-            const double along = dot(offset, axis);
-            for (size_t k = 0; k < 6; k++)
+            for (size_t b = a + 1; b < n; b++)
             {
-                offset[k] -= along * axis[k];
-            }
-            const double distance = std::sqrt(dot(offset, offset));
-            if (distance <= cSameDirection * length)
-            {
-                // on the line of the segment: between its ends, the segment is two edges
-                if (along > cSameDirection * length && along < (1.0 - cSameDirection) * length)
+                size_t count = 0;
+                for (size_t w = 0; w < facetWords; w++)
                 {
-                    return true;
+                    shared[w] = facetsOf[a * facetWords + w] & facetsOf[b * facetWords + w];
+                    count += countBits(shared[w]);
                 }
-                continue;
-            }
-            for (double& c : offset)
-            {
-                c /= distance;
-            }
-            if (!hasReference)
-            {
-                reference = offset;
-                hasReference = true;
-                continue;
-            }
-            const double cosine = dot(reference, offset);
-            if (std::fabs(std::fabs(cosine) - 1.0) > 1e-6)
-            {
-                return false; // more than a plane: the hyperplanes are dependent, and their common vertices tell nothing
-            }
-            hasBothSides = hasBothSides || cosine < 0.0;
-        }
-        return hasBothSides;
-    }
-
-    template<class P, class S>
-    inline bool PluckerPolytopeSplitter<P, S>::isInsideLine(PluckerPolyhedron<P>* aPolyhedron, const std::vector<CutPoint>& somePoints, const std::vector<size_t>& someVertices, size_t aVertex)
-    {
-        const std::vector<size_t>& facets = aPolyhedron->getFacetsDescription(someVertices[aVertex]);
-        std::vector<size_t> line; // the vertices on the hyperplanes, this one included
-        for (size_t i = 0; i < someVertices.size(); i++)
-        {
-            const std::vector<size_t>& others = aPolyhedron->getFacetsDescription(someVertices[i]);
-            if (std::includes(others.begin(), others.end(), facets.begin(), facets.end()))
-            {
-                line.push_back(i);
-            }
-        }
-        if (line.size() < 3)
-        {
-            return false;
-        }
-        /* The two ends are the farthest pair. The points are not tested to be in line: near a degenerate point the rounding
-        scatters them across it far more than the tolerance. */
-        double largest = -1.0;
-        bool isEnd = false;
-        for (size_t i = 0; i < line.size(); i++)
-        {
-            for (size_t j = i + 1; j < line.size(); j++)
-            {
-                double distance = 0.0;
-                for (size_t k = 0; k < 6; k++)
+                if (count < required)
                 {
-                    const double difference = somePoints[line[i]][k] - somePoints[line[j]][k];
-                    distance += difference * difference;
+                    continue;
                 }
-                if (distance > largest)
+                // the vertices on all of them: the two are always there, a third one makes the face larger than an edge
+                std::fill(holders.begin(), holders.end(), ~uint64_t(0));
+                for (size_t w = 0; w < facetWords; w++)
                 {
-                    largest = distance;
-                    isEnd = line[i] == aVertex || line[j] == aVertex;
+                    for (uint64_t bits = shared[w]; bits != 0; bits &= bits - 1)
+                    {
+                        const uint64_t* ofFacet = &verticesOf[(w * 64 + countBits((bits & (~bits + 1)) - 1)) * vertexWords];
+                        for (size_t k = 0; k < vertexWords; k++)
+                        {
+                            holders[k] &= ofFacet[k];
+                        }
+                    }
+                }
+                if (n == 2 || !hasThirdBit(holders))
+                {
+                    someEdges.push_back(std::make_pair(a, b));
                 }
             }
         }
-        return !isEnd;
-    }
-
-    template<class P, class S>
-    inline size_t PluckerPolytopeSplitter<P, S>::findSameCrossing(PluckerPolyhedron<P>* aPolyhedron, const std::vector<size_t>& someVertices, const std::vector<size_t>& someFacets, size_t aVertex, S aTolerance)
-    {
-        auto unit = [&](size_t v)
-        {
-            const MathPlucker6d x = convert<MathPlucker6d>(aPolyhedron->get(v));
-            return x * (1.0 / std::sqrt(x.scalarDot(x)));
-        };
-        size_t nearest = cNoVertex;
-        double nearestDistance = cSameCrossing;
-        for (size_t vertex : someVertices)
-        {
-            if (aPolyhedron->getFacetsDescription(vertex) != someFacets)
-            {
-                continue;
-            }
-            if (areSameVertex(aPolyhedron, vertex, aVertex, aTolerance))
-            {
-                return vertex;
-            }
-            if constexpr (!MathIsExact<S>::value)
-            {
-                const MathPlucker6d offset = unit(vertex) - unit(aVertex);
-                const double distance = std::sqrt(offset.scalarDot(offset));
-                if (distance < nearestDistance)
-                {
-                    nearestDistance = distance;
-                    nearest = vertex;
-                }
-            }
-        }
-        return nearest;
     }
 
     template<class P, class S>
@@ -506,17 +390,9 @@ namespace visilib
             }
         }
 
-        /* The points in double tell the corners and the sides of a face, except those of the line families, whose cells are
-        polygons and need nothing more than the descriptions, and those the symbolic perturbation sets apart: many are one
-        point in double. The descriptions decide alone there, and a face cut in more than two points gets its diagonals. */
-        const bool myHasGeometry = !MathPluckerCellTraits<P>::cAllLinesReal && !isSymbolic(aPolyhedron);
-
-        std::vector<std::array<size_t, 3>> myCrossings; // the negative end, the crossing and the positive end of each edge cut
-        bool myHasSameFacets = false;                   // whether some crossings are on the same hyperplanes
+        std::unordered_map<size_t, std::vector<S>> mySymbolicValues; // the values of the perturbed hyperplane at the ends of the edges cut
 
         // We iterate though all the edges to determine the operation required for each edge
-        size_t initialNumberOfVertices = aPolyhedron->getLinesCount();
-
         for (auto iter = aPolytope->getEdges().begin(); iter != aPolytope->getEdges().end(); iter++)
         {
             size_t myI1 = iter->first;
@@ -559,51 +435,28 @@ namespace visilib
                                                   facetsI2,
                                                   aPlaneID,
                                                   myFacets,
-                                                  MathPluckerCellTraits<P>::cCommonFacetsForEdge);
+                                                  aPolyhedron->getCommonFacetsForEdge());
 
 
-                    /* A vertex on the same hyperplanes, when these fix a point (see PluckerPolyhedron::fixesPoint), is
-                    that point: an old vertex lying on the hyperplane (it has aPlaneID in its description since step 3),
-                    or a vertex already created by this split on another edge. A degenerate point, met by many occluder
-                    edges, can be carried by vertices a few tolerances apart, which rounding scatters on both sides of a
-                    hyperplane through it: the crossing then lands back on one of them, and is that vertex, not a copy
-                    of it. The edge is joined to it on both sides. */
-                    auto sameFacets = [&](size_t aVertex)
-                    {
-                        const std::vector<size_t>& existingFacets = aPolyhedron->getFacetsDescription(aVertex);
-                        return existingFacets.size() == myFacets.size() && std::equal(existingFacets.begin(), existingFacets.end(), myFacets.begin());
-                    };
-                    const bool myFixed = aPolyhedron->fixesPoint(myFacets);
+                    /* A vertex on all these hyperplanes is the crossing: an old vertex lying on the hyperplane (it has
+                    aPlaneID in its description since step 3), or a vertex already created by this split on another edge. An
+                    edge crosses a hyperplane in one point of its own, so this only happens where rounding has the last word:
+                    a degenerate point, met by many occluder edges, can be carried by vertices a few tolerances apart,
+                    scattered on both sides of a hyperplane through it. The crossing then lands back on one of them, and is
+                    that vertex, not a copy of it. The edge is joined to it on both sides. */
                     size_t myExisting = cNoVertex;
-                    for (size_t index = 0; myFixed && index < myWait.size() && myExisting == cNoVertex; index++)
+                    for (size_t index = 0; index < myQueryList.size() && myExisting == cNoVertex; index++)
                     {
-                        if (sameFacets(myWait[index]))
-                            myExisting = myWait[index];
-                    }
-                    bool myCreated = false; // a vertex of this split on the same hyperplanes
-                    for (size_t test = initialNumberOfVertices; test < aPolyhedron->getLinesCount() && myExisting == cNoVertex && !myCreated; test++)
-                    {
-                        if (sameFacets(test))
+                        const std::vector<size_t>& existingFacets = aPolyhedron->getFacetsDescription(myQueryList[index]);
+                        if (existingFacets.size() >= myFacets.size() && std::includes(existingFacets.begin(), existingFacets.end(), myFacets.begin(), myFacets.end()))
                         {
-                            if (myFixed)
-                                myExisting = test;
-                            else
-                                myCreated = true;
+                            myExisting = myQueryList[index];
                         }
                     }
-
                     if (myExisting != cNoVertex)
                     {
                         aLeft->addEdge(myI1, myExisting, aPolyhedron);
                         aRight->addEdge(myExisting, myI2, aPolyhedron);
-                        continue;
-                    }
-                    if (myCreated && (!myHasGeometry || !aPolyhedron->leavesLine(myFacets)))
-                    {
-                        /* Dependent hyperplanes, such as those of edges in one plane of the scene, leave a plane of points or
-                        more, and any number of crossings: they do not tell the corners among them. Nor do the points in double
-                        with the symbolic perturbation (see myHasGeometry). The crossing is left out
-                        (the vertex of this split on the same hyperplanes carries the edges of the cut there). */
                         continue;
                     }
 
@@ -612,7 +465,7 @@ namespace visilib
                     if (isSymbolic(aPolyhedron))
                     {
                         // the exact crossing of the perturbed hyperplane, carrying its terms of epsilon (myI1 is the negative end)
-                        vertexIndex = addSymbolicCrossing(aPolyhedron, aPlane, aPlaneID, myI1, myI2, normalization, tolerance);
+                        vertexIndex = addSymbolicCrossing(aPolyhedron, aPlane, aPlaneID, myI1, myI2, normalization, tolerance, mySymbolicValues);
                     }
                     else
                     {
@@ -622,32 +475,16 @@ namespace visilib
                         vertexIndex = aPolyhedron->add(myIntersection, MathPredicates::getQuadricRelativePosition(myIntersection, tolerance), normalization.isUnitNorm(), tolerance);
                     }
 
-                    if (myCreated)
-                    {
-                        /* When the hyperplanes leave a line of points, two sides of a face can be cut in two points of it.
-                        Both are vertices, unless they are one point: the edge is then joined to the first, and the new
-                        point is left without a use. Hyperplanes that leave more than a line were passed over above. */
-                        if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
-                        {
-                            const size_t same = findSameCrossing(aPolyhedron, myQueryList, myFacets, vertexIndex, tolerance);
-                            if (same != cNoVertex)
-                            {
-                                myCrossings.push_back({ myI1, same, myI2 });
-                                continue;
-                            }
-                        }
-                    }
-
                     // Prepare for new edges creation
                     myQueryList.push_back(vertexIndex);
-                    myHasSameFacets = myHasSameFacets || myCreated;
 
                     aPolyhedron->initFacetsDescription(vertexIndex, myFacets);
 
                     V_ASSERT(aPolyhedron->checkFacetsDescription(vertexIndex, myI1, myI2, aPlaneID));
 
-                    // The edges are added to the left and to the right once all the crossings are known
-                    myCrossings.push_back({ myI1, vertexIndex, myI2 });
+                    // Add the edges to the left and to the right
+                    aLeft->addEdge(myI1, vertexIndex, aPolyhedron);
+                    aRight->addEdge(vertexIndex, myI2, aPolyhedron);
                 }
                 else
                 {
@@ -662,107 +499,14 @@ namespace visilib
         //** @brief
         // Step 4 - Creation of the edges of the polytope skeleton
 
-        /* Two vertices of the cut are joined when they share cCommonFacetsForEdge hyperplanes, are not one point, and when
-        the segment between them is an edge of the face these hyperplanes hold. A face can be cut in more than two points:
-        the four lines joining the ends of two edges of the scene lie on the hyperplanes of both, and are not in one plane.
-        The points of the cut are then in a plane, and the sharing alone would join the diagonals too. */
-        std::vector<CutPoint> myCutPoints;
-        if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
+        /* The cut is a polytope too, of one dimension less: its edges are common to both sides. Two ends that are one point
+        are joined all the same, and merged below.*/
+        std::vector<std::pair<size_t, size_t>> myCutEdges;
+        findHullEdges(aPolyhedron, myQueryList, myCutEdges);
+        for (const std::pair<size_t, size_t>& cutEdge : myCutEdges)
         {
-            if (myHasGeometry)
-            {
-                myCutPoints = getCutPoints(aPolyhedron, myQueryList);
-            }
-        }
-        if (myHasSameFacets && !myCutPoints.empty())
-        {
-            /* The line the same hyperplanes leave has two corners of the cell at most. A crossing between two others is the
-            end of a diagonal taken for an edge: it goes, with its edge, or each split would add its own. */
-            std::unordered_set<size_t> hasSameFacets; // the crossings on the same hyperplanes as another
-            for (size_t i = 0; i < myQueryList.size(); i++)
-            {
-                for (size_t j = i + 1; j < myQueryList.size(); j++)
-                {
-                    if (myQueryList[i] >= initialNumberOfVertices && myQueryList[j] >= initialNumberOfVertices
-                        && aPolyhedron->getFacetsDescription(myQueryList[i]) == aPolyhedron->getFacetsDescription(myQueryList[j]))
-                    {
-                        hasSameFacets.insert(myQueryList[i]);
-                        hasSameFacets.insert(myQueryList[j]);
-                    }
-                }
-            }
-            std::vector<size_t> kept;
-            std::vector<CutPoint> keptPoints;
-            std::unordered_set<size_t> inside;
-            for (size_t i = 0; i < myQueryList.size(); i++)
-            {
-                if (hasSameFacets.count(myQueryList[i]) != 0 && isInsideLine(aPolyhedron, myCutPoints, myQueryList, i))
-                {
-                    inside.insert(myQueryList[i]);
-                    continue;
-                }
-                kept.push_back(myQueryList[i]);
-                keptPoints.push_back(myCutPoints[i]);
-            }
-            myQueryList.swap(kept);
-            myCutPoints.swap(keptPoints);
-            myCrossings.erase(std::remove_if(myCrossings.begin(), myCrossings.end(), [&](const std::array<size_t, 3>& aCrossing) { return inside.count(aCrossing[1]) != 0; }), myCrossings.end());
-        }
-        for (const std::array<size_t, 3>& crossing : myCrossings)
-        {
-            aLeft->addEdge(crossing[0], crossing[1], aPolyhedron);
-            aRight->addEdge(crossing[1], crossing[2], aPolyhedron);
-        }
-        std::vector<size_t> myCommonFacets;
-        std::vector<size_t> myOthers;
-        for (size_t m = 0; m < myQueryList.size(); m++)
-        {
-            for (size_t n = m + 1; n < myQueryList.size(); n++)
-            {
-                const size_t Qm = myQueryList[m];
-                const size_t Qn = myQueryList[n];
-
-                const std::vector<size_t>& facetsQm = aPolyhedron->getFacetsDescription(Qm);
-                const std::vector<size_t>& facetsQn = aPolyhedron->getFacetsDescription(Qn);
-
-                myCommonFacets.clear();
-                MathCombinatorial::getCommonFacets(facetsQm, facetsQn, myCommonFacets);
-                if (myCommonFacets.size() < MathPluckerCellTraits<P>::cCommonFacetsForEdge)
-                {
-                    continue;
-                }
-                V_ASSERT(Qm != Qn);
-                if (areSameVertex(aPolyhedron, Qn, Qm, tolerance))
-                {
-                    continue;
-                }
-                /* Two vertices on the same hyperplanes are joined when these leave a line only: the two are its ends. When they
-                fix a point, the two are that point, whatever the distance rounding left between them (a crossing is never
-                made a copy of a vertex, see above, but copies made by earlier splits remain); when they leave more than a
-                line, the description cannot tell an edge from a diagonal. */
-                if (facetsQm == facetsQn && (myCutPoints.empty() || !aPolyhedron->leavesLine(myCommonFacets)))
-                {
-                    continue;
-                }
-                if (!myCutPoints.empty())
-                {
-                    myOthers.clear();
-                    for (size_t w = 0; w < myQueryList.size(); w++)
-                    {
-                        const std::vector<size_t>& facets = aPolyhedron->getFacetsDescription(myQueryList[w]);
-                        if (w != m && w != n && std::includes(facets.begin(), facets.end(), myCommonFacets.begin(), myCommonFacets.end()))
-                        {
-                            myOthers.push_back(w);
-                        }
-                    }
-                    if (isFaceDiagonal(myCutPoints, m, n, myOthers))
-                    {
-                        continue;
-                    }
-                }
-                aLeft->addEdge(Qm, Qn, aPolyhedron);
-                aRight->addEdge(Qm, Qn, aPolyhedron);
-            }
+            aLeft->addEdge(myQueryList[cutEdge.first], myQueryList[cutEdge.second], aPolyhedron);
+            aRight->addEdge(myQueryList[cutEdge.first], myQueryList[cutEdge.second], aPolyhedron);
         }
 
         aLeft->removeCollapsedEdges(aPolyhedron, tolerance, aStatistic);
@@ -770,6 +514,24 @@ namespace visilib
         // a merge in one of them changes vertices of the other: until neither has any (each merge takes an edge away)
         while (aLeft->updateCollapsedEdges(aPolyhedron, tolerance, aStatistic) || aRight->updateCollapsedEdges(aPolyhedron, tolerance, aStatistic))
         {
+        }
+
+        /* A side thinner than the tolerance is merged into the hyperplane: none of its vertices is left off it. The polytope
+        is then not cut, but whole on the other side: the caller keeps it, and no line is lost.*/
+        auto isOffPlane = [&](const PluckerPolytope<P>* aSide)
+        {
+            return std::any_of(aSide->getVertices().begin(), aSide->getVertices().end(), [&](size_t aVertex)
+            {
+                return !MathCombinatorial::hasFacet(aPolyhedron->getFacetsDescription(aVertex), aPlaneID);
+            });
+        };
+        if (!isOffPlane(aLeft))
+        {
+            return ON_POSITIVE_SIDE;
+        }
+        if (!isOffPlane(aRight))
+        {
+            return ON_NEGATIVE_SIDE;
         }
         V_ASSERT(aLeft->getEdgeCount() > 0);
         V_ASSERT(aRight->getEdgeCount() > 0);

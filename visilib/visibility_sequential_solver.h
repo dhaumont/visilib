@@ -138,6 +138,13 @@ namespace visilib
         PolytopePositionType getOutlinePosition(PluckerPolytope<P> *aPolytope, PluckerPolyhedron<P> *aPolyhedron,
                                                 OutlineSides &someSides, int &aPlaneToCut);
 
+        /** @brief Drop the cell of a slot of the working array if its vertices have all been merged into one, as a piece
+        without a real line is: true if it is dropped.
+
+        The cells share their vertices. The splits of its neighbours can prove those of a cell smaller than the tolerance
+        one point: it has no edge left, and its lines are, within the tolerance, those of the neighbours.*/
+        bool dropCollapsedPolytope(int &aSlot, std::unordered_set<PluckerPolytope<P> *> &toDelete);
+
         /** @brief Cut the cells of workingArray that the ray cast hides by the planes of the outline, until it is known how
         many times the outline winds around each piece (see getOutlinePosition). The cells the ray cast leaves are not cut.*/
         void splitWithOutline(std::vector<int> &workingArray,
@@ -627,10 +634,21 @@ namespace visilib
 
         /* The cell is dropped whole on that answer, but its real lines may come in several families (the cell is a polytope,
         its lines are where it meets the Plucker quadric), of which the line cast is of one. The outline of the patch
-        answers for all of them. The families of lines along a direction or through a point are flat: they have one. */
+        answers for all of them. The families of lines along a direction or through a point are flat: they have one.
+        A line that misses the patch may be no line of the cell, when the cell is thin: the outline is asked too, for the
+        proof that every line is blocked, and nothing else. */
         if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
         {
-            if (position != OUTSIDE)
+            if (position == OUTSIDE)
+            {
+                OutlineSides sides;
+                int planeToCut = -1;
+                if (getOutlinePosition(aPolytope, aPolyhedron, sides, planeToCut) == BLOCKED)
+                {
+                    return BLOCKED;
+                }
+            }
+            else
             {
                 OutlineSides sides;
                 int planeToCut = -1;
@@ -780,6 +798,23 @@ namespace visilib
     }
 
     template <class P, class S>
+    bool VisibilitySequentialSolver<P, S>::dropCollapsedPolytope(int &aSlot, std::unordered_set<PluckerPolytope<P> *> &toDelete)
+    {
+        VisibilityExactQuery_<P, S> *query = VisibilitySolver<P, S>::mQuery;
+        PluckerPolytopeComplex<P> *complex = query->getComplex();
+        PluckerPolytope<P> *polytope = complex->getPolytope(aSlot);
+        if (polytope->getEdgeCount() > 0)
+        {
+            return false;
+        }
+        query->onCellHidden(polytope, reinterpret_cast<PluckerPolyhedron<P> *>(complex->getPolyhedron()));
+        toDelete.insert(polytope);
+        complex->setPolytope(aSlot, NULL);
+        aSlot = -1;
+        return true;
+    }
+
+    template <class P, class S>
     void VisibilitySequentialSolver<P, S>::splitWithOutline(std::vector<int> &workingArray,
                                                             std::unordered_set<PluckerPolytope<P> *> &toDelete,
                                                             const Silhouette *aSilhouette,
@@ -816,6 +851,11 @@ namespace visilib
             }
             // the splits of other cells since this one was made may have proven some of its vertices one point
             polytope->updateCollapsedEdges(polyhedron, mTolerance, query->getStatistic());
+            if (dropCollapsedPolytope(workingArray[slot], toDelete))
+            {
+                earlyBlocked = true;
+                continue;
+            }
             polytope->computeEdgesIntersectingQuadric(polyhedron, mTolerance);
             if (isBlockedBySilhouette(polytope, polyhedron, aSilhouette) == OUTSIDE)
             {
@@ -1023,6 +1063,13 @@ namespace visilib
                     // the splits of other cells since this one was made may have proven some of its vertices one point
                     if (myPolytopeToSplit->updateCollapsedEdges(myPolyhedron, mTolerance, VisibilitySolver<P, S>::mQuery->getStatistic()))
                     {
+                        if (dropCollapsedPolytope(workingArray[i], toDelete))
+                        {
+                            earlyBlocked = true;
+                            delete myPolytopeLeft;
+                            delete myPolytopeRight;
+                            continue;
+                        }
                         myPolytopeToSplit->computeEdgesIntersectingQuadric(myPolyhedron, mTolerance);
                     }
                     myResult = PluckerPolytopeSplitter<P, S>::split(myPolyhedron, myHyperplane, myPolytopeToSplit, myPolytopeLeft, myPolytopeRight, myPolyhedronFace, mNormalization, mTolerance, VisibilitySolver<P, S>::mQuery->getStatistic());
@@ -1126,7 +1173,11 @@ namespace visilib
                 }
                 else
                 {
-                    V_ASSERT(MathPredicates::getRelativePosition(myPolytopeToSplit, myPolyhedron, myHyperplane, mTolerance, myPolyhedronFace) == myResult);
+#ifndef NDEBUG
+                    // on both sides when one is thinner than the tolerance: the split leaves the cell whole (see PluckerPolytopeSplitter::split)
+                    const GeometryPositionType myPosition = MathPredicates::getRelativePosition(myPolytopeToSplit, myPolyhedron, myHyperplane, mTolerance, myPolyhedronFace);
+                    V_ASSERT(myPosition == myResult || (myPosition == ON_BOTH_SIDES && myResult != ON_BOUNDARY));
+#endif
                     delete myPolytopeLeft;
                     myPolytopeLeft = nullptr;
                     delete myPolytopeRight;

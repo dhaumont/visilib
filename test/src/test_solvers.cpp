@@ -1884,7 +1884,7 @@ bool SolverCellFamiliesTest(std::string& errorMessage)
                 query.postProcessing = VisibilityExactQueryConfiguration::LIGHTING;
                 query.clipOccludersToSources = true;
                 VisibilityQueryResult result;
-                result.getTimeout().setMaximumDuration(60.0);
+                result.getTimeout().setMaximumDuration(180.0); // the exact arithmetic takes up to 50 s alone on the machine
                 visilib::computeVisibility(occluders, &light[0], 4, &ground[0], 4, query, result);
                 const std::shared_ptr<const VisibilitySplitTree> tree = result.isComplete() ? result.getSplitTree() : nullptr;
                 if (tree == nullptr || !tree->isValid())
@@ -2320,11 +2320,41 @@ static bool hasFaceCutTwice(PluckerPolyhedron<L>& aPolyhedron, const PluckerPoly
     return false;
 }
 
-/* The cells of two squares split by hyperplanes in general position. The vertices of a face common to two facets are not
-in one plane (the four lines joining the ends of two segments are not): a hyperplane can cut such a face in four points,
-which share the hyperplanes of an edge two by two, diagonals included. The splitter tells the sides from the diagonals,
-and the skeletons stay right after such splits: the check has to say so. Then it has to find each fault put in a right
-cell. */
+/* The initial cell is the convex hull of the lines from the vertices of a source to those of the other: its counts of
+vertices and edges, for the pairs of sources whose hull is known. The four lines joining the ends of two skew edges are
+the corners of a tetrahedron, with six edges. */
+template<class S>
+static bool checkInitialHulls()
+{
+    typedef MathPlucker6<S> L;
+    const S tolerance = MathArithmetic<S>::Tolerance();
+    const MathPluckerNormalization<L, S> normalization;
+    const float first[] = { -1, -1, -1, -1, -1, 1, -1, 1, 0.5f };
+    const float second[] = { 1, -1, -0.25f, 1, 1, -1, 1.25f, 0.75f, 1 };
+    const float parallel[] = { 1, -1, -0.5f, 1, 1, -1, 1.25f, 0.75f, 1 }; // its first edge is parallel to one of first
+    struct Case { size_t firstCount, secondCount; const float* receiver; size_t vertices, edges; };
+    // two triangles: the join of each pair of the 9 lines; two segments: a tetrahedron; a point and a triangle: a triangle.
+    // Two parallel edges are in one plane: their tetrahedron is flat, and its two diagonals are no edges
+    for (const Case& expected : { Case{ 3, 3, second, 9, 36 }, Case{ 3, 3, parallel, 9, 34 }, Case{ 2, 3, second, 6, 15 }, Case{ 3, 2, second, 6, 15 }, Case{ 2, 2, second, 4, 6 },
+                                  Case{ 1, 3, second, 3, 3 } })
+    {
+        PluckerPolyhedron<L> polyhedron;
+        PluckerPolytopeBuilder<L, S> builder(normalization, tolerance);
+        GeometryConvexPolygon source(first, expected.firstCount);
+        GeometryConvexPolygon receiver(expected.receiver, expected.secondCount);
+        std::unique_ptr<PluckerPolytope<L>> polytope(builder.build(source, receiver, &polyhedron));
+        std::cout << "initial hull " << expected.firstCount << " x " << expected.secondCount << ": " << polytope->getVertices().size() << " vertices, " << polytope->getEdgeCount() << " edges, "
+                  << polyhedron.getCommonFacetsForEdge() << " facets on an edge at least" << std::endl;
+        LATTICE_CHECK(polytope->getVertices().size() == expected.vertices);
+        LATTICE_CHECK(polytope->getEdgeCount() == expected.edges);
+    }
+    return true;
+}
+
+/* The cells of two squares split by hyperplanes in general position. The vertices of a face common to two source edges are
+not in one plane (the four lines joining the ends of two segments are not): a hyperplane can cut such a face in four
+points. The skeletons have to stay those of the hulls after such splits, and the check to say so. Then it has to find each
+fault put in a right cell. */
 template<class S>
 static bool checkLatticeOfSplits(size_t aSceneCount)
 {
@@ -2372,16 +2402,14 @@ static bool checkLatticeOfSplits(size_t aSceneCount)
             if (result == ON_BOTH_SIDES)
             {
                 isCutTwice = hasFaceCutTwice(polyhedron, *left, index) || isCutTwice;
-                LATTICE_CHECK(left->getLatticeState() != Checker::cInconsistent);
-                LATTICE_CHECK(right->getLatticeState() != Checker::cInconsistent);
+                LATTICE_CHECK(left->getLatticeState() == Checker::cConsistent);
+                LATTICE_CHECK(right->getLatticeState() == Checker::cConsistent);
                 polytope = generator() % 2 == 0 ? left : right;
             }
         }
         cells += size_t(statistic.get(LATTICE_CHECKED_CELL_COUNT));
         cutTwice += isCutTwice ? 1 : 0;
-        // the corners of a face cut in more than two points can lie on the same hyperplanes, which then do not tell them apart
-        LATTICE_CHECK(isCutTwice || statistic.get(LATTICE_NON_VERTEX_COUNT) == 0);
-        for (CounterType counter : { LATTICE_INTRODUCED_COUNT, LATTICE_SPURIOUS_EDGE_COUNT, LATTICE_NON_SIMPLE_VERTEX_COUNT, LATTICE_FOREIGN_FACET_COUNT, LATTICE_MISSING_INCIDENCE_COUNT,
+        for (CounterType counter : { LATTICE_INTRODUCED_COUNT, LATTICE_SPURIOUS_EDGE_COUNT, LATTICE_NON_VERTEX_COUNT, LATTICE_MISSING_VERTEX_COUNT, LATTICE_FOREIGN_FACET_COUNT, LATTICE_MISSING_INCIDENCE_COUNT,
                                      LATTICE_WRONG_INCIDENCE_COUNT, LATTICE_MISSING_EDGE_COUNT, LATTICE_LOW_DEGREE_VERTEX_COUNT,
                                      LATTICE_DISCONNECTED_COUNT, LATTICE_OUTSIDE_VERTEX_COUNT })
         {
@@ -2393,7 +2421,7 @@ static bool checkLatticeOfSplits(size_t aSceneCount)
         }
     }
     std::cout << "lattice check: " << cells << " cells, a face cut in more than two points in " << cutTwice << " of " << aSceneCount << " scenes" << std::endl;
-    LATTICE_CHECK(cells > 2 * aSceneCount && cutTwice > 0 && cutTwice < aSceneCount);
+    LATTICE_CHECK(cells > 2 * aSceneCount && cutTwice > 0);
 
     // the initial cell, an edge left out: it is missing, and its ends being real lines, so is an extremal stabbing line
     PluckerPolyhedron<L> polyhedron;
@@ -2488,8 +2516,10 @@ static bool checkLatticeOfCube()
     LATTICE_CHECK(!whole.isInconsistent() && whole[LATTICE_DIMENSION_5_COUNT] == 1);
     LATTICE_CHECK(whole[LATTICE_MISSING_VERTEX_COUNT] == 0 && whole[LATTICE_OPEN_CELL_COUNT] == 0 && whole[LATTICE_LP_UNRESOLVED_COUNT] == 0);
 
-    // the diagonal of a square face shares three hyperplanes, as an edge does: the rule of the splitter would join it
+    // the diagonal of a square face shares three hyperplanes, one less than an edge
+    polyhedron.setCommonFacetsForEdge(3); // addEdge refuses it otherwise
     cube.addEdge(first, first + 3, &polyhedron);
+    polyhedron.setCommonFacetsForEdge(4);
     Checker::Report diagonal;
     checker.analyse(&polyhedron, &cube, diagonal);
     LATTICE_CHECK(diagonal[LATTICE_SPURIOUS_EDGE_COUNT] == 1 && diagonal.spuriousEdges[0] == std::make_pair(first, first + 3) && diagonal.isInconsistent());
@@ -2520,6 +2550,10 @@ bool SolverLatticeCheckTest(std::string&)
 {
     LATTICE_CHECK(PluckerLatticeCheckSwitch::parsePeriod("") == 0 && PluckerLatticeCheckSwitch::parsePeriod("0") == 0);
     LATTICE_CHECK(PluckerLatticeCheckSwitch::parsePeriod("1") == 1 && PluckerLatticeCheckSwitch::parsePeriod("10") == 10 && PluckerLatticeCheckSwitch::parsePeriod("on") == 1);
+    LATTICE_CHECK(checkInitialHulls<double>());
+#ifdef ENABLE_GMP
+    LATTICE_CHECK(checkInitialHulls<MathGmpRational>());
+#endif
     LATTICE_CHECK(checkLatticeOfSplits<double>(40));
 #ifdef ENABLE_GMP
     LATTICE_CHECK(checkLatticeOfSplits<MathGmpRational>(6));

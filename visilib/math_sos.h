@@ -107,6 +107,47 @@ namespace visilib
         also above it (a tolerance that calls the smaller values zero).*/
         static int sign(const MathPlucker6d& a, const MathPlucker6d& b, double aThreshold = 0.0)
         {
+            double value = 0.0;
+            double bound = 0.0;
+            if (!getProduct(a, b, value, bound))
+            {
+                return 0;
+            }
+            const double limit = bound + aThreshold;
+            return value > limit ? 1 : (value < -limit ? -1 : 0);
+        }
+
+        /** @brief The sign of (a.b)^2 - (a.a)(b.b) for the exact points that a and b approximate, or 0 when the
+        approximations cannot tell it (see exactEdgeCrossesQuadric).*/
+        static int discriminantSign(const MathPlucker6d& a, const MathPlucker6d& b)
+        {
+            double ab = 0.0, aa = 0.0, bb = 0.0;
+            double abBound = 0.0, aaBound = 0.0, bbBound = 0.0;
+            if (!getProduct(a, b, ab, abBound) || !getProduct(a, a, aa, aaBound) || !getProduct(b, b, bb, bbBound))
+            {
+                return 0;
+            }
+            if (!((aa > aaBound && bb > bbBound) || (aa < -aaBound && bb < -bbBound)))
+            {
+                return 0;
+            }
+            // the ends of the intervals of the two terms, the rounding of these few operations in the factors
+            const double low = std::max(0.0, std::fabs(ab) - abBound);
+            const double high = std::fabs(ab) + abBound;
+            const double termLow = (std::fabs(aa) - aaBound) * (std::fabs(bb) - bbBound);
+            const double termHigh = (std::fabs(aa) + aaBound) * (std::fabs(bb) + bbBound);
+            if (!std::isfinite(high * high) || !std::isfinite(termHigh) || termLow < 1.0e-250)
+            {
+                return 0;
+            }
+            return low * low * (1.0 - 1.0e-14) > termHigh * (1.0 + 1.0e-14) ? 1 : (high * high * (1.0 + 1.0e-14) < termLow * (1.0 - 1.0e-14) ? -1 : 0);
+        }
+
+    private:
+        /** @brief The Plucker product of a and b in double, with the bound of its error to the exact one. False when the
+        filter cannot decide anything.*/
+        static bool getProduct(const MathPlucker6d& a, const MathPlucker6d& b, double& aValue, double& aBound)
+        {
             const double value = a.dot(b);
             const MathVector3d& ad = a.getDirection();
             const MathVector3d& al = a.getLocation();
@@ -119,11 +160,11 @@ namespace visilib
             // beyond the double range, or so small that the products underflow: the filter does not decide
             if (!std::isfinite(value) || !std::isfinite(magnitude) || !std::isfinite(sizeA) || !std::isfinite(sizeB) || magnitude < 1.0e-250)
             {
-                return 0;
+                return false;
             }
-            const double bound = 4.0e-15 * magnitude + 1.0e-290 * (sizeA + sizeB) * (1.0 + sizeA + sizeB);
-            const double limit = bound + aThreshold;
-            return value > limit ? 1 : (value < -limit ? -1 : 0);
+            aValue = value;
+            aBound = 4.0e-15 * magnitude + 1.0e-290 * (sizeA + sizeB) * (1.0 + sizeA + sizeB);
+            return true;
         }
     };
 
@@ -136,12 +177,16 @@ namespace visilib
 
     /** @brief Whether the edge [v1, v2] of a cell crosses the Plucker quadric, decided by exact comparisons, with no square
     root: for an exact arithmetic S and any point type P with a quadric form (dot). anEnd1 and anEnd2 are the sides of the
-    quadric its ends lie on. The ends on opposite sides cross it; on the same side, the quadratic a t^2 + 2 b t + c of the
-    edge (f = v2 - v1, a = f.f, b = f.v1, c = v1.v1) crosses it twice when its apex -b / a lies in (0, 1) and its value
-    there, -discriminant / a, is on the other side. A tangency (discriminant 0) is one real line, no interior: isTangent,
-    and no crossing.*/
+    quadric its ends lie on. The ends on opposite sides cross it. On the same side, the form along the edge is
+    (1 - t)^2 v1.v1 + 2 t (1 - t) v1.v2 + t^2 v2.v2, its first and last terms of the sign of the ends: it reaches the other
+    side when v1.v2 has the opposite sign, and (v1.v2)^2 > (v1.v1)(v2.v2). A tangency (equality) is one real line, no
+    interior: isTangent, and no crossing. The sign of v1.v2 answers for most edges.
+
+    anApproximation1 and anApproximation2, when given, are the ends in double (see MathSignFilter): the exact products are
+    then computed only when these cannot tell.*/
     template<class P, class S>
-    inline bool exactEdgeCrossesQuadric(const P& v1, const P& v2, GeometryPositionType anEnd1, GeometryPositionType anEnd2, bool& isTangent)
+    inline bool exactEdgeCrossesQuadric(const P& v1, const P& v2, GeometryPositionType anEnd1, GeometryPositionType anEnd2, bool& isTangent,
+                                        const MathPlucker6d* anApproximation1 = nullptr, const MathPlucker6d* anApproximation2 = nullptr)
     {
         isTangent = false;
         if (anEnd1 == ON_BOUNDARY || anEnd2 == ON_BOUNDARY)
@@ -153,38 +198,27 @@ namespace visilib
             return true;
         }
 
-        const P f = v2 - v1;
-        const S a = f.dot(f);
-        const S b = f.dot(v1);
-        const S c = v1.dot(v1);
-        const int sa = getExactSign(a);
-        if (sa == 0)
-        {
-            // f linear: monotone, and the ends are on the same side
-            return false;
-        }
-        const S discriminant = b * b - a * c;
-        const int sd = getExactSign(discriminant);
-        if (sd < 0)
-        {
-            return false;
-        }
-        // the apex t* = -b / a strictly inside (0, 1): -b and a of the same sign, and |b| < |a|
-        const S apexNumerator = -b;
-        const bool insideLow = getExactSign(apexNumerator) == sa;
-        const bool insideHigh = sa > 0 ? apexNumerator < a : apexNumerator > a;
-        if (!insideLow || !insideHigh)
-        {
-            return false;
-        }
-        if (sd == 0)
-        {
-            isTangent = true;
-            return false;
-        }
-        // f(t*) = -discriminant / a: opposite of the side of the ends when the roots are real and distinct
         const int sideOfEnds = anEnd1 == ON_POSITIVE_SIDE ? 1 : -1;
-        return (-sd * sa) == -sideOfEnds;
+        const bool hasFilter = MathHasSignFilter<S>::value && anApproximation1 != nullptr && anApproximation2 != nullptr;
+        int productSign = hasFilter ? MathSignFilter::sign(*anApproximation1, *anApproximation2) : 0;
+        if (productSign == 0)
+        {
+            productSign = getExactSign(v1.dot(v2));
+        }
+        if (productSign != -sideOfEnds)
+        {
+            return false;
+        }
+        int discriminantSign = hasFilter ? MathSignFilter::discriminantSign(*anApproximation1, *anApproximation2) : 0;
+        if (discriminantSign == 0)
+        {
+            const S product = v1.dot(v2);
+            const S squared = product * product;
+            const S ends = v1.dot(v1) * v2.dot(v2);
+            discriminantSign = squared > ends ? 1 : (squared < ends ? -1 : 0);
+        }
+        isTangent = discriminantSign == 0;
+        return discriminantSign > 0;
     }
 
     /** @brief A Plucker point of the symbolically perturbed scene: a polynomial of the infinitesimal epsilon,
@@ -330,9 +364,12 @@ namespace visilib
         an end whose value vanished at order 0 leaves, are shifted out.*/
         static MathSymbolicPoint<P> crossing(const P& aPlane, const P* aPerturbation, const MathSymbolicPoint<P>& aNegative, const MathSymbolicPoint<P>& aPositive)
         {
-            const std::vector<S> sn = values(aPlane, aPerturbation, aNegative);
-            const std::vector<S> sp = values(aPlane, aPerturbation, aPositive);
+            return crossing(values(aPlane, aPerturbation, aNegative), values(aPlane, aPerturbation, aPositive), aNegative, aPositive);
+        }
 
+        /** @brief The same, sn and sp given (see values): a vertex ends many edges, and a split reads its values once.*/
+        static MathSymbolicPoint<P> crossing(const std::vector<S>& sn, const std::vector<S>& sp, const MathSymbolicPoint<P>& aNegative, const MathSymbolicPoint<P>& aPositive)
+        {
             MathSymbolicPoint<P> result;
             for (size_t k = 0; k <= cOrder; k++)
             {
@@ -355,18 +392,35 @@ namespace visilib
                 result.c.push_back(any ? term : P::Zero());
             }
 
-            /* Bring the point back to the scale of its ends: divided by s_p - s_n at order 0, positive since the ends are on
-            opposite sides, the leading term is the convex combination the interpolation of the rounded arithmetics gives,
-            exactly. Without it the coordinates multiply at each split, and the parts of the solver that read the points
-            in double (the representative line, the rays) lose them. The factor is positive: the same projective point. */
-            const S weightSum = sp[0] - sn[0];
-            if (getExactSign(weightSum) > 0)
+            /* Bring the point back to the scale of its ends: divided by the series s_p - s_n. Its first term is positive, the
+            ends being on opposite sides, and the terms before it are zero in both: the same projective point, whose leading
+            term is the convex combination the interpolation of the rounded arithmetics gives, exactly. When the ends are in
+            the chart, so is the point, in every term of epsilon: this form is the only one, and its length does not depend
+            on the splits that led to it. Without it, the coordinates multiply at each split, and the parts of the solver
+            that read the points in double (the representative line, the rays) lose them. */
+            size_t shift = 0;
+            while (shift <= cOrder && getExactSign(sp[shift] - sn[shift]) == 0)
             {
-                const S factor = S(1) / weightSum;
-                for (P& term : result.c)
+                shift++;
+            }
+            if (shift <= cOrder)
+            {
+                const S factor = S(1) / S(sp[shift] - sn[shift]);
+                std::vector<P> quotient;
+                for (size_t k = 0; k + shift <= cOrder; k++)
                 {
-                    term *= factor;
+                    P term = result.c[k + shift];
+                    for (size_t a = 1; a <= k; a++)
+                    {
+                        const S weight = sp[a + shift] - sn[a + shift];
+                        if (getExactSign(weight) != 0)
+                        {
+                            term -= quotient[k - a] * weight;
+                        }
+                    }
+                    quotient.push_back(term * factor);
                 }
+                result.c = quotient;
             }
 
             // the leading zeros: divide by the power of epsilon they make
@@ -405,20 +459,15 @@ namespace visilib
             return true;
         }
 
-        /** @brief Whether the edge between two points of the polyhedron holds a real line, decided exactly.
-
-        anEnd1 and anEnd2 are the positions of the ends relative to the quadric, as the polyhedron recorded them (an end
-        on the quadric is a real line: the edge holds one). Ends on opposite sides: the edge crosses the quadric. Ends on
-        the same side: the quadratic f(t) = a t^2 + 2 b t + c of the points v1 + t (v2 - v1) has two roots in the edge
-        when its apex -b/a lies strictly inside (0, 1) and its value there, (a c - b^2) / a, has the opposite sign of
-        the ends. A tangency, a discriminant exactly zero, is one real line and no interior: it counts as no crossing,
-        and is reported through isTangent.*/
-        static bool edgeCrossesQuadric(const P& v1, const P& v2, GeometryPositionType anEnd1, GeometryPositionType anEnd2, bool& isTangent)
+        /** @brief Whether the edge between two points of the polyhedron holds a real line, decided exactly (see
+        exactEdgeCrossesQuadric). anEnd1 and anEnd2 are the positions of the ends relative to the quadric, as the polyhedron
+        recorded them (an end on the quadric is a real line: the edge holds one).*/
+        static bool edgeCrossesQuadric(const P& v1, const P& v2, GeometryPositionType anEnd1, GeometryPositionType anEnd2, bool& isTangent,
+                                       const MathPlucker6d* anApproximation1 = nullptr, const MathPlucker6d* anApproximation2 = nullptr)
         {
-            return exactEdgeCrossesQuadric<P, S>(v1, v2, anEnd1, anEnd2, isTangent);
+            return exactEdgeCrossesQuadric<P, S>(v1, v2, anEnd1, anEnd2, isTangent, anApproximation1, anApproximation2);
         }
 
-    private:
         /** @brief The coefficients of h(epsilon) . v(epsilon), up to cOrder*/
         static std::vector<S> values(const P& aPlane, const P* aPerturbation, const MathSymbolicPoint<P>& aPoint)
         {

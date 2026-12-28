@@ -1844,6 +1844,11 @@ namespace visilib
                 size_t v = *iter;
                 myGravityCenterImaginary += polyhedron->get(v);
             }
+            // the mean, not the sum: the tolerances are for points of the size of the vertices
+            if (!myVertices.empty())
+            {
+                myGravityCenterImaginary = myGravityCenterImaginary * (S(1.0) / S(double(myVertices.size())));
+            }
         }
 
         /* The facets describe the cell the line is checked in: they are read once here, and the same list goes
@@ -1862,11 +1867,30 @@ namespace visilib
             the flat cells, every line of which passes through a point (a point source, a vertex of the scene): any
             combination of them passes through it too, and a line rebuilt from double coordinates would miss the point. */
             P myExactCenter = P::Zero();
-            for (auto iter = myVertices.begin(); iter != myVertices.end(); iter++)
+            bool canBeReal = true;
+            if constexpr (MathHasSignFilter<S>::value)
             {
-                myExactCenter += polyhedron->get(*iter);
+                /* The sum in double is off by the rounding of its terms: a product far above what this makes is not zero, and
+                the exact sum is left alone (see MathSignFilter for the bound of a product). */
+                const MathPlucker6d center = convert<MathPlucker6d>(myGravityCenterImaginary);
+                double size = 0.0;
+                for (auto iter = myVertices.begin(); iter != myVertices.end(); iter++)
+                {
+                    const MathPlucker6d& x = polyhedron->getApproximation(*iter);
+                    size += std::fabs(x.getDirection().x) + std::fabs(x.getDirection().y) + std::fabs(x.getDirection().z)
+                          + std::fabs(x.getLocation().x) + std::fabs(x.getLocation().y) + std::fabs(x.getLocation().z);
+                }
+                const double bound = 1.0e-15 * double(myVertices.size() + 16) * size * size + 1.0e-250;
+                canBeReal = !(std::fabs(center.dot(center)) > bound); // true when the values are no numbers
             }
-            if (getExactSign(myExactCenter.dot(myExactCenter)) == 0 && !myExactCenter.isZero(S(0.0)))
+            if (canBeReal)
+            {
+                for (auto iter = myVertices.begin(); iter != myVertices.end(); iter++)
+                {
+                    myExactCenter += polyhedron->get(*iter);
+                }
+            }
+            if (canBeReal && getExactSign(myExactCenter.dot(myExactCenter)) == 0 && !myExactCenter.isZero(S(0.0)))
             {
                 myGravityCenterReal = myExactCenter;
             }

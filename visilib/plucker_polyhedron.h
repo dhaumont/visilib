@@ -135,6 +135,25 @@ namespace visilib
             return mApproximations[anIndex];
         }
 
+        /**@brief Whether two symbolic points are equal in every term of epsilon (see MathSoS::areEqual). Equal values are
+        rounded to the same doubles: approximations that differ tell different points, without the exact values.*/
+        template<class S>
+        bool areSymbolicPointsEqual(size_t anIndex0, size_t anIndex1) const
+        {
+            if constexpr (MathHasSignFilter<S>::value)
+            {
+                const MathPlucker6d a = getApproximation(anIndex0);
+                const MathPlucker6d b = getApproximation(anIndex1);
+                const MathVector3d da = a.getDirection(), db = b.getDirection();
+                const MathVector3d ma = a.getLocation(), mb = b.getLocation();
+                if (da.x != db.x || da.y != db.y || da.z != db.z || ma.x != mb.x || ma.y != mb.y || ma.z != mb.z)
+                {
+                    return false;
+                }
+            }
+            return MathSoS<P, S>::areEqual(getSymbolicPoint(anIndex0), getSymbolicPoint(anIndex1));
+        }
+
         /**@brief Record the higher terms of the symbolic point anIndex (its leading term is the stored point)*/
         void setSymbolicPoint(size_t anIndex, const MathSymbolicPoint<P>& aPoint)
         {
@@ -184,6 +203,12 @@ namespace visilib
             return mFacetsDescription[v];
         }
 
+        /** @brief The facets the two ends of an edge share at least: one less than the dimension of the cells. It is
+        MathPluckerCellTraits::cCommonFacetsForEdge, or less when a source is a point or a segment (see
+        PluckerPolytopeBuilder::addHullFacets).*/
+        size_t getCommonFacetsForEdge() const { return mCommonFacetsForEdge; }
+        void setCommonFacetsForEdge(size_t aCount) { mCommonFacetsForEdge = aCount; }
+
         /** @brief Whether the hyperplanes of someFacets meet in a single point of the space, so that two vertices lying on
         all of them are the same point, whatever the distance rounding left between them.
 
@@ -206,6 +231,47 @@ namespace visilib
             }
         }
 
+        /** @brief fixesPoint(someFacets), for hyperplanes the points aVertex0 and aVertex1 lie on: the same answer, most often
+        without the singular values.
+
+        On an orthonormal basis of the plane of R6 through the two points, the norm of the matrix of the unit hyperplanes
+        bounds its fifth singular value. Below cRankThreshold (the largest singular value is at least one), the
+        hyperplanes hold the line of the two points, and fix none: this is what an edge of a cell looks like.*/
+        bool fixesPoint(const std::vector<size_t>& someFacets, size_t aVertex0, size_t aVertex1) const
+        {
+            if constexpr (MathPluckerCellTraits<P>::cAllLinesReal)
+            {
+                return true;
+            }
+            else
+            {
+                auto dot = [](const MathPlucker6d& a, const MathPlucker6d& b)
+                {
+                    return a.getDirection().dot(b.getDirection()) + a.getLocation().dot(b.getLocation());
+                };
+                const MathPlucker6d p = convert<MathPlucker6d>(mLines[aVertex0]);
+                const MathPlucker6d q = convert<MathPlucker6d>(mLines[aVertex1]);
+                const double pp = dot(p, p);
+                const double projection = dot(p, q) / pp;
+                const MathVector3d d = q.getDirection() - p.getDirection() * projection; // the part of q normal to p
+                const MathVector3d m = q.getLocation() - p.getLocation() * projection;
+                const double uu = d.dot(d) + m.dot(m);
+                double sum = 0.0;
+                for (size_t f : someFacets)
+                {
+                    const MathPlucker6d h = convert<MathPlucker6d>(mLines[f]);
+                    const double onP = h.dot(p);
+                    const double onU = h.getLocation().dot(d) + h.getDirection().dot(m);
+                    sum += (onP * onP / pp + onU * onU / uu) / dot(h, h);
+                }
+                if (sum < 0.25 * cRankThreshold * cRankThreshold) // false when a division by zero left no number
+                {
+                    return false;
+                }
+                return fixesPoint(someFacets);
+            }
+        }
+
         /** @brief The point the hyperplanes of someFacets meet in, in double, when they fix one (see fixesPoint): the right
         singular vector of their matrix for its smallest singular value, a point of the projective space: its scale and
         its sign are arbitrary. On hyperplanes
@@ -217,12 +283,28 @@ namespace visilib
         The singular values are those of MathArithmetic::getSingularValueDecomposition, accurate for the small ones.*/
         bool getCommonPoint(const std::vector<size_t>& someFacets, MathPlucker6d& aPoint) const
         {
-            if (someFacets.size() < 5)
+            // the columns of the matrix whose rows h are such that h . x is the Klein form of the hyperplane h and the
+            // point x (x as direction then location): (location, direction), each row of unit norm
+            const size_t n = someFacets.size();
+            if (n < 5)
             {
                 return false;
             }
-            std::vector<std::array<double, 6>> rows = getUnitRows(someFacets);
-            if (rows.size() < 5)
+            std::vector<std::array<double, 6>> rows;
+            rows.reserve(n);
+            for (size_t f : someFacets)
+            {
+                const MathPlucker6d h = convert<MathPlucker6d>(mLines[f]);
+                std::array<double, 6> row = { h.getLocation().x, h.getLocation().y, h.getLocation().z, h.getDirection().x, h.getDirection().y, h.getDirection().z };
+                double norm = 0.0;
+                for (double c : row) norm += c * c;
+                norm = std::sqrt(norm);
+                if (!(norm > 0.0)) continue;
+                for (double& c : row) c /= norm;
+                rows.push_back(row);
+            }
+            const size_t m = rows.size();
+            if (m < 5)
             {
                 return false;
             }
@@ -238,48 +320,6 @@ namespace visilib
             // a point of the projective space: the column of V as it is (unit, V being a product of rotations)
             aPoint = MathPlucker6d(V[0][5], V[1][5], V[2][5], V[3][5], V[4][5], V[5][5]);
             return true;
-        }
-
-        /** @brief Whether the hyperplanes of someFacets leave a line of points: their rank is 4 (see getCommonPoint). In the
-        space of all lines only.*/
-        bool leavesLine(const std::vector<size_t>& someFacets) const
-        {
-            if (someFacets.size() < 4)
-            {
-                return false;
-            }
-            std::vector<std::array<double, 6>> rows = getUnitRows(someFacets);
-            if (rows.size() < 4)
-            {
-                return false;
-            }
-            std::array<std::array<double, 6>, 6> V;
-            std::array<double, 6> sigma;
-            MathArithmetic<double>::getSingularValueDecomposition<6>(rows, V, sigma);
-            return sigma[0] > 0.0 && sigma[3] > cRankThreshold * sigma[0] && sigma[4] <= cRankThreshold * sigma[0];
-        }
-
-        /** @brief The rows of the matrix of the hyperplanes of someFacets, of unit norm: the product of a row and a point x (its
-        direction then its location) is the Klein form of the two, hence the location first. Null hyperplanes are left out.*/
-        std::vector<std::array<double, 6>> getUnitRows(const std::vector<size_t>& someFacets) const
-        {
-            std::vector<std::array<double, 6>> rows;
-            if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
-            {
-                rows.reserve(someFacets.size());
-                for (size_t f : someFacets)
-                {
-                    const MathPlucker6d h = convert<MathPlucker6d>(mLines[f]);
-                    std::array<double, 6> row = { h.getLocation().x, h.getLocation().y, h.getLocation().z, h.getDirection().x, h.getDirection().y, h.getDirection().z };
-                    double norm = 0.0;
-                    for (double c : row) norm += c * c;
-                    norm = std::sqrt(norm);
-                    if (!(norm > 0.0)) continue;
-                    for (double& c : row) c /= norm;
-                    rows.push_back(row);
-                }
-            }
-            return rows;
         }
 
         /** @brief Move the point anIndex to aPoint, with its position aPosition to the quadric: the same point, better
@@ -386,6 +426,7 @@ namespace visilib
         bool isValid(size_t aVertice);
 
         std::vector<P> mLines;                                        /** < @brief The list of Plucker points (Plucker vertices and hyperplanes). */
+        size_t mCommonFacetsForEdge = MathPluckerCellTraits<P>::cCommonFacetsForEdge; /** < @brief See getCommonFacetsForEdge*/
         static constexpr double cRankThreshold = 1e-6;                /** < @brief A singular value below it, relative to the largest, on unit hyperplanes, adds no rank (see getCommonPoint)*/
         std::vector<GeometryPositionType> mQuadricRelativePositions;  /** < @brief The relative position of the Plucker point relative to the Plucker quadric*/
         std::vector<bool> mNormalizations;                            /** < @brief The normalization status of each Plucker point*/
@@ -526,7 +567,7 @@ namespace visilib
         }
 
         // sanity checks
-        if (!MathCombinatorial::haveAtLeastNCommonFacets(getFacetsDescription(aVerticeSource1), getFacetsDescription(aVerticeSource2), MathPluckerCellTraits<P>::cCommonFacetsForEdge))
+        if (!MathCombinatorial::haveAtLeastNCommonFacets(getFacetsDescription(aVerticeSource1), getFacetsDescription(aVerticeSource2), getCommonFacetsForEdge()))
             return false;
 
 #ifdef FULL_VALIDITY_CHECK
@@ -539,9 +580,9 @@ namespace visilib
             return false;
         if (!isValid(aVerticeSource2))
             return false;
-        if (!MathCombinatorial::haveAtLeastNCommonFacets(getFacetsDescription(aVerticeSource1), getFacetsDescription(aVerticeDestination), MathPluckerCellTraits<P>::cCommonFacetsForEdge))
+        if (!MathCombinatorial::haveAtLeastNCommonFacets(getFacetsDescription(aVerticeSource1), getFacetsDescription(aVerticeDestination), getCommonFacetsForEdge()))
             return false;
-        if (!MathCombinatorial::haveAtLeastNCommonFacets(getFacetsDescription(aVerticeSource2), getFacetsDescription(aVerticeDestination), MathPluckerCellTraits<P>::cCommonFacetsForEdge))
+        if (!MathCombinatorial::haveAtLeastNCommonFacets(getFacetsDescription(aVerticeSource2), getFacetsDescription(aVerticeDestination), getCommonFacetsForEdge()))
             return false;
         return true;
     }

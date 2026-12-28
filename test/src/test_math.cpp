@@ -1605,6 +1605,7 @@ bool MathSimulationOfSimplicityTest(std::string&)
 			const bool approximate = MathGeometry::hasPluckerEdgeWithQuadricIntersection(d1, d2, e1, e2, 1e-12);
 			SOS_CHECK(!tangent);
 			SOS_CHECK(exact == approximate);
+			SOS_CHECK(exact == SoS::edgeCrossesQuadric(v1, v2, e1, e2, tangent, &d1, &d2)); // the filter in double changes no answer
 			compared++;
 		}
 		SOS_CHECK(compared == 400);
@@ -2422,7 +2423,7 @@ static bool checkEdgeCrossedTwice(const char* aName)
 			const S side(k == 0 ? 1.0 : -1.0);
 			const L point(S(1), side, S(0), S(middles[i]), side, S(0));
 			ends[k] = polyhedron.add(point, MathPredicates::getQuadricRelativePosition(point, tolerance), false, tolerance);
-			polyhedron.initFacetsDescription(ends[k], { 100, 101, 102, size_t(103 + k) });
+			polyhedron.initFacetsDescription(ends[k], { 100, 101, 102, 103, size_t(104 + k) });
 			if (polyhedron.getQuadricRelativePosition(ends[k]) != ON_POSITIVE_SIDE)
 			{
 				std::cout << aName << ": the ends must be on the positive side" << std::endl;
@@ -2464,7 +2465,7 @@ static bool checkFaceCrossedInside(const char* aName)
 		{
 			const L point(S(1), S(y[k]), S(z[k]), S(middles[i]), S(y[k]), S(z[k]));
 			corners[k] = polyhedron.add(point, MathPredicates::getQuadricRelativePosition(point, tolerance), false, tolerance);
-			polyhedron.initFacetsDescription(corners[k], { 100, 101, size_t(102 + k), size_t(102 + (k + 1) % 4) });
+			polyhedron.initFacetsDescription(corners[k], { 100, 101, 102, size_t(103 + k), size_t(103 + (k + 1) % 4) });
 		}
 		for (int k = 0; k < 4; k++)
 		{

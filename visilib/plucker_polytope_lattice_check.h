@@ -158,9 +158,9 @@ namespace visilib
 
     /** @brief Measure how far the cells of the splits are from what the full face lattice of a polytope would give.
 
-    PluckerPolytopeSplitter keeps the skeleton of a cell only, and joins two vertices of a cut when their descriptions
-    share cCommonFacetsForEdge hyperplanes. That rule holds under hypotheses nothing else checks: the descriptions are
-    right for the cell, the vertices are simple, and the vertices are all the corners of the region the hyperplanes bound.
+    PluckerPolytopeSplitter keeps the skeleton of a cell only, and joins two vertices of a cut when no third one lies on
+    all the hyperplanes they share. That rule holds under hypotheses nothing else checks: the descriptions are right for
+    the cell, and list all its facets (the vertices are then all the corners of the region the hyperplanes bound).
     This class counts where they fail (see LATTICE_CHECKED_CELL_COUNT and the counters after it). It reports, and
     neither corrects nor stops anything: it only reads the cells, and the answers of the query do not change, save for
     the time it takes from a query with a time limit.
@@ -169,7 +169,7 @@ namespace visilib
     lines through grid points, the sign of the polynomial of epsilon with the symbolic perturbation, else the value
     against the tolerance. From them:
     - a facet of the cell is a hyperplane with every vertex on one side, and enough vertices on it to span it;
-    - two vertices are joined when the hyperplanes of both have rank cCommonFacetsForEdge at least, and the segment
+    - two vertices are joined when the hyperplanes of both have rank getCommonFacetsForEdge at least, and the segment
       between them is an edge of the hull of the vertices lying on all of these: always when they are the only two.
       Where rounding cannot tell, the edge is undecided; when the rank is lower but no other vertex lies on the
       hyperplanes, it is dependent. Both are counted apart, neither as missing nor as spurious.
@@ -559,6 +559,12 @@ namespace visilib
             return std::max(size_t(1), getRank<double>(rows, cRankThreshold));
         }
 
+        /** @brief The dimension of the cells: five in the space of all lines, less when a source is a point or a segment*/
+        static size_t getDimension(const PluckerPolyhedron<P>* aPolyhedron)
+        {
+            return aPolyhedron->getCommonFacetsForEdge() + 1;
+        }
+
         /** @brief The vertices in double, in the chart of their mean direction when they all lie on its positive side*/
         static void computePoints(const PluckerPolyhedron<P>* aPolyhedron, Cell& aCell)
         {
@@ -652,14 +658,14 @@ namespace visilib
                 bool isFacet = false;
                 if (!negative || !positive)
                 {
-                    if (on.size() >= cDimension)
+                    if (on.size() >= getDimension(aPolyhedron))
                     {
                         Cell face;
                         for (size_t i : on)
                         {
                             face.points.push_back(aCell.points[i]);
                         }
-                        isFacet = getPointsRank(face) >= cDimension;
+                        isFacet = getPointsRank(face) >= getDimension(aPolyhedron);
                     }
                     aCell.planes.push_back(candidate.first);
                     aCell.isFacet.push_back(isFacet);
@@ -723,13 +729,13 @@ namespace visilib
                     own[k] &= distinct[k];
                 }
                 const size_t count = countBits(own);
-                if (count > cDimension)
+                if (count > getDimension(aPolyhedron))
                 {
                     // the lines of a family live in a plane: two independent hyperplanes fix a point there
-                    const size_t rank = MathPluckerCellTraits<P>::cAllLinesReal ? cDimension : getPlanesRank(aPolyhedron, aCell, own);
+                    const size_t rank = MathPluckerCellTraits<P>::cAllLinesReal ? getDimension(aPolyhedron) : getPlanesRank(aPolyhedron, aCell, own);
                     aReport[LATTICE_NON_SIMPLE_VERTEX_COUNT] += count > rank ? 1 : 0;
                 }
-                bool isInside = getRankBelow(aPolyhedron, aCell, aCell.tight[i], cDimension);
+                bool isInside = getRankBelow(aPolyhedron, aCell, aCell.tight[i], getDimension(aPolyhedron));
                 bool isDuplicate = false;
                 for (size_t j = 0; j < n && !(isInside && isDuplicate); j++)
                 {
@@ -751,10 +757,10 @@ namespace visilib
         }
 
         /** @brief Whether the vertices i and j are joined: the segment is an edge of the hull of the vertices of aFace, which
-        lie in a line or a plane, the hyperplanes of the face having rank cCommonFacetsForEdge at least*/
-        static EdgeAnswer isEdge(const Cell& aCell, const Face& aFace, size_t i, size_t j)
+        lie in a line or a plane, the hyperplanes of the face having rank getCommonFacetsForEdge at least*/
+        static EdgeAnswer isEdge(const PluckerPolyhedron<P>* aPolyhedron, const Cell& aCell, const Face& aFace, size_t i, size_t j)
         {
-            if (aFace.rank < MathPluckerCellTraits<P>::cCommonFacetsForEdge)
+            if (aFace.rank < aPolyhedron->getCommonFacetsForEdge())
             {
                 // the only two vertices there: the hull of the vertices has that edge, though the hyperplanes do not fix it
                 return aFace.vertices.size() == 2 ? EDGE_DEPENDENT : NOT_AN_EDGE;
@@ -851,7 +857,7 @@ namespace visilib
                         common[k] &= aCell.tight[j][k];
                     }
                     EdgeAnswer answer = NOT_AN_EDGE;
-                    if (countBits(common) >= MathPluckerCellTraits<P>::cCommonFacetsForEdge)
+                    if (countBits(common) >= aPolyhedron->getCommonFacetsForEdge())
                     {
                         auto found = faces.find(common);
                         if (found == faces.end())
@@ -867,7 +873,7 @@ namespace visilib
                             }
                             found = faces.insert(std::make_pair(common, face)).first;
                         }
-                        answer = isEdge(aCell, found->second, i, j);
+                        answer = isEdge(aPolyhedron, aCell, found->second, i, j);
                     }
                     if (!isJoined && (answer == NOT_AN_EDGE || answer == EDGE_DEPENDENT))
                     {
@@ -901,7 +907,7 @@ namespace visilib
             size_t componentCount = 0;
             for (size_t i = 0; i < n; i++)
             {
-                aReport[LATTICE_LOW_DEGREE_VERTEX_COUNT] += degrees[i] < cDimension ? 1 : 0;
+                aReport[LATTICE_LOW_DEGREE_VERTEX_COUNT] += degrees[i] < getDimension(aPolyhedron) ? 1 : 0;
                 componentCount += find(i) == i ? 1 : 0;
             }
             aReport[LATTICE_DISCONNECTED_COUNT] = componentCount > 1 ? 1 : 0;
@@ -1142,7 +1148,6 @@ namespace visilib
             PluckerLatticeCheckSwitch::writeLine(line.str());
         }
 
-        static constexpr size_t cDimension = MathPluckerCellTraits<P>::cCommonFacetsForEdge + 1; /**< @brief The dimension the splitter takes the cells for*/
         static constexpr double cRankThreshold = 1e-6;    /**< @brief A pivot below it adds no rank, on unit vectors, in double (see PluckerPolyhedron::getCommonPoint)*/
         static constexpr double cSameDirection = 1e-7;    /**< @brief The relative distance below which rounding cannot tell a point from a line or another point*/
         static constexpr double cRegionTolerance = 1e-6;  /**< @brief How far beyond the vertices a corner of the region has to be, relative to the cell*/
