@@ -155,7 +155,9 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
 - `plucker_polytope_splitter.h`, `PluckerPolytopeSplitter::split`: splits a skeleton by a hyperplane, using the
   vertices' signs: new vertices where edges cross, new edges from the **combinatorial facet descriptions** (in the
   general space a vertex lies on four facets and an edge joins two vertices sharing three; in a line family, two and
-  one). Returns ON_BOTH_SIDES, or the side the whole cell lies on.
+  one). A face can be cut in more than two points: the points in double then tell its sides from its diagonals
+  (`isFaceDiagonal`), and a line common to the same hyperplanes keeps its two ends (`isInsideLine`). With the symbolic
+  perturbation many points are one in double, and the descriptions decide alone. Returns ON_BOTH_SIDES, or the side the whole cell lies on.
 - `plucker_polytope_lattice_check.h`, `PluckerPolytopeLatticeChecker`: with the environment variable
   `VISILIB_CHECK_LATTICE`, measures how often the skeletons differ from what the full face lattice would give: missing
   and spurious edges, cells wrongly taken for cells without a real line, vertices the region of the splitting
@@ -841,20 +843,29 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   lines was dropped for want of a crossing edge (see above), the other child was outside the patch, so the pass found
   nothing blocked and was reverted, blocked lines included. On `degenerate_occlusion_fusion` (light 0.3) 13 such leaves
   became 2, on `degenerate_cube_grid` (light 0.1) 5 became 4.
-  - Most of what is left comes from cells built too small, for want of edges in their skeleton (next entry): the lines
-    lost were outside the hull of the child as built. A few on `degenerate_spike` have another cause, not traced.
+  - Most of what is left comes from cells built too small: the lines lost were outside the hull of the child as built.
+    It is the model itself (next entry but one), not a wrong skeleton. A few on `degenerate_spike` were not traced.
   - Asking the outline when the representative line misses the patch is no remedy: in the classification it changes
     nothing, and cutting the cells with it makes `degenerate_spike` and `model_hand` worse.
-- **What the lattice check found** (`VISILIB_CHECK_LATTICE`, 2026-12-27). Not fixed, but the first:
+- **What the lattice check found** (`VISILIB_CHECK_LATTICE`, 2026-12-27). The first two are fixed:
   - Cells whose vertices all lie on one side of the quadric were taken for cells without a real line. Fixed the same
     day, see above.
-  - The rule "three common facets make an edge" fails without any rounding, for hyperplanes in general position. A
+  - The rule "three common facets make an edge" failed without any rounding, for hyperplanes in general position. A
     face common to a source edge and a receiver edge holds the four lines joining their ends, which are not in one
-    plane of the Plücker space: a hyperplane can cut it in four points, and the rule joins the six pairs, two diagonals
-    included. The next split then drops crossings on the same hyperplanes, and edges go missing.
-    `SolverLatticeCheckTest` checks that the skeletons go wrong exactly at such a split.
+    plane of the Plücker space: a hyperplane can cut it in four points, and the rule joined the six pairs, two diagonals
+    included. The next split then dropped crossings on the same hyperplanes, and edges went missing. Fixed the same day,
+    but for the queries with the symbolic perturbation (`SolverLatticeCheckTest`): on `model_hand` the missing edges went
+    from 269 to 6. Against dense rays, the summed error of the sequential solver went from 8.3 to 2.4, and that of the
+    aperture finder from 22.3 to 18.0; the sweep takes about 20% longer. Some inconsistent cells are left, on scenes with
+    dependent hyperplanes.
   - The vertices of a cell are not all the corners of the region its hyperplanes bound: nearly every cell has another
     corner, or is open. The hull of the vertices has dimension 5, where the splitter counts four facets per vertex.
+- **The skeleton is not the hull of its vertices** (2026-12-27). It joins vertices sharing three hyperplanes, but the hull
+  of the nine lines between two triangles has all 36 pairs as edges, not 18. A split cuts the edges of the skeleton only,
+  so a child can be smaller than the part of its parent on its side, and the lines between are lost. In 86 lines traced to
+  such a split, no pair sharing three hyperplanes gave them back; pairs sharing one or two did for 82. A prototype cutting
+  the true hull took the summed error from 10.7 to 0.38 (sequential) and from 7.8 to 0.32 (aperture finder), 6 to 60
+  times slower, unoptimised: see `plans/plan_full_hull.md`.
 - SINGLE_TRIANGLE_03/04 planar checks (silhouettes on) reported missing arcs from the Fig. 3 rejection until
   the two-phase refactor (36 failing lines of ShadowDiscontinuityTest). They all pass since Phase 2 replays the
   cells against the final registry (section 1.1): 0 missing and 0 spurious points. For example, SINGLE_TRIANGLE_04

@@ -705,6 +705,18 @@ namespace visilib
             }
         }
 
+        /* The ends of an edge that lies on the line of four hyperplanes can both come to lie on a fifth one: they are then on
+        the same hyperplanes, which fix a point, and are not joined (see PluckerPolytopeSplitter::split). When they cannot be
+        merged either, the edge is left out. */
+        std::set<std::pair<size_t, size_t>> dropped;
+        auto dropSameFacets = [&](const std::pair<size_t, size_t>& anEdge)
+        {
+            if (polyhedron->getFacetsDescription(anEdge.first) == polyhedron->getFacetsDescription(anEdge.second))
+            {
+                dropped.insert(anEdge);
+            }
+        };
+
         bool merged = false;
         for (const auto& entry : collapsedEdges)
         {
@@ -729,6 +741,7 @@ namespace visilib
                     MathPlucker6d x;
                     if (!polyhedron->getCommonPoint(myFacets, x))
                     {
+                        dropSameFacets(entry.first);
                         continue;
                     }
                     const MathPlucker6d current = convert<MathPlucker6d>(polyhedron->get(keep));
@@ -736,6 +749,7 @@ namespace visilib
                     const double scale = (current.getDirection().dot(x.getDirection()) + current.getLocation().dot(x.getLocation())) / length;
                     if (!(std::fabs(scale) > 0.0))
                     {
+                        dropSameFacets(entry.first);
                         continue;
                     }
                     const MathVector3d d = x.getDirection() * scale;
@@ -752,6 +766,7 @@ namespace visilib
                     }
                     if (!onAll)
                     {
+                        dropSameFacets(entry.first);
                         continue;
                     }
                     MathIntegerPoint g0, g1;
@@ -773,7 +788,7 @@ namespace visilib
             merged = true;
         }
 
-        if (!merged)
+        if (!merged && dropped.empty())
         {
             return false;
         }
@@ -786,6 +801,10 @@ namespace visilib
         invalidateCaches();
         for (const auto& edge : edges)
         {
+            if (dropped.count(edge) != 0)
+            {
+                continue;
+            }
             const size_t a = find(edge.first);
             const size_t b = find(edge.second);
             if (a != b)

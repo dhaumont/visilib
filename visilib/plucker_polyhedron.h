@@ -217,28 +217,12 @@ namespace visilib
         The singular values are those of MathArithmetic::getSingularValueDecomposition, accurate for the small ones.*/
         bool getCommonPoint(const std::vector<size_t>& someFacets, MathPlucker6d& aPoint) const
         {
-            // the columns of the matrix whose rows h are such that h . x is the Klein form of the hyperplane h and the
-            // point x (x as direction then location): (location, direction), each row of unit norm
-            const size_t n = someFacets.size();
-            if (n < 5)
+            if (someFacets.size() < 5)
             {
                 return false;
             }
-            std::vector<std::array<double, 6>> rows;
-            rows.reserve(n);
-            for (size_t f : someFacets)
-            {
-                const MathPlucker6d h = convert<MathPlucker6d>(mLines[f]);
-                std::array<double, 6> row = { h.getLocation().x, h.getLocation().y, h.getLocation().z, h.getDirection().x, h.getDirection().y, h.getDirection().z };
-                double norm = 0.0;
-                for (double c : row) norm += c * c;
-                norm = std::sqrt(norm);
-                if (!(norm > 0.0)) continue;
-                for (double& c : row) c /= norm;
-                rows.push_back(row);
-            }
-            const size_t m = rows.size();
-            if (m < 5)
+            std::vector<std::array<double, 6>> rows = getUnitRows(someFacets);
+            if (rows.size() < 5)
             {
                 return false;
             }
@@ -254,6 +238,48 @@ namespace visilib
             // a point of the projective space: the column of V as it is (unit, V being a product of rotations)
             aPoint = MathPlucker6d(V[0][5], V[1][5], V[2][5], V[3][5], V[4][5], V[5][5]);
             return true;
+        }
+
+        /** @brief Whether the hyperplanes of someFacets leave a line of points: their rank is 4 (see getCommonPoint). In the
+        space of all lines only.*/
+        bool leavesLine(const std::vector<size_t>& someFacets) const
+        {
+            if (someFacets.size() < 4)
+            {
+                return false;
+            }
+            std::vector<std::array<double, 6>> rows = getUnitRows(someFacets);
+            if (rows.size() < 4)
+            {
+                return false;
+            }
+            std::array<std::array<double, 6>, 6> V;
+            std::array<double, 6> sigma;
+            MathArithmetic<double>::getSingularValueDecomposition<6>(rows, V, sigma);
+            return sigma[0] > 0.0 && sigma[3] > cRankThreshold * sigma[0] && sigma[4] <= cRankThreshold * sigma[0];
+        }
+
+        /** @brief The rows of the matrix of the hyperplanes of someFacets, of unit norm: the product of a row and a point x (its
+        direction then its location) is the Klein form of the two, hence the location first. Null hyperplanes are left out.*/
+        std::vector<std::array<double, 6>> getUnitRows(const std::vector<size_t>& someFacets) const
+        {
+            std::vector<std::array<double, 6>> rows;
+            if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
+            {
+                rows.reserve(someFacets.size());
+                for (size_t f : someFacets)
+                {
+                    const MathPlucker6d h = convert<MathPlucker6d>(mLines[f]);
+                    std::array<double, 6> row = { h.getLocation().x, h.getLocation().y, h.getLocation().z, h.getDirection().x, h.getDirection().y, h.getDirection().z };
+                    double norm = 0.0;
+                    for (double c : row) norm += c * c;
+                    norm = std::sqrt(norm);
+                    if (!(norm > 0.0)) continue;
+                    for (double& c : row) c /= norm;
+                    rows.push_back(row);
+                }
+            }
+            return rows;
         }
 
         /** @brief Move the point anIndex to aPoint, with its position aPosition to the quadric: the same point, better

@@ -2322,8 +2322,9 @@ static bool hasFaceCutTwice(PluckerPolyhedron<L>& aPolyhedron, const PluckerPoly
 
 /* The cells of two squares split by hyperplanes in general position. The vertices of a face common to two facets are not
 in one plane (the four lines joining the ends of two segments are not): a hyperplane can cut such a face in four points,
-which the rule of the splitter joins all, diagonals included. The skeletons are right up to the first such split, and
-wrong after it; the check has to tell exactly that. Then it has to find each fault put in a right cell. */
+which share the hyperplanes of an edge two by two, diagonals included. The splitter tells the sides from the diagonals,
+and the skeletons stay right after such splits: the check has to say so. Then it has to find each fault put in a right
+cell. */
 template<class S>
 static bool checkLatticeOfSplits(size_t aSceneCount)
 {
@@ -2353,7 +2354,7 @@ static bool checkLatticeOfSplits(size_t aSceneCount)
         LATTICE_CHECK(statistic.get(LATTICE_CHECKED_CELL_COUNT) == 1 && polytope->getLatticeState() == Checker::cConsistent);
 
         bool isCutTwice = false;
-        for (int depth = 0; depth < 6 && !isCutTwice; depth++)
+        for (int depth = 0; depth < 8; depth++)
         {
             double c[6];
             for (double& value : c)
@@ -2370,17 +2371,17 @@ static bool checkLatticeOfSplits(size_t aSceneCount)
             checker.checkSplit(&polyhedron, polytope, left, right, index, result);
             if (result == ON_BOTH_SIDES)
             {
-                isCutTwice = hasFaceCutTwice(polyhedron, *left, index);
-                LATTICE_CHECK((left->getLatticeState() == Checker::cInconsistent) == isCutTwice);
-                LATTICE_CHECK((right->getLatticeState() == Checker::cInconsistent) == isCutTwice);
+                isCutTwice = hasFaceCutTwice(polyhedron, *left, index) || isCutTwice;
+                LATTICE_CHECK(left->getLatticeState() != Checker::cInconsistent);
+                LATTICE_CHECK(right->getLatticeState() != Checker::cInconsistent);
                 polytope = generator() % 2 == 0 ? left : right;
             }
         }
         cells += size_t(statistic.get(LATTICE_CHECKED_CELL_COUNT));
         cutTwice += isCutTwice ? 1 : 0;
-        LATTICE_CHECK(statistic.get(LATTICE_INTRODUCED_COUNT) == (isCutTwice ? 2 : 0));
-        LATTICE_CHECK((statistic.get(LATTICE_SPURIOUS_EDGE_COUNT) > 0) == isCutTwice);
-        for (CounterType counter : { LATTICE_NON_SIMPLE_VERTEX_COUNT, LATTICE_NON_VERTEX_COUNT, LATTICE_FOREIGN_FACET_COUNT, LATTICE_MISSING_INCIDENCE_COUNT,
+        // the corners of a face cut in more than two points can lie on the same hyperplanes, which then do not tell them apart
+        LATTICE_CHECK(isCutTwice || statistic.get(LATTICE_NON_VERTEX_COUNT) == 0);
+        for (CounterType counter : { LATTICE_INTRODUCED_COUNT, LATTICE_SPURIOUS_EDGE_COUNT, LATTICE_NON_SIMPLE_VERTEX_COUNT, LATTICE_FOREIGN_FACET_COUNT, LATTICE_MISSING_INCIDENCE_COUNT,
                                      LATTICE_WRONG_INCIDENCE_COUNT, LATTICE_MISSING_EDGE_COUNT, LATTICE_LOW_DEGREE_VERTEX_COUNT,
                                      LATTICE_DISCONNECTED_COUNT, LATTICE_OUTSIDE_VERTEX_COUNT })
         {
