@@ -411,6 +411,36 @@ zprSetCamera(int mode, double fov)
     zprSetViewport(_viewport[0], _viewport[1], _viewport[2], _viewport[3]);
 }
 
+/* The pose of the current view (see DemoCamera::getPose). False when its modelview is singular. */
+static bool
+zprGetPose(visilib::DemoCamera::Pose& pose)
+{
+    const double distance = visilib::DemoCamera::getPoseDistance(visilib::DemoCamera::Mode(_cameraMode), _scaling, _cameraFov, _viewport[2], _viewport[3]);
+    return visilib::DemoCamera::getPose(_matrix, distance, _scaling, pose);
+}
+
+/* The view of a pose, in the camera mode and field of view given: the modelview is rebuilt for the current window. */
+static void
+zprLoadPose(int mode, double fov, const visilib::DemoCamera::Pose& pose)
+{
+    zprSetCamera(mode, fov);
+    const double distance = visilib::DemoCamera::getPoseDistance(visilib::DemoCamera::Mode(_cameraMode), _scaling, _cameraFov, _viewport[2], _viewport[3]);
+    visilib::MathMatrix4d m;
+    visilib::DemoCamera::getPoseModelview(pose, distance, _scaling, m);
+    zprLoadView(m);
+}
+
+/* The view moved so that it just holds the points, looking the same way (see DemoCamera::getFitPose). False without points. */
+static bool
+zprFit(const std::vector<visilib::MathVector3d>& points)
+{
+    visilib::DemoCamera::Pose pose;
+    if (!zprGetPose(pose) || !visilib::DemoCamera::getFitPose(visilib::DemoCamera::Mode(_cameraMode), _cameraFov, _scaling, _viewport[2], _viewport[3], points, pose))
+        return false;
+    zprLoadPose(_cameraMode, _cameraFov, pose);
+    return true;
+}
+
 /* The camera mode changed, keeping what the view shows. Orbit to walk: the eye is the orbit eye (the perspective one,
 set back by D; from ortho, D of the current field of view), looking the same way. Walk to orbit: the modelview that
 shows the same view under the perspective orbit, its pivot the world origin. Ortho and perspective share the

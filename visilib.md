@@ -760,6 +760,20 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
       the view draws (`updateSceneBounds`: the occluders, the light, the receiver, the baked ground, the grid and the
       axes), with a 2% margin (`DemoCamera::getDepthRange`). The near plane stays at or beyond 1/1000 of the far one.
     - The case file saves the mode, field of view and walk speed in `view`, next to the matrix.
+    - The "Fit" button beside the combo moves the view so that it just holds the occluders as drawn, in the current
+      direction (`DemoCamera::getFitPose`). The ground, the light and the query polygons do not count.
+    - Saved cameras (`demo/demo_scene_cameras.h`): named views of a scene, to compare the algorithms from the same place.
+      The "Saved cameras" combo under "Camera" applies one, "Add..." saves the current view, "Delete" removes the
+      selected one; "(free view)" shows once the view has moved. They are in `demo/data/cameras/<stem>.json`, `<stem>`
+      being that of the occluder description. This folder is ignored by git: `git add -f` a file to share it.
+      - A camera has a `name`, a `type` (`ortho`, `perspective`, `walk`), a `position`, a `direction` and an `up` axis,
+        a vertical `fov` in degrees and a `zoom` (the scale of the orbit). The position is in units of `globalScaling`:
+        the real eye, or the center of the window in ortho (`DemoCamera::getPose`). The matrix is not saved: the eye of
+        the perspective orbit depends on the shape of the window.
+      - Rename a camera in the file, then press "Rescan" (Geometry combo). "Add..." and "Delete" read the file again
+        first, and leave it alone when something in it is not understood.
+      - The size of the image is not saved: it is that of the right view. Timings compare only with the same window size
+        and split position (`Image WxH` in the statistics line).
 - Case files: `test/test_cases/*.json` (saved by the demo; **untracked** in git). The name encodes the settings
   (`oc` occluder orientation, `l` light kind/size, `st`, `rc`, `oh` height, solver...). `scaling0` is the light size.
 - Tests: `release/test/visilibTest <TestName>`; suites include SolverConsistencyTest, SolverDegenerateTests,

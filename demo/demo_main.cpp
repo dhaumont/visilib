@@ -68,6 +68,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "demo_helper.h"
 #include "demo_image_file.h"
 #include "demo_raytracer.h"
+#include "demo_scene_cameras.h"
 #include "demo_scene_receivers.h"
 #include "demo_bake_file.h"
 #include "demo_file_browser.h"
@@ -150,7 +151,7 @@ namespace visilibDemo
             zprChangeCamera(mDemoConfiguration.cameraMode);
             zprSetFov(mDemoConfiguration.cameraFov);
             zprSetWalkSpeed(mDemoConfiguration.walkSpeed);
-            requestRender();
+            mRenderNextView = true;
 #endif
         }
 
@@ -160,9 +161,95 @@ namespace visilibDemo
 #ifdef USE_GLUT
             zprChangeCamera(aMode);
             mDemoConfiguration.cameraMode = zprGetCameraMode();
-            requestRender();
+            mRenderNextView = true;
 #endif
         }
+
+        /* The saved cameras (see DemoSceneCameras) are those of the occluders of the Geometry combo: none without them,
+        nor for a monster case, whose occluders are in a file of its own. */
+        std::string getCameraStem() const
+        {
+            return mDemoConfiguration.occluderFile.empty() ? mDemoConfiguration.occluders : std::string();
+        }
+
+#ifdef USE_GLUT
+        /* The view fitted to the occluders as they are drawn: neither the ground, nor the light and the query polygons. The
+        direction of the view and the camera mode are kept. */
+        void fitView()
+        {
+            std::vector<MathVector3d> points;
+            if (meshContainer != nullptr)
+            {
+                for (const HelperTriangleMesh* mesh : meshContainer->getMeshArray())
+                {
+                    for (const MathVector3f& v : mesh->getVertices())
+                    {
+                        // while their transform is edited, they are drawn through its preview
+                        const MathVector3f p = mEditingOccluders ? mOccluderPreview.multiply(v) : v;
+                        points.push_back(convert<MathVector3d>(p));
+                    }
+                }
+            }
+            if (zprFit(points))
+                mRenderNextView = true;
+        }
+
+        /* The view of a saved camera. It stays the selected one until the view moves (see trackSavedCamera). */
+        void applySavedCamera(const DemoSceneCamera& aCamera)
+        {
+            zprLoadPose(aCamera.mode, aCamera.fov, aCamera.pose);
+            mDemoConfiguration.cameraMode = zprGetCameraMode();
+            mDemoConfiguration.cameraFov = zprGetFov();
+            selectSavedCamera(aCamera.name);
+            mRenderNextView = true;
+        }
+
+        /* The current view is that of the saved camera of this name. */
+        void selectSavedCamera(const std::string& aName)
+        {
+            mSavedCamera = aName;
+            mSavedCameraMatrix = _matrix;
+            mSavedCameraMode = zprGetCameraMode();
+            mSavedCameraFov = zprGetFov();
+            mSavedCameraScaling = zprGetScaling();
+            mSavedCameraView[0] = _viewport[2];
+            mSavedCameraView[1] = _viewport[3];
+        }
+
+        /* Once per frame, the viewport of the interactive view set: the list follows the scene, and the selected camera
+        the view. A view that moved, or of another mode or field of view, is no longer that of the camera. In a view of
+        another size, or a scene of another scale, the camera is applied again: its eye stays where it was saved. */
+        void trackSavedCamera()
+        {
+            const std::string stem = getCameraStem();
+            if (!mSceneCamerasListed || stem != mSceneCamerasStem)
+            {
+                std::string error;
+                mSceneCameras.clear();
+                if (!stem.empty() && !mSceneCameras.read(DemoSceneCameras::path(stem), error))
+                    setStatus("cameras of " + stem + ": " + error);
+                if (stem != mSceneCamerasStem)
+                    mSavedCamera.clear();
+                mSceneCamerasStem = stem;
+                mSceneCamerasListed = true;
+            }
+            if (mSavedCamera.empty())
+                return;
+            const DemoSceneCamera* camera = mSceneCameras.find(mSavedCamera);
+            if (camera == nullptr || mSavedCameraMode != zprGetCameraMode() || mSavedCameraFov != zprGetFov()
+                || !std::equal(_matrix.data(), _matrix.data() + 16, mSavedCameraMatrix.data()))
+            {
+                mSavedCamera.clear();
+                return;
+            }
+            if (mSavedCameraScaling != zprGetScaling() || mSavedCameraView[0] != _viewport[2] || mSavedCameraView[1] != _viewport[3])
+            {
+                applySavedCamera(*camera);
+                // the clipping planes follow the modelview
+                zprSetViewport(_viewport[0], _viewport[1], _viewport[2], _viewport[3]);
+            }
+        }
+#endif
         /* The longest side of the box of the occluders in the horizontal plane (x, y), 0 without occluders: the unit
         of the divisions of the split of the large polygons. Computed when the scene is built (mHorizontalExtent). */
         double computeHorizontalExtent() const
@@ -2051,6 +2138,7 @@ namespace visilibDemo
         void applyView()
         {
             active_source = mDemoConfiguration.editMode;
+            mSavedCamera.clear();
 #ifdef USE_GLUT
             setViewPortScaling(mDemoConfiguration.globalScaling);
             // the camera mode first: the matrix is read as a view of that mode
@@ -2656,7 +2744,10 @@ namespace visilibDemo
             }
             ImGui::SameLine();
             if (ImGui::SmallButton("Rescan"))
+            {
                 mOccluderScenesListed = false;
+                mSceneCamerasListed = false;
+            }
             ImGui::EndDisabled();
 
             ImGui::Indent();
@@ -2863,6 +2954,116 @@ namespace visilibDemo
             ImGui::Checkbox(label("extremal stabbing lines", extremal).c_str(), &d.extremalStabbingLines);
         }
 
+#ifdef USE_GLUT
+        /* The saved cameras of the scene: the combo applies one, Add saves the current view under a name, Delete removes
+        the selected one. They stay enabled during a bake, which does not depend on the camera. */
+        void drawSavedCameras()
+        {
+            const std::string stem = getCameraStem();
+            ImGui::BeginDisabled(stem.empty());
+            if (ImGui::BeginCombo("Saved cameras", mSavedCamera.empty() ? "(free view)" : mSavedCamera.c_str()))
+            {
+                const DemoSceneCamera* chosen = nullptr;
+                int id = 0;
+                for (const DemoSceneCamera& camera : mSceneCameras.getCameras())
+                {
+                    const bool selected = camera.name == mSavedCamera;
+                    ImGui::PushID(id++);
+                    if (ImGui::Selectable("##camera", selected, ImGuiSelectableFlags_AllowOverlap))
+                        chosen = &camera;
+                    if (selected)
+                        ImGui::SetItemDefaultFocus();
+                    // the name apart: "##" in it is no identifier
+                    ImGui::SameLine(0.0f, 0.0f);
+                    ImGui::TextUnformatted(camera.name.c_str());
+                    ImGui::PopID();
+                }
+                if (mSceneCameras.getCameras().empty())
+                    ImGui::TextDisabled("no camera saved for this scene");
+                ImGui::EndCombo();
+                if (chosen != nullptr)
+                    applySavedCamera(*chosen);
+            }
+            if (ImGui::Button("Add..."))
+            {
+                mNewCameraName = mSceneCameras.defaultName();
+                ImGui::OpenPopup("Save the camera");
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(mSavedCamera.empty());
+            if (ImGui::Button("Delete"))
+                ImGui::OpenPopup("Delete the camera");
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
+
+            const std::string path = DemoSceneCameras::path(stem);
+            if (ImGui::BeginPopupModal("Save the camera", NULL, ImGuiWindowFlags_AlwaysAutoResize))
+            {
+                if (ImGui::IsWindowAppearing())
+                    ImGui::SetKeyboardFocusHere();
+                const bool enter = ImGui::InputText("Name", &mNewCameraName, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+                const size_t first = mNewCameraName.find_first_not_of(" \t");
+                const std::string name = first == std::string::npos ? "" : mNewCameraName.substr(first, mNewCameraName.find_last_not_of(" \t") - first + 1);
+                const bool used = mSceneCameras.find(name) != nullptr;
+                ImGui::TextDisabled("%s", name.empty() ? "the name is empty" : (used ? "this name is already used" : " "));
+                ImGui::BeginDisabled(name.empty() || used);
+                const bool save = ImGui::Button("Save");
+                ImGui::EndDisabled();
+                if ((save || enter) && !name.empty() && !used)
+                {
+                    addSavedCamera(path, name);
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+                    ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+            if (ImGui::BeginPopupModal("Delete the camera", NULL, ImGuiWindowFlags_AlwaysAutoResize))
+            {
+                ImGui::Text("Delete '%s'?", mSavedCamera.c_str());
+                if (ImGui::Button("Delete"))
+                {
+                    const std::string name = mSavedCamera;
+                    std::string error;
+                    if (mSceneCameras.removeFromFile(path, name, error))
+                    {
+                        mSavedCamera.clear();
+                        setStatus("camera '" + name + "' deleted");
+                    }
+                    else
+                    {
+                        setStatus("camera '" + name + "' not deleted: " + error + " (" + path + ")");
+                    }
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+                    ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+        }
+
+        /* The current view saved in the file of the scene, and selected. */
+        void addSavedCamera(const std::string& aPath, const std::string& aName)
+        {
+            DemoSceneCamera camera;
+            camera.name = aName;
+            camera.mode = DemoCamera::Mode(zprGetCameraMode());
+            camera.fov = zprGetFov();
+            std::string error = "the view is singular";
+            if (zprGetPose(camera.pose) && mSceneCameras.addToFile(aPath, camera, error))
+            {
+                selectSavedCamera(aName);
+                setStatus("camera '" + aName + "' saved in " + aPath);
+            }
+            else
+            {
+                setStatus("camera '" + aName + "' not saved: " + error + " (" + aPath + ")");
+            }
+        }
+#endif
+
         /* What is drawn. Nothing here is computed: no change restarts the query. */
         /* The camera combo (key c), the field of view in perspective and walk, the walk speed in walk. A change
         keeps the view and traces the image again; the results stay. */
@@ -2876,6 +3077,14 @@ namespace visilibDemo
                 changeCamera(camera);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Key c cycles the modes");
+            // nothing to fit when the occluders are not drawn
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!c.display.scene || meshContainer == nullptr || meshContainer->getMeshArray().empty());
+            if (ImGui::SmallButton("Fit"))
+                fitView();
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Show all the occluders (not the ground), in the current direction");
             if (camera != DemoCamera::ORTHO)
             {
                 ImGui::Indent();
@@ -2886,7 +3095,7 @@ namespace visilibDemo
                     c.cameraFov = zprGetFov();
                 }
                 if (ImGui::IsItemDeactivatedAfterEdit())
-                    requestRender();
+                    mRenderNextView = true;
                 if (camera == DemoCamera::WALK)
                 {
                     float speed = float(zprGetWalkSpeed());
@@ -2899,6 +3108,7 @@ namespace visilibDemo
                 }
                 ImGui::Unindent();
             }
+            drawSavedCameras();
 #endif
         }
 
@@ -3332,11 +3542,17 @@ namespace visilibDemo
             getWindowSize(windowWidth, windowHeight);
             updateSceneBounds(source, mDisplayedReceiver.empty() ? v1 : mDisplayedReceiver);
             zprSetViewport(0, 0, isSplitView() ? std::max(1, getSplitX() - cBorderHalfWidth) : windowWidth, windowHeight);
+            trackSavedCamera();
             // the view the soft shadow image is traced from: that of the last frame
             glGetDoublev(GL_MODELVIEW_MATRIX, mCamera.modelview.data());
             glGetDoublev(GL_PROJECTION_MATRIX, mCamera.projection.data());
             glGetIntegerv(GL_VIEWPORT, mCamera.viewport);
             mHasCamera = mCamera.viewport[2] > 0 && mCamera.viewport[3] > 0;
+            if (mRenderNextView)
+            {
+                mRenderNextView = false;
+                requestRender();
+            }
 #endif
             // the worker adds to the debug data as it goes: the view draws a copy of it, without its lock
             HelperVisualDebugger* debugger = getDrawnDebugger();
@@ -3759,6 +3975,17 @@ namespace visilibDemo
         double mFormFactorUndecided = -1.0;   // the share of its undecided cells
         DemoCamera mCamera;        // the view of the last frame (see display)
         bool mHasCamera = false;
+        bool mRenderNextView = false;         // the image is to be traced once mCamera is the view just changed by the interface (see display)
+        DemoSceneCameras mSceneCameras;       // the saved cameras of mSceneCamerasStem (see trackSavedCamera)
+        std::string mSceneCamerasStem;
+        bool mSceneCamerasListed = false;
+        std::string mNewCameraName;           // the name typed for the camera to add
+        std::string mSavedCamera;             // the name of the saved camera the view is of, empty: a free view
+        MathMatrix4d mSavedCameraMatrix;      // the view when it was applied (see selectSavedCamera)
+        int mSavedCameraMode = 0;
+        double mSavedCameraFov = 0.0;
+        double mSavedCameraScaling = 0.0;
+        int mSavedCameraView[2] = { 0, 0 };
         std::unique_ptr<DemoRayTracer> mRenderer; // the soft shadow image: in progress, or the last one
         std::thread mRenderThread;            // the thread of the render in progress, joinable until updateRenderImage
         std::atomic<bool> mRenderRunning{ false };

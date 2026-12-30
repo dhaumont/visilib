@@ -39,6 +39,7 @@ set(Tests
     ./src/test_camera.cpp
     ../demo/demo_helper.cpp
     ../demo/demo_occluders_scene.cpp
+    ../demo/demo_scene_cameras.cpp
     ../demo/demo_image_file.cpp
     ../demo/demo_gltf_reader.cpp
     ../demo/demo_asset_generator.cpp

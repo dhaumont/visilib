@@ -22,16 +22,22 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 /* DemoCamera, the math of the demo's cameras: the perspective orbit shows the plane z = 0 of eye space as the
 orthographic projection does (switching keeps the framing), for the view and for the ray-traced image's rectangle; the
 walk modelview puts the eye at the origin, looking down -z; the orbit and walk conversions keep the eye, the view
-direction and the picture. */
+direction and the picture; a saved camera gives its view back, in a window of another shape too, and its file is read as
+it was written; a fit holds its points. */
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <string>
 
 #include "../demo/demo_camera.h"
+#include "../demo/demo_scene_cameras.h"
 
 using namespace visilib;
+using namespace visilibDemo;
 
 namespace
 {
@@ -317,9 +323,232 @@ namespace
         }
         return true;
     }
+
+    /* A modelview, its pose and back: the same modelview, in the three modes, with a roll, a pan, a zoom and a scale.
+    Then the pose of a perspective orbit loaded in a view of another shape: the same eye and direction. */
+    bool checkPose(std::string& aReason)
+    {
+        const double fov = 50.0;
+        const double eye[3] = { 1.0, -1.3, 0.5 }, center[3] = { 0.1, 0.2, -0.1 };
+        for (int mode = 0; mode < int(DemoCamera::MODE_COUNT); mode++)
+            for (double scaling : { 1.0, 4.0, 0.25 })
+                for (double zoom : { 1.0, 2.5, 0.3 })
+                {
+                    MathMatrix4d modelview;
+                    if (mode == DemoCamera::WALK)
+                    {
+                        DemoCamera::getWalkModelview(eye, 0.7, -0.4, modelview);
+                    }
+                    else
+                    {
+                        MathMatrix4d look, roll = MathMatrix4d::identity();
+                        lookAt(eye, center, look);
+                        roll[0] = roll[5] = zoom * std::cos(0.6);
+                        roll[1] = zoom * std::sin(0.6);
+                        roll[4] = -roll[1];
+                        roll[10] = zoom;
+                        roll[12] = 0.3;
+                        roll[13] = -0.2;
+                        roll[14] = 0.7;
+                        modelview = roll * look;
+                    }
+                    const double distance = DemoCamera::getPoseDistance(DemoCamera::Mode(mode), scaling, fov, 900, 700);
+                    DemoCamera::Pose pose;
+                    MathMatrix4d back;
+                    if (!DemoCamera::getPose(modelview, distance, scaling, pose))
+                    {
+                        aReason = "no pose for a regular modelview";
+                        return false;
+                    }
+                    DemoCamera::getPoseModelview(pose, distance, scaling, back);
+                    for (int k = 0; k < 16; k++)
+                    {
+                        if (std::fabs(back[k] - modelview[k]) > 1e-12 * std::max(1.0, std::fabs(modelview[k])) * std::max(1.0, distance))
+                        {
+                            std::ostringstream s;
+                            s << "pose, mode " << mode << ", scaling " << scaling << ", zoom " << zoom << ": element " << k << " " << back[k] << " for " << modelview[k];
+                            aReason = s.str();
+                            return false;
+                        }
+                    }
+                    if (mode != DemoCamera::PERSPECTIVE)
+                        continue;
+
+                    const double other = DemoCamera::getPoseDistance(DemoCamera::PERSPECTIVE, scaling, fov, 400, 1000);
+                    MathMatrix4d elsewhere;
+                    DemoCamera::getPoseModelview(pose, other, scaling, elsewhere);
+                    double eye1[3], eye2[3], yaw1, yaw2, pitch1, pitch2;
+                    if (near(other, distance, 0.1) || !DemoCamera::toWalk(modelview, distance, eye1, yaw1, pitch1) || !DemoCamera::toWalk(elsewhere, other, eye2, yaw2, pitch2)
+                        || !near(eye1[0], eye2[0], 1e-11) || !near(eye1[1], eye2[1], 1e-11) || !near(eye1[2], eye2[2], 1e-11)
+                        || !near(yaw1, yaw2, 1e-11) || !near(pitch1, pitch2, 1e-11))
+                    {
+                        aReason = "a pose shows another eye or direction in a view of another shape";
+                        return false;
+                    }
+                }
+        // the up axis along the direction: replaced
+        DemoCamera::Pose down;
+        down.direction[1] = 0.0;
+        down.direction[2] = -2.0;
+        MathMatrix4d m, inverse;
+        DemoCamera::getPoseModelview(down, 0.0, 1.0, m);
+        if (!m.invert(inverse) || !near(m[10], 1.0, 1e-12))
+        {
+            aReason = "no view for a pose looking along its up axis";
+            return false;
+        }
+        return true;
+    }
+
+    /* A fit: every point in the view, the one closest to its border at 1 / cFitMargin of it, the direction kept. */
+    bool checkFit(std::string& aReason)
+    {
+        const double fov = 50.0, eye[3] = { 1.0, -1.3, 0.5 }, center[3] = { 0.1, 0.2, -0.1 };
+        std::vector<MathVector3d> points;
+        for (int i = 0; i < 40; i++)
+            points.push_back(MathVector3d(5.0 + 2.0 * std::sin(3.0 * i), 0.7 * std::cos(5.0 * i), -3.0 + 0.4 * std::sin(7.0 * i)));
+        for (int mode = 0; mode < int(DemoCamera::MODE_COUNT); mode++)
+            for (double scaling : { 1.0, 0.25 })
+                for (int width : { 300, 900, 2500 })
+                {
+                    const int height = 700;
+                    MathMatrix4d modelview, projection;
+                    lookAt(eye, center, modelview);
+                    const double distance = DemoCamera::getPoseDistance(DemoCamera::Mode(mode), scaling, fov, width, height);
+                    DemoCamera::Pose pose, fitted;
+                    if (!DemoCamera::getPose(modelview, distance, scaling, pose) || DemoCamera::getFitPose(DemoCamera::Mode(mode), fov, scaling, width, height, {}, pose))
+                    {
+                        aReason = "a fit without points";
+                        return false;
+                    }
+                    fitted = pose;
+                    DemoCamera::getFitPose(DemoCamera::Mode(mode), fov, scaling, width, height, points, fitted);
+                    DemoCamera::getPoseModelview(fitted, distance, scaling, modelview);
+                    DemoCamera::getProjection(DemoCamera::Mode(mode), fov, scaling, width, height, width, height, projection);
+                    double largest = 0.0, nearest = 1e300;
+                    for (const MathVector3d& p : points)
+                    {
+                        double x, y, e[4];
+                        const double q[4] = { p.x, p.y, p.z, 1.0 };
+                        project(projection, modelview, q, x, y);
+                        modelview.transform(q, e);
+                        largest = std::max(largest, std::max(std::fabs(x), std::fabs(y)));
+                        nearest = std::min(nearest, distance - e[2]);
+                    }
+                    if (!near(largest, 1.0 / DemoCamera::cFitMargin, 1e-9) || (mode != DemoCamera::ORTHO && nearest <= 0.0)
+                        || (mode == DemoCamera::WALK && fitted.zoom != 1.0) || !std::equal(pose.direction, pose.direction + 3, fitted.direction))
+                    {
+                        std::ostringstream s;
+                        s << "fit, mode " << mode << ", scaling " << scaling << ", width " << width << ": the points reach " << largest << ", nearest depth " << nearest;
+                        aReason = s.str();
+                        return false;
+                    }
+                    // a single point: a finite view, the point in front of it
+                    fitted = pose;
+                    if (!DemoCamera::getFitPose(DemoCamera::Mode(mode), fov, scaling, width, height, { points[0] }, fitted) || !std::isfinite(fitted.zoom) || !(fitted.zoom > 0.0))
+                    {
+                        aReason = "fit of a single point";
+                        return false;
+                    }
+                }
+        return true;
+    }
+
+    std::string readText(const std::string& aPath)
+    {
+        std::ifstream input(aPath.c_str());
+        return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    }
+
+    bool isSame(const DemoSceneCamera& a, const DemoSceneCamera& b)
+    {
+        return a.name == b.name && a.mode == b.mode && a.fov == b.fov && a.pose.zoom == b.pose.zoom && std::equal(a.pose.position, a.pose.position + 3, b.pose.position)
+            && std::equal(a.pose.direction, a.pose.direction + 3, b.pose.direction) && std::equal(a.pose.up, a.pose.up + 3, b.pose.up);
+    }
+
+#define CAMERA_CHECK(condition) do { if (!(condition)) { aReason = std::string("saved cameras: ") + #condition; return false; } } while (0)
+
+    bool checkCameraFile(const std::string& aFolder, std::string& aReason)
+    {
+        const std::string path = aFolder + "/cameras/scene.json";
+        std::string error;
+        DemoSceneCameras cameras;
+        CAMERA_CHECK(cameras.read(path, error) && error.empty() && cameras.getCameras().empty());
+        CAMERA_CHECK(cameras.defaultName() == "camera 1");
+
+        // three cameras, one per mode, of values that have no short decimal
+        for (int i = 0; i < 3; i++)
+        {
+            DemoSceneCamera camera;
+            camera.name = "camera " + std::to_string(i + 1);
+            camera.mode = DemoCamera::Mode(i);
+            camera.fov = 45.0 + i / 3.0;
+            camera.pose.zoom = 1.0 / (i + 3.0);
+            for (int k = 0; k < 3; k++)
+            {
+                camera.pose.position[k] = std::sin(1.0 + i + 3.0 * k);
+                camera.pose.direction[k] = std::cos(2.0 + i + k);
+                camera.pose.up[k] = std::cos(4.0 + i - k);
+            }
+            CAMERA_CHECK(cameras.addToFile(path, camera, error));
+            CAMERA_CHECK(!cameras.addToFile(path, camera, error) && !error.empty() && cameras.getCameras().size() == size_t(i + 1));
+        }
+        CAMERA_CHECK(!cameras.add(DemoSceneCamera()));
+        DemoSceneCameras read;
+        CAMERA_CHECK(read.read(path, error) && read.getCameras().size() == 3);
+        for (size_t i = 0; i < 3; i++)
+            CAMERA_CHECK(isSame(read.getCameras()[i], cameras.getCameras()[i]));
+        CAMERA_CHECK(!std::filesystem::exists(path + ".tmp"));
+
+        // the first free number, and a camera another program added kept by the next edit
+        CAMERA_CHECK(cameras.defaultName() == "camera 4" && cameras.removeFromFile(path, "camera 2", error) && cameras.defaultName() == "camera 2");
+        CAMERA_CHECK(!cameras.removeFromFile(path, "camera 2", error));
+        DemoSceneCamera extra;
+        extra.name = "by hand";
+        CAMERA_CHECK(read.addToFile(path, extra, error) && cameras.find("by hand") == nullptr);
+        CAMERA_CHECK(cameras.removeFromFile(path, "camera 1", error) && cameras.find("by hand") != nullptr && cameras.getCameras().size() == 2);
+
+        // the optional keys left out take their defaults
+        std::ofstream(path.c_str()) << "{\"cameras\": [{\"name\": \"a\", \"position\": [1, 2, 3], \"direction\": [0, 0, -1]}]}";
+        CAMERA_CHECK(cameras.read(path, error) && cameras.getCameras().size() == 1 && cameras.getCameras()[0].mode == DemoCamera::PERSPECTIVE);
+
+        // files not understood, in whole or in part: what is valid is read, and nothing is written
+        const std::string valid = "{\"name\": \"valid\", \"position\": [1, 2, 3], \"direction\": [0, 1, 0]}";
+        const std::pair<std::string, size_t> files[] =
+        {
+            { "{\"cameras\": [", 0 },
+            { "[]", 0 },
+            { "{\"cameras\": [" + valid + ", {\"name\": \"b\", \"direction\": [0, 1, 0]}]}", 1 },
+            { "{\"cameras\": [" + valid + ", {\"name\": \"b\", \"position\": [1, \"x\", 3], \"direction\": [0, 1, 0]}]}", 1 },
+            { "{\"cameras\": [" + valid + ", {\"name\": \"b\", \"position\": [1, 2, 3], \"direction\": [0, 0, 0]}]}", 1 },
+            { "{\"cameras\": [" + valid + ", {\"position\": [1, 2, 3], \"direction\": [0, 1, 0]}]}", 1 },
+            { "{\"cameras\": [" + valid + ", " + valid + "]}", 1 },
+            { "{\"cameras\": [{\"name\": \"valid\", \"position\": [1, 2, 3], \"direction\": [0, 1, 0], \"type\": \"fisheye\"}]}", 1 },
+            { "{\"cameras\": [{\"name\": \"valid\", \"position\": [1, 2, 3], \"direction\": [0, 1, 0], \"fov\": \"wide\", \"zoom\": 0}]}", 1 },
+        };
+        for (const auto& file : files)
+        {
+            std::ofstream(path.c_str()) << file.first;
+            CAMERA_CHECK(!cameras.read(path, error) && !error.empty() && cameras.getCameras().size() == file.second);
+            CAMERA_CHECK(!cameras.addToFile(path, extra, error) && !cameras.removeFromFile(path, "valid", error));
+            CAMERA_CHECK(readText(path) == file.first);
+        }
+        return true;
+    }
+
+    bool checkCameraFiles(std::string& aReason)
+    {
+        const std::filesystem::path folder = std::filesystem::temp_directory_path() / "visilib_camera_test";
+        std::error_code code;
+        std::filesystem::remove_all(folder, code);
+        const bool ok = checkCameraFile(folder.string(), aReason);
+        std::filesystem::remove_all(folder, code);
+        return ok;
+    }
 }
 
 bool DemoCameraTest(std::string& aReason)
 {
-    return checkFraming(aReason) && checkWalkModelview(aReason) && checkConversions(aReason) && checkDepthRange(aReason);
+    return checkFraming(aReason) && checkWalkModelview(aReason) && checkConversions(aReason) && checkDepthRange(aReason) && checkPose(aReason) && checkFit(aReason)
+        && checkCameraFiles(aReason);
 }

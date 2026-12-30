@@ -23,6 +23,8 @@ set(Src
    demo_helper.cpp
    demo_occluders_scene.h
    demo_occluders_scene.cpp
+   demo_scene_cameras.h
+   demo_scene_cameras.cpp
    demo_image_file.h
    demo_image_file.cpp
    demo_gltf_reader.h

@@ -319,6 +319,132 @@ namespace visilib
             anOut = forward * walk;
         }
 
+        /** @brief A view free of the window it is shown in: what a saved camera holds (see DemoSceneCameras). Its lengths are in
+        units of the scale of the view (globalScaling), so that it follows the scene when that is rescaled. */
+        struct Pose
+        {
+            double position[3] = { 0.0, 0.0, 0.0 };     /**< the eye; in ortho, the center of the window */
+            double direction[3] = { 0.0, 1.0, 0.0 };    /**< the view direction, of length 1 */
+            double up[3] = { 0.0, 0.0, 1.0 };           /**< the up axis of the view, of length 1: it keeps the roll of an orbit */
+            double zoom = 1.0;                          /**< the uniform scale of the modelview, 1 in walk */
+        };
+
+        /** @brief The distance from the origin of eye space to the eye (see getPose): D in the perspective orbit, else 0. */
+        static double getPoseDistance(Mode aMode, double aScaling, double aFov, int aViewWidth, int aViewHeight)
+        {
+            return aMode == PERSPECTIVE ? getEyeDistance(aScaling, aFov, aViewWidth, aViewHeight) : 0.0;
+        }
+
+        /** @brief The pose of a modelview, its eye at (0, 0, aDistance) in eye space (see getPoseDistance). The modelview is
+        not saved itself: D follows the shape of the window, and the same matrix would show another eye in another window.
+        False, the pose untouched, when the modelview is singular. */
+        static bool getPose(const MathMatrix4d& aModelview, double aDistance, double aScaling, Pose& aPose)
+        {
+            MathMatrix4d inverse;
+            if (!(aScaling > 0.0) || !aModelview.invert(inverse))
+                return false;
+            const double eye[4] = { 0.0, 0.0, aDistance, 1.0 };
+            const double forward[4] = { 0.0, 0.0, -1.0, 0.0 };
+            const double up[4] = { 0.0, 1.0, 0.0, 0.0 };
+            double p[4], d[4], u[4];
+            inverse.transform(eye, p);
+            inverse.transform(forward, d);
+            inverse.transform(up, u);
+            const double lengthD = MathVector3d(d).getNorm(), lengthU = MathVector3d(u).getNorm();
+            if (!(lengthD > 0.0) || !(lengthU > 0.0) || p[3] == 0.0)
+                return false;
+            for (int k = 0; k < 3; k++)
+            {
+                aPose.position[k] = p[k] / (p[3] * aScaling);
+                aPose.direction[k] = d[k] / lengthD;
+                aPose.up[k] = u[k] / lengthU;
+            }
+            aPose.zoom = 1.0 / lengthD;
+            return true;
+        }
+
+        /** @brief The modelview of a pose: translate(0, 0, aDistance) x scale(zoom) x the look at of the pose. The direction and
+        the up axis may have any length and any angle between them; along the direction, the up axis is replaced. */
+        static void getPoseModelview(const Pose& aPose, double aDistance, double aScaling, MathMatrix4d& anOut)
+        {
+            MathVector3d f(aPose.direction);
+            f = f * (1.0 / f.getNorm());
+            MathVector3d r = MathVector3d::cross(f, MathVector3d(aPose.up));
+            if (!(r.getNorm() > 1e-9 * MathVector3d(aPose.up).getNorm()))
+                r = MathVector3d::cross(f, std::fabs(f.z) < 0.9 ? MathVector3d(0.0, 0.0, 1.0) : MathVector3d(0.0, 1.0, 0.0));
+            r = r * (1.0 / r.getNorm());
+            const MathVector3d u = MathVector3d::cross(r, f);
+            const MathVector3d eye = MathVector3d(aPose.position) * aScaling;
+            anOut.setIdentity();
+            for (int k = 0; k < 3; k++)
+            {
+                anOut[k * 4 + 0] = aPose.zoom * r[k];
+                anOut[k * 4 + 1] = aPose.zoom * u[k];
+                anOut[k * 4 + 2] = -aPose.zoom * f[k];
+            }
+            anOut[12] = -aPose.zoom * r.dot(eye);
+            anOut[13] = -aPose.zoom * u.dot(eye);
+            anOut[14] = aPose.zoom * f.dot(eye) + aDistance;
+        }
+
+        static constexpr double cFitMargin = 1.05;   /**< the window of a fit, over the extent of the points */
+
+        /** @brief The pose from which the view just holds the points, in the direction and with the roll of aPose (see getPose): the
+        points centered, cFitMargin around them on the tightest side of the view. In ortho, the zoom makes the window; in perspective
+        and walk, the eye moves to where the pyramid of the view touches the points (the perspective orbit has its plane z = 0,
+        where the pan follows the mouse, in the middle of them). False, the pose untouched, without points. */
+        static bool getFitPose(Mode aMode, double aFov, double aScaling, int aViewWidth, int aViewHeight, const std::vector<MathVector3d>& aPoints, Pose& aPose)
+        {
+            if (aPoints.empty() || !(aScaling > 0.0))
+                return false;
+            // the axes of the view, in world space
+            MathMatrix4d axes;
+            Pose turned = aPose;
+            turned.zoom = 1.0;
+            turned.position[0] = turned.position[1] = turned.position[2] = 0.0;
+            getPoseModelview(turned, 0.0, 1.0, axes);
+            const MathVector3d r(axes[0], axes[4], axes[8]), u(axes[1], axes[5], axes[9]), f(-axes[2], -axes[6], -axes[10]);
+
+            // the slopes of the sides of the view, 0 in ortho
+            const double aspect = double(std::max(1, aViewWidth)) / double(std::max(1, aViewHeight));
+            const double slopeY = aMode == ORTHO ? 0.0 : std::tan(clampFov(aFov) * cPi / 360.0) / cFitMargin;
+            const double slopeX = slopeY * aspect;
+
+            // the points against the four sides, and their depths
+            const double highest = std::numeric_limits<double>::max();
+            double right = -highest, left = -highest, top = -highest, bottom = -highest, nearest = highest, farthest = -highest;
+            for (const MathVector3d& p : aPoints)
+            {
+                const double x = r.dot(p), y = u.dot(p), z = f.dot(p);
+                right = std::max(right, x - slopeX * z);
+                left = std::max(left, -x - slopeX * z);
+                top = std::max(top, y - slopeY * z);
+                bottom = std::max(bottom, -y - slopeY * z);
+                nearest = std::min(nearest, z);
+                farthest = std::max(farthest, z);
+            }
+            const double x = 0.5 * (right - left), y = 0.5 * (top - bottom), middle = 0.5 * (nearest + farthest);
+            const double smallest = 1e-6 * aScaling;    // a single point has no extent
+            double z = middle, zoom = 1.0;
+            if (aMode == ORTHO)
+            {
+                const double halfWidth = std::max(smallest, std::max(0.5 * (right + left), 0.5 * (top + bottom) * aspect));
+                zoom = aScaling / (cFitMargin * halfWidth);
+            }
+            else
+            {
+                z = std::min(-0.5 * (right + left) / slopeX, -0.5 * (top + bottom) / slopeY);
+                z = std::min(z, nearest - std::max(smallest, 1e-3 * (farthest - nearest)));
+                if (aMode == PERSPECTIVE)
+                    zoom = getEyeDistance(aScaling, aFov, aViewWidth, aViewHeight) / (middle - z);
+            }
+            const MathVector3d position = (r * x + u * y + f * z) * (1.0 / aScaling);
+            for (int k = 0; k < 3; k++)
+                aPose.position[k] = position[k];
+            aPose.zoom = zoom;
+            return true;
+        }
+
         static double clampFov(double aFov)
         {
             return std::max(1.0, std::min(170.0, aFov));
