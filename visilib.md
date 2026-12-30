@@ -795,6 +795,13 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   `./visilibTest SolverHullCddlibTest` (8 s) compares the facets and the edges of the initial cell with the exact hull of the same
   lines by cddlib, for 313 pairs of polygons (`test/src/cddlib_polyhedron.h`), in double (three normalizations, two scales) and
   in `GMP_RATIONAL`. No difference is accepted.
+- **Checking the splits**: with the same option, `./visilibTest SolverSplitCddlibTest` (1 minute) splits 165 cells along paths of up to
+  8 hyperplanes, and compares both children of each split with the cell cddlib finds from hyperplanes only (the facets of
+  the initial cell, and each splitting hyperplane on the side of the child): the answer of the split, the vertices, the
+  hyperplanes on each and the edges. 65 paths are random, 100 meet degeneracies on purpose (edges sharing a vertex, coplanar, through
+  a vertex of a source, in the plane of one of its edges, taken twice). In `GMP_RATIONAL` with and without the symbolic perturbation,
+  and in double. With the perturbation, the reference takes epsilon = 2^-60, and 2^-120 to confirm a difference. It fails today,
+  on the finding of section 10.
 - **Measuring the skeletons**: with `VISILIB_CHECK_LATTICE=1`, in release as in debug, every split is checked against
   the face lattice (section 2.3); `VISILIB_CHECK_LATTICE=10` checks one split in ten. Off by default (unset, empty or
   0), read once per process. It never stops the program: the counts are in the statistics of the query, and the totals
@@ -908,6 +915,13 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   - **Cost of the exact fallback**: in double, a hull with a sign in doubt (a value between 1e-13 and 1e-9) is computed again in
     `MathGmpRational`. Rare on random polygons (about 1%), but regular polygons rounded to float are concerned: two regular heptagons
     take 0.12 s instead of 0.004 s, once per query.
+- **What cddlib found on the splits** (`SolverSplitCddlibTest`, 2026-12-30; not fixed):
+  - No difference in double (three normalizations, vertices within 5e-15) and in `GMP_RATIONAL` without perturbation: 830 cuts, 1825 cells.
+  - **With the symbolic perturbation, two degenerate paths of 100 give wrong cells: `MathSoS::cOrder` = 2 is too small.** `MathSoS::crossing`
+    divides by a series that starts at epsilon when the ends are tied, and each such division takes one of the terms kept: after two
+    nested ties, the term that decides is gone. The shortest: two squares, 3 splits, 8 vertices and 30 edges missing in a child.
+    With 4 or 6 orders, no difference on the 100 paths. The vertices missing are epsilon close to vertices kept (3e-17 at most). Not
+    measured: whether a query loses lines by it, and the cost of 4 orders.
 - **Aperture finder, `degenerate_coplanar_checkerboard`**: the light is wrong by up to 0.4 at 500 points of 3660 (light
   0.1), where the sequential solver agrees with the rays. The true hull changes little there, nor do the silhouette
   optimization and the edge rejection: the cells are not the cause. Not investigated yet.

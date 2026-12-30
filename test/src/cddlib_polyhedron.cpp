@@ -22,7 +22,6 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <algorithm>
 
-#include <gmpxx.h>
 #include <cddlib/setoper.h>
 #include <cddlib/cdd.h>
 
@@ -33,7 +32,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 namespace
 {
     typedef std::array<mpq_class, 3> Point;
-    typedef std::array<mpq_class, 6> Row;
+    typedef CddlibVector Row;
 
     std::vector<Point> toRational(const CddlibPolygon& aPolygon)
     {
@@ -58,12 +57,120 @@ namespace
         return center;
     }
 
-    /** @brief The inequalities (b, A), b + A x >= 0, of the hull of some points (1, x), without its equalities, and the pairs of
-    points joined by an edge*/
-    bool findInequalities(const std::vector<Row>& somePoints, std::vector<Row>& someInequalities, size_t& anEqualityCount, std::vector<std::pair<size_t, size_t>>& someEdges, std::string& anError)
+    void initializeCddlib()
     {
         static const bool initialized = []() { dd_set_global_constants(); return true; }();
         (void)initialized;
+    }
+
+    /** @brief The chart: the direction along the axis of the centers, n, is brought to one, and takes the place of a coordinate of
+    the direction, one n is not zero along*/
+    CddlibChart getChart(const std::vector<Point>& aSource, const std::vector<Point>& aReceiver)
+    {
+        const Point from = getCenter(aSource);
+        const Point to = getCenter(aReceiver);
+        CddlibChart chart;
+        for (size_t k = 0; k < 3; k++)
+        {
+            chart.mAxis[k] = to[k] - from[k];
+            chart.mReplaced = abs(chart.mAxis[k]) > abs(chart.mAxis[chart.mReplaced]) ? k : chart.mReplaced;
+        }
+        return chart;
+    }
+
+    /** @brief The line, already in the chart, as a point (1, x) of cddlib*/
+    Row toPoint(const CddlibChart& aChart, const CddlibVector& aLine)
+    {
+        return { mpq_class(1), aLine[(aChart.mReplaced + 1) % 3], aLine[(aChart.mReplaced + 2) % 3], aLine[3], aLine[4], aLine[5] };
+    }
+
+    CddlibVector fromPoint(const CddlibChart& aChart, const Row& aPoint)
+    {
+        const size_t r = aChart.mReplaced;
+        CddlibVector line;
+        line[(r + 1) % 3] = aPoint[1];
+        line[(r + 2) % 3] = aPoint[2];
+        line[r] = (aPoint[0] - aChart.mAxis[(r + 1) % 3] * aPoint[1] - aChart.mAxis[(r + 2) % 3] * aPoint[2]) / aChart.mAxis[r];
+        for (size_t k = 3; k < 6; k++)
+        {
+            line[k] = aPoint[k];
+        }
+        return line;
+    }
+
+    /** @brief The row (b, A) whose value at toPoint(line) is the one of the form at the line*/
+    Row toRow(const CddlibChart& aChart, const CddlibVector& aForm)
+    {
+        const size_t r = aChart.mReplaced;
+        const mpq_class b = aForm[r] / aChart.mAxis[r];
+        return { b, aForm[(r + 1) % 3] - b * aChart.mAxis[(r + 1) % 3], aForm[(r + 2) % 3] - b * aChart.mAxis[(r + 2) % 3], aForm[3], aForm[4], aForm[5] };
+    }
+
+    /** @brief The same half-space in the smallest integers: cddlib is twice faster on short numbers*/
+    void shorten(Row& aRow)
+    {
+        mpz_class denominator(1);
+        mpz_class factor(0);
+        for (const mpq_class& c : aRow)
+        {
+            denominator = lcm(denominator, c.get_den());
+        }
+        for (mpq_class& c : aRow)
+        {
+            c *= denominator;
+            factor = gcd(factor, c.get_num());
+        }
+        for (mpq_class& c : aRow)
+        {
+            c = factor == 0 ? c : mpq_class(c / factor);
+        }
+    }
+
+    CddlibVector fromRow(const CddlibChart& aChart, const Row& aRow)
+    {
+        const size_t r = aChart.mReplaced;
+        CddlibVector form;
+        form[r] = aRow[0] * aChart.mAxis[r];
+        form[(r + 1) % 3] = aRow[1] + aRow[0] * aChart.mAxis[(r + 1) % 3];
+        form[(r + 2) % 3] = aRow[2] + aRow[0] * aChart.mAxis[(r + 2) % 3];
+        for (size_t k = 3; k < 6; k++)
+        {
+            form[k] = aRow[k];
+        }
+        return form;
+    }
+
+    /** @brief The lines from the vertices of a source to those of the other, in the chart*/
+    bool getLines(const std::vector<Point>& aSource, const std::vector<Point>& aReceiver, const CddlibChart& aChart, std::vector<CddlibVector>& someLines, std::string& anError)
+    {
+        for (const Point& p : aSource)
+        {
+            for (const Point& q : aReceiver)
+            {
+                CddlibVector line;
+                for (size_t k = 0; k < 3; k++)
+                {
+                    const size_t k1 = (k + 1) % 3;
+                    const size_t k2 = (k + 2) % 3;
+                    line[k] = q[k] - p[k];
+                    line[3 + k] = p[k1] * q[k2] - p[k2] * q[k1];
+                }
+                if (!toCddlibChart(aChart, line))
+                {
+                    anError = "a line does not go from the first polygon to the second along the axis of their centers";
+                    return false;
+                }
+                someLines.push_back(line);
+            }
+        }
+        return true;
+    }
+
+    /** @brief The inequalities (b, A), b + A x >= 0, of the hull of some points (1, x), its equalities, and the pairs of
+    points joined by an edge*/
+    bool findInequalities(const std::vector<Row>& somePoints, std::vector<Row>& someInequalities, std::vector<Row>& someEqualities, std::vector<std::pair<size_t, size_t>>& someEdges, std::string& anError)
+    {
+        initializeCddlib();
 
         dd_MatrixPtr points = dd_CreateMatrix(static_cast<dd_rowrange>(somePoints.size()), 6);
         points->representation = dd_Generator;
@@ -82,19 +189,14 @@ namespace
         if (isDone)
         {
             dd_MatrixPtr inequalities = dd_CopyInequalities(polyhedron);
-            anEqualityCount = static_cast<size_t>(set_card(inequalities->linset));
             for (dd_rowrange i = 0; i < inequalities->rowsize; i++)
             {
-                if (set_member(i + 1, inequalities->linset))
-                {
-                    continue;
-                }
                 Row row;
                 for (size_t k = 0; k < 6; k++)
                 {
                     row[k] = mpq_class(inequalities->matrix[i][k]);
                 }
-                someInequalities.push_back(row);
+                (set_member(i + 1, inequalities->linset) ? someEqualities : someInequalities).push_back(row);
             }
             dd_FreeMatrix(inequalities);
 
@@ -131,42 +233,16 @@ bool computeCddlibHull(const CddlibPolygon& aSource, const CddlibPolygon& aRecei
     const std::vector<Point> source = toRational(aSource);
     const std::vector<Point> receiver = toRational(aReceiver);
 
-    // the chart: the direction along the axis of the centers, n, is brought to one, and takes the place of a coordinate of
-    // the direction, one n is not zero along
-    const Point from = getCenter(source);
-    const Point to = getCenter(receiver);
-    Point n;
-    size_t replaced = 0;
-    for (size_t k = 0; k < 3; k++)
+    const CddlibChart chart = getChart(source, receiver);
+    std::vector<CddlibVector> chartLines;
+    if (!getLines(source, receiver, chart, chartLines, anError))
     {
-        n[k] = to[k] - from[k];
-        replaced = abs(n[k]) > abs(n[replaced]) ? k : replaced;
+        return false;
     }
-
     std::vector<Row> lines;
-    for (const Point& p : source)
+    for (const CddlibVector& line : chartLines)
     {
-        for (const Point& q : receiver)
-        {
-            const Point d = { mpq_class(q[0] - p[0]), mpq_class(q[1] - p[1]), mpq_class(q[2] - p[2]) };
-            const mpq_class scale = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
-            if (scale <= 0)
-            {
-                anError = "a line does not go from the first polygon to the second along the axis of their centers";
-                return false;
-            }
-            Row line;
-            line[0] = 1;
-            line[1] = d[(replaced + 1) % 3] / scale;
-            line[2] = d[(replaced + 2) % 3] / scale;
-            for (size_t k = 0; k < 3; k++)
-            {
-                const size_t k1 = (k + 1) % 3;
-                const size_t k2 = (k + 2) % 3;
-                line[3 + k] = (p[k1] * q[k2] - p[k2] * q[k1]) / scale;
-            }
-            lines.push_back(line);
-        }
+        lines.push_back(toPoint(chart, line));
     }
 
     // each line once for cddlib: an edge of a polygon aligned with a vertex of the other gives one line twice
@@ -184,13 +260,13 @@ bool computeCddlibHull(const CddlibPolygon& aSource, const CddlibPolygon& aRecei
     }
 
     std::vector<Row> inequalities;
-    size_t equalityCount = 0;
+    std::vector<Row> equalities;
     std::vector<std::pair<size_t, size_t>> edges;
-    if (!findInequalities(distinct, inequalities, equalityCount, edges, anError))
+    if (!findInequalities(distinct, inequalities, equalities, edges, anError))
     {
         return false;
     }
-    aHull.mRank = 6 - equalityCount;
+    aHull.mRank = 6 - equalities.size();
     for (const std::pair<size_t, size_t>& edge : edges)
     {
         aHull.mEdges.push_back(std::make_pair(numbers[edge.first], numbers[edge.second]));
@@ -224,4 +300,173 @@ bool computeCddlibHull(const CddlibPolygon& aSource, const CddlibPolygon& aRecei
     }
     std::sort(aHull.mFacets.begin(), aHull.mFacets.end());
     return true;
+}
+
+bool toCddlibChart(const CddlibChart& aChart, CddlibVector& aLine)
+{
+    const mpq_class scale = aLine[0] * aChart.mAxis[0] + aLine[1] * aChart.mAxis[1] + aLine[2] * aChart.mAxis[2];
+    if (scale <= 0)
+    {
+        return false;
+    }
+    for (mpq_class& c : aLine)
+    {
+        c /= scale;
+    }
+    return true;
+}
+
+mpq_class evaluateCddlibForm(const CddlibVector& aForm, const CddlibVector& aLine)
+{
+    mpq_class value;
+    for (size_t k = 0; k < 6; k++)
+    {
+        value += aForm[k] * aLine[k];
+    }
+    return value;
+}
+
+size_t getCddlibRank(std::vector<CddlibVector> someVectors)
+{
+    size_t rank = 0;
+    for (size_t column = 0; column < 6 && rank < someVectors.size(); column++)
+    {
+        size_t pivot = rank;
+        while (pivot < someVectors.size() && someVectors[pivot][column] == 0)
+        {
+            pivot++;
+        }
+        if (pivot == someVectors.size())
+        {
+            continue;
+        }
+        std::swap(someVectors[rank], someVectors[pivot]);
+        for (size_t i = rank + 1; i < someVectors.size(); i++)
+        {
+            const mpq_class factor = someVectors[i][column] / someVectors[rank][column];
+            for (size_t k = column; k < 6 && factor != 0; k++)
+            {
+                someVectors[i][k] -= factor * someVectors[rank][k];
+            }
+        }
+        rank++;
+    }
+    return rank;
+}
+
+bool computeCddlibHalfSpaces(const CddlibPolygon& aSource, const CddlibPolygon& aReceiver, CddlibHalfSpaces& aCell, std::string& anError)
+{
+    aCell = CddlibHalfSpaces();
+    const std::vector<Point> source = toRational(aSource);
+    const std::vector<Point> receiver = toRational(aReceiver);
+    aCell.mChart = getChart(source, receiver);
+    std::vector<CddlibVector> lines;
+    if (!getLines(source, receiver, aCell.mChart, lines, anError))
+    {
+        return false;
+    }
+    std::vector<Row> points;
+    for (const CddlibVector& line : lines)
+    {
+        const Row point = toPoint(aCell.mChart, line);
+        if (std::find(points.begin(), points.end(), point) == points.end())
+        {
+            points.push_back(point);
+        }
+    }
+    std::vector<Row> inequalities;
+    std::vector<Row> equalities;
+    std::vector<std::pair<size_t, size_t>> edges;
+    if (!findInequalities(points, inequalities, equalities, edges, anError))
+    {
+        return false;
+    }
+    for (const Row& row : inequalities)
+    {
+        aCell.mHalfSpaces.push_back(fromRow(aCell.mChart, row));
+    }
+    for (const Row& row : equalities)
+    {
+        aCell.mEqualities.push_back(fromRow(aCell.mChart, row));
+    }
+    return true;
+}
+
+bool computeCddlibCell(const CddlibHalfSpaces& someHalfSpaces, CddlibCell& aCell, std::string& anError)
+{
+    initializeCddlib();
+    aCell = CddlibCell();
+    std::vector<Row> rows;
+    for (const CddlibVector& form : someHalfSpaces.mEqualities)
+    {
+        rows.push_back(toRow(someHalfSpaces.mChart, form));
+    }
+    for (const CddlibVector& form : someHalfSpaces.mHalfSpaces)
+    {
+        rows.push_back(toRow(someHalfSpaces.mChart, form));
+    }
+    std::for_each(rows.begin(), rows.end(), shorten);
+    dd_MatrixPtr matrix = dd_CreateMatrix(static_cast<dd_rowrange>(rows.size()), 6);
+    matrix->representation = dd_Inequality;
+    matrix->numbtype = dd_Rational;
+    for (size_t i = 0; i < rows.size(); i++)
+    {
+        for (size_t k = 0; k < 6; k++)
+        {
+            mpq_set(matrix->matrix[i][k], rows[i][k].get_mpq_t());
+        }
+        if (i < someHalfSpaces.mEqualities.size())
+        {
+            set_addelem(matrix->linset, static_cast<long>(i + 1));
+        }
+    }
+
+    dd_ErrorType error = dd_NoError;
+    dd_PolyhedraPtr polyhedron = dd_DDMatrix2Poly(matrix, &error);
+    bool isDone = polyhedron != nullptr && error == dd_NoError;
+    if (isDone)
+    {
+        dd_MatrixPtr generators = dd_CopyGenerators(polyhedron);
+        isDone = generators->rowsize > 0 && set_card(generators->linset) == 0;
+        for (dd_rowrange i = 0; i < generators->rowsize && isDone; i++)
+        {
+            Row point;
+            for (size_t k = 0; k < 6; k++)
+            {
+                point[k] = mpq_class(generators->matrix[i][k]);
+            }
+            isDone = point[0] == 1; // 0: a direction the cell goes to infinity in
+            aCell.mVertices.push_back(fromPoint(someHalfSpaces.mChart, point));
+        }
+        if (isDone)
+        {
+            dd_SetFamilyPtr adjacency = dd_CopyAdjacency(polyhedron);
+            for (size_t i = 0; i < aCell.mVertices.size(); i++)
+            {
+                for (size_t j = i + 1; j < aCell.mVertices.size(); j++)
+                {
+                    if (set_member(static_cast<long>(j + 1), adjacency->set[i]))
+                    {
+                        aCell.mEdges.push_back(std::make_pair(i, j));
+                    }
+                }
+            }
+            dd_FreeSetFamily(adjacency);
+        }
+        else
+        {
+            anError = "the cell is empty or not bounded";
+        }
+        dd_FreeMatrix(generators);
+    }
+    else
+    {
+        anError = "cddlib error " + std::to_string(static_cast<int>(error));
+    }
+    if (polyhedron != nullptr)
+    {
+        dd_FreePolyhedra(polyhedron);
+    }
+    dd_FreeMatrix(matrix);
+    return isDone;
 }

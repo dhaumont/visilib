@@ -26,6 +26,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <utility>
 #include <vector>
 
+#include <gmpxx.h>
+
 /** @brief The convex hull of the lines joining the vertices of two polygons, by cddlib, in rational numbers.
 
 The reference of the tests of the initial cell (see SolverHullCddlibTest). It shares no code with visilib on purpose, and
@@ -44,3 +46,44 @@ typedef std::vector<std::array<double, 3>> CddlibPolygon;
 /** @brief Compute the hull. False, with the reason in anError, when no plane separates the polygons along the axis of their
 centers, or when cddlib fails.*/
 bool computeCddlibHull(const CddlibPolygon& aSource, const CddlibPolygon& aReceiver, CddlibHull& aHull, std::string& anError);
+
+/** @brief Six coefficients: a line (its direction, then its moment), or a linear form on lines*/
+typedef std::array<mpq_class, 6> CddlibVector;
+
+/** @brief The chart where direction . n = 1, n the axis between the centers of two polygons*/
+struct CddlibChart
+{
+    std::array<mpq_class, 3> mAxis;            /**< @brief n*/
+    size_t mReplaced = 0;                      /**< @brief The coordinate of the direction that direction . n takes the place of*/
+};
+
+/** @brief A cell given by its hyperplanes only: the lines (d, m) of the chart where every form of mHalfSpaces is positive or
+zero, and every form of mEqualities zero*/
+struct CddlibHalfSpaces
+{
+    CddlibChart mChart;
+    std::vector<CddlibVector> mHalfSpaces;
+    std::vector<CddlibVector> mEqualities;     /**< @brief None for two polygons; a point or a segment gives a cell of lower dimension*/
+};
+
+/** @brief A cell given by its skeleton*/
+struct CddlibCell
+{
+    std::vector<CddlibVector> mVertices;       /**< @brief In the chart*/
+    std::vector<std::pair<size_t, size_t>> mEdges; /**< @brief Pairs of vertices, smallest first, sorted*/
+};
+
+/** @brief The half-spaces of the hull of the lines from aSource to aReceiver: the initial cell of a query*/
+bool computeCddlibHalfSpaces(const CddlibPolygon& aSource, const CddlibPolygon& aReceiver, CddlibHalfSpaces& aCell, std::string& anError);
+
+/** @brief The vertices and the edges of a cell. False when it is empty or not bounded, or when cddlib fails.*/
+bool computeCddlibCell(const CddlibHalfSpaces& someHalfSpaces, CddlibCell& aCell, std::string& anError);
+
+/** @brief The value of a form on a line*/
+mpq_class evaluateCddlibForm(const CddlibVector& aForm, const CddlibVector& aLine);
+
+/** @brief The line brought to the chart (a factor of the coordinates). False when direction . n is not positive.*/
+bool toCddlibChart(const CddlibChart& aChart, CddlibVector& aLine);
+
+/** @brief The rank of some vectors*/
+size_t getCddlibRank(std::vector<CddlibVector> someVectors);

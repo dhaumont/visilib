@@ -22,6 +22,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <sstream>
 #include <iostream>
 #include <iomanip>
+#include <deque>
 #include <vector>
 #include <algorithm>
 #include <array>
@@ -3045,10 +3046,978 @@ bool SolverHullCddlibTest(std::string&)
 #endif
     return ok;
 }
+
+/* The splits against cddlib: each cell is computed again, exactly, from hyperplanes only: the facets of the initial cell, and the
+hyperplane of each split on the side of the cell. Nothing is read from the vertices or the edges of the splitter. */
+namespace
+{
+    /** @brief One split of a path: the hyperplane, as a line (direction, then moment) of exact doubles, and the child followed*/
+    struct SplitStep
+    {
+        std::array<double, 6> mLine;
+        size_t mRepeated = size_t(-1);           /**< @brief The step whose hyperplane is taken again, if any*/
+        bool mIsLeft = false;
+    };
+
+    struct SplitScene
+    {
+        std::string mName;
+        CddlibPolygon mSource;
+        CddlibPolygon mReceiver;
+        bool mIsGeneral;                         /**< @brief Drawn at random: nothing degenerate was put in it*/
+        unsigned mSeed;
+    };
+
+    /** @brief The arithmetic of a run, and how its vertices are matched to those of cddlib*/
+    struct SplitRun
+    {
+        std::string mName;
+        NormalizationType mNormalization;
+        size_t mPerturbationBits = 0;            /**< @brief The symbolic epsilon is 2^-bits in the reference; 0: no perturbation*/
+    };
+
+    /** @brief A cell for the comparison: by its half-spaces, then by its skeleton, both from cddlib*/
+    struct ReferenceCell
+    {
+        CddlibHalfSpaces mHalfSpaces;
+        CddlibCell mCell;
+    };
+
+    /** @brief A split by cddlib*/
+    struct ReferenceSplit
+    {
+        GeometryPositionType mResult = ON_BOUNDARY;
+        ReferenceCell mChildren[2];              /**< @brief On the negative and the positive side, when the cell is cut*/
+    };
+
+    /** @brief The splits of a path by cddlib, as far as they were asked. They depend on the scene and on the perturbation only: the runs
+    without any share them.*/
+    struct ReferencePath
+    {
+        ReferenceCell mInitial;
+        std::vector<SplitStep> mSteps;
+        std::deque<ReferenceSplit> mSplits;      /**< @brief A deque: the cells stay in place when it grows*/
+    };
+
+    /** @brief The hyperplanes bounding a cell, by their index in the polyhedron, as exact forms*/
+    typedef std::map<size_t, CddlibVector> CellForms;
+
+    struct SplitDifference
+    {
+        size_t mMissingVertices = 0;
+        size_t mExtraVertices = 0;
+        size_t mDuplicateVertices = 0;
+        size_t mWrongIncidences = 0;             /**< @brief A hyperplane described on a vertex that is not on it*/
+        size_t mMissingIncidences = 0;           /**< @brief A facet through a vertex, not described on it*/
+        size_t mMissingEdges = 0;
+        size_t mSpuriousEdges = 0;
+        std::string mResult;                     /**< @brief The answer of the split, when it is wrong*/
+        size_t mRedundantIncidences = 0;         /**< @brief The same for a hyperplane that is no facet: no error*/
+        double mLargestDistance = 0.0;
+
+        bool isEmpty() const
+        {
+            return mMissingVertices + mExtraVertices + mDuplicateVertices + mWrongIncidences + mMissingIncidences + mMissingEdges + mSpuriousEdges == 0 && mResult.empty();
+        }
+
+        std::string toString() const
+        {
+            std::ostringstream text;
+            text << mMissingVertices << " missing, " << mExtraVertices << " extra and " << mDuplicateVertices << " duplicate vertices, " << mWrongIncidences << " wrong and "
+                 << mMissingIncidences << " missing incidences, " << mMissingEdges << " missing and " << mSpuriousEdges << " spurious edges" << (mResult.empty() ? "" : ", ") << mResult;
+            return text.str();
+        }
+    };
+
+    struct SplitCounts
+    {
+        size_t mScenes = 0, mCells = 0, mCuts = 0, mWhole = 0, mVertices = 0, mEdges = 0, mRedundant = 0, mErrors = 0, mReported = 0, mUndecided = 0;
+        double mLargestDistance = 0.0;
+    };
+
+    mpq_class toMpq(double aValue) { return mpq_class(aValue); }
+#ifdef ENABLE_GMP
+    mpq_class toMpq(const MathGmpRational& aValue) { return mpq_class(aValue.v); }
+#endif
+
+    /** @brief The coordinates of a point: direction, then moment*/
+    template<class S>
+    CddlibVector toCddlibVector(const MathPlucker6<S>& aPoint)
+    {
+        const auto d = aPoint.getDirection();
+        const auto m = aPoint.getLocation();
+        return { toMpq(d.x), toMpq(d.y), toMpq(d.z), toMpq(m.x), toMpq(m.y), toMpq(m.z) };
+    }
+
+    /** @brief The Klein product with a hyperplane, as a form on the lines*/
+    CddlibVector toForm(const CddlibVector& aHyperplane)
+    {
+        return { aHyperplane[3], aHyperplane[4], aHyperplane[5], aHyperplane[0], aHyperplane[1], aHyperplane[2] };
+    }
+
+    CddlibVector toForm(const std::array<double, 6>& aLine)
+    {
+        return { mpq_class(aLine[3]), mpq_class(aLine[4]), mpq_class(aLine[5]), mpq_class(aLine[0]), mpq_class(aLine[1]), mpq_class(aLine[2]) };
+    }
+
+    mpq_class getEpsilon(size_t aBits)
+    {
+        mpq_class epsilon(1);
+        mpq_div_2exp(epsilon.get_mpq_t(), epsilon.get_mpq_t(), aBits);
+        return epsilon;
+    }
+
+    /** @brief A vertex of the splitter as a line of the chart; a symbolic one is evaluated at the epsilon of the reference*/
+    template<class S>
+    CddlibVector getChartVertex(const PluckerPolyhedron<MathPlucker6<S>>& aPolyhedron, size_t aVertex, const CddlibChart& aChart, size_t aPerturbationBits, bool& isInChart)
+    {
+        CddlibVector line = toCddlibVector(aPolyhedron.get(aVertex));
+        if (aPerturbationBits != 0)
+        {
+            const mpq_class epsilon = getEpsilon(aPerturbationBits);
+            const MathSymbolicPoint<MathPlucker6<S>> symbolic = aPolyhedron.getSymbolicPoint(aVertex);
+            mpq_class power(1);
+            for (size_t k = 1; k < symbolic.size(); k++)
+            {
+                power *= epsilon;
+                const CddlibVector term = toCddlibVector(symbolic.c[k]);
+                for (size_t i = 0; i < 6; i++)
+                {
+                    line[i] += power * term[i];
+                }
+            }
+        }
+        isInChart = toCddlibChart(aChart, line);
+        return line;
+    }
+
+    /** @brief How far a vertex of the splitter can be from the one of cddlib: nothing but the conversion to 1024 bits in an exact
+    arithmetic. With the perturbation, the vertices are told by their hyperplanes, and only the leading term is asked of the
+    position (within the square root of epsilon): each division by a value that vanishes with epsilon takes one of the few terms kept.*/
+    template<class S>
+    mpf_class getMatchDistance(size_t aPerturbationBits)
+    {
+        if (!MathIsExact<S>::value)
+        {
+            return mpf_class(1e-6, 1024);
+        }
+        mpf_class distance(1, 1024);
+        mpf_div_2exp(distance.get_mpf_t(), distance.get_mpf_t(), aPerturbationBits == 0 ? 900 : aPerturbationBits / 2);
+        return distance;
+    }
+
+    /** @brief Compare the cell aPolytope with aReference: vertices by their position in the chart (with the perturbation, among those
+    on the hyperplanes described), then the hyperplanes on each and the edges, both read on the vertices of cddlib.*/
+    template<class S>
+    SplitDifference compareSplitCell(PluckerPolyhedron<MathPlucker6<S>>& aPolyhedron, const PluckerPolytope<MathPlucker6<S>>& aPolytope, const ReferenceCell& aReference, const CellForms& someForms,
+                                     size_t aPerturbationBits)
+    {
+        typedef std::array<mpf_class, 6> Position;
+        auto toPosition = [](const CddlibVector& aLine)
+        {
+            Position position;
+            for (size_t k = 0; k < 6; k++)
+            {
+                position[k].set_prec(1024);
+                position[k] = aLine[k];
+            }
+            return position;
+        };
+        SplitDifference difference;
+        const std::vector<CddlibVector>& expected = aReference.mCell.mVertices;
+        std::vector<Position> positions;
+        std::vector<std::array<double, 6>> approximations;
+        auto approximate = [](const Position& aPosition)
+        {
+            std::array<double, 6> result;
+            std::transform(aPosition.begin(), aPosition.end(), result.begin(), [](const mpf_class& aValue) { return aValue.get_d(); });
+            return result;
+        };
+        for (const CddlibVector& vertex : expected)
+        {
+            positions.push_back(toPosition(vertex));
+            approximations.push_back(approximate(positions.back()));
+        }
+
+        // the vertices of cddlib on each hyperplane, exactly
+        std::map<size_t, std::vector<char>> isOn;
+        for (const std::pair<const size_t, CddlibVector>& form : someForms)
+        {
+            std::vector<char>& on = isOn[form.first];
+            for (const CddlibVector& vertex : expected)
+            {
+                on.push_back(evaluateCddlibForm(form.second, vertex) == 0 ? 1 : 0);
+            }
+        }
+        const mpf_class limit = getMatchDistance<S>(aPerturbationBits);
+        std::map<size_t, size_t> matches; // from the vertices of the splitter to those of cddlib
+        std::set<size_t> found;
+        for (size_t vertex : aPolytope.getVertices())
+        {
+            bool isInChart = false;
+            const Position position = toPosition(getChartVertex(aPolyhedron, vertex, aReference.mHalfSpaces.mChart, aPerturbationBits, isInChart));
+            const std::array<double, 6> approximation = approximate(position);
+            size_t nearest = expected.size();
+            mpf_class smallest(limit);
+            const std::vector<size_t>& description = aPolyhedron.getFacetsDescription(vertex);
+            for (size_t i = 0; i < expected.size() && isInChart; i++)
+            {
+                bool isNear = aPerturbationBits == 0 || std::all_of(description.begin(), description.end(), [&](size_t aHyperplane)
+                {
+                    const auto on = isOn.find(aHyperplane);
+                    return on == isOn.end() || on->second[i] != 0;
+                });
+                for (size_t k = 0; k < 6; k++)
+                {
+                    isNear = isNear && std::abs(approximation[k] - approximations[i][k]) < 1e-5;
+                }
+                if (!isNear)
+                {
+                    continue;
+                }
+                mpf_class distance(0, 1024);
+                for (size_t k = 0; k < 6; k++)
+                {
+                    const mpf_class gap = abs(position[k] - positions[i][k]);
+                    distance = gap > distance ? gap : distance;
+                }
+                if (distance <= smallest)
+                {
+                    smallest = distance;
+                    nearest = i;
+                }
+            }
+            if (nearest == expected.size())
+            {
+                difference.mExtraVertices++;
+                continue;
+            }
+            difference.mLargestDistance = std::max(difference.mLargestDistance, smallest.get_d());
+            difference.mDuplicateVertices += found.insert(nearest).second ? 0 : 1;
+            matches[vertex] = nearest;
+        }
+        difference.mMissingVertices = expected.size() - found.size();
+
+        const size_t rank = getCddlibRank(expected);
+        std::map<size_t, bool> facets;
+        auto isFacet = [&](size_t aHyperplane)
+        {
+            auto known = facets.find(aHyperplane);
+            if (known == facets.end())
+            {
+                std::vector<CddlibVector> on;
+                for (size_t i = 0; i < expected.size(); i++)
+                {
+                    if (isOn[aHyperplane][i] != 0)
+                    {
+                        on.push_back(expected[i]);
+                    }
+                }
+                known = facets.insert(std::make_pair(aHyperplane, getCddlibRank(on) + 1 == rank)).first;
+            }
+            return known->second;
+        };
+        for (const std::pair<const size_t, size_t>& match : matches)
+        {
+            const std::vector<size_t>& description = aPolyhedron.getFacetsDescription(match.first);
+            for (const std::pair<const size_t, std::vector<char>>& hyperplane : isOn)
+            {
+                const bool isDescribed = MathCombinatorial::hasFacet(description, hyperplane.first);
+                const bool isTrue = hyperplane.second[match.second] != 0;
+                if (isDescribed && !isTrue)
+                {
+                    difference.mWrongIncidences++;
+                }
+                else if (!isDescribed && isTrue)
+                {
+                    (isFacet(hyperplane.first) ? difference.mMissingIncidences : difference.mRedundantIncidences)++;
+                }
+            }
+        }
+
+        std::set<LinePair> built;
+        for (const LinePair& edge : aPolytope.getEdges())
+        {
+            const auto a = matches.find(edge.first);
+            const auto b = matches.find(edge.second);
+            // an end that is no vertex, or the same one twice, is counted above
+            if (a != matches.end() && b != matches.end() && a->second != b->second)
+            {
+                built.insert(LinePair(std::min(a->second, b->second), std::max(a->second, b->second)));
+            }
+        }
+        const std::set<LinePair> edges(aReference.mCell.mEdges.begin(), aReference.mCell.mEdges.end());
+        std::vector<LinePair> left;
+        std::set_difference(edges.begin(), edges.end(), built.begin(), built.end(), std::back_inserter(left));
+        difference.mMissingEdges = left.size();
+        left.clear();
+        std::set_difference(built.begin(), built.end(), edges.begin(), edges.end(), std::back_inserter(left));
+        difference.mSpuriousEdges = left.size();
+        return difference;
+    }
+
+    /** @brief The initial cell of the builder and the same by cddlib, then the splits of both*/
+    template<class S>
+    class SplitComparison
+    {
+    public:
+        typedef MathPlucker6<S> L;
+        typedef PluckerPolytope<L> Polytope;
+
+        /** @param aPath: the splits by cddlib, completed when they are missing*/
+        SplitComparison(const SplitScene& aScene, const SplitRun& aRun, ReferencePath& aPath)
+            : mRun(aRun), mPath(aPath)
+        {
+            GeometryConvexPolygon source = toPolygon(aScene.mSource);
+            GeometryConvexPolygon receiver = toPolygon(aScene.mReceiver);
+            MathVector3d axis = MathGeometry::getGravityCenter(receiver) - MathGeometry::getGravityCenter(source);
+            axis.normalize();
+            mNormalization = MathPluckerNormalization<L, S>(aRun.mNormalization, convert<MathVector3_<S>>(axis));
+            mPolyhedron.setSymbolic(aRun.mPerturbationBits != 0);
+            PluckerPolytopeBuilder<L, S> builder(mNormalization, MathArithmetic<S>::Tolerance());
+            mPolytope = own(builder.build(source, receiver, &mPolyhedron));
+
+            ReferenceCell& initial = mPath.mInitial;
+            if (initial.mCell.mVertices.empty()
+                && (!computeCddlibHalfSpaces(aScene.mSource, aScene.mReceiver, initial.mHalfSpaces, mError) || !computeCddlibCell(initial.mHalfSpaces, initial.mCell, mError)))
+            {
+                return;
+            }
+            mReference = &initial;
+            findInitialForms(aScene, source, receiver);
+        }
+
+        const std::string& getError() const { return mError; }
+        const ReferenceCell& getReference() const { return *mReference; }
+        const CellForms& getForms() const { return mForms; }
+        Polytope* getPolytope() { return mPolytope; }
+        void setPolytope(Polytope* aPolytope) { mPolytope = own(aPolytope); }
+        PluckerPolyhedron<L>& getPolyhedron() { return mPolyhedron; }
+        SplitDifference compareInitial() { return compareSplitCell(mPolyhedron, *mPolytope, *mReference, mForms, mRun.mPerturbationBits); }
+
+        /** @brief Split the cell, and both children by cddlib. The first difference found is returned, with the counts.*/
+        SplitDifference split(const SplitStep& aStep, size_t aStepNumber, SplitCounts& someCounts)
+        {
+            SplitDifference difference;
+            const std::array<double, 6>& c = aStep.mLine;
+            const L plane{ S(c[0]), S(c[1]), S(c[2]), S(c[3]), S(c[4]), S(c[5]) };
+            size_t index = 0;
+            if (aStep.mRepeated != size_t(-1))
+            {
+                index = mIndices[aStep.mRepeated];
+            }
+            else
+            {
+                index = mPolyhedron.add(plane, ON_BOUNDARY, false, S(MathArithmetic<S>::Tolerance()));
+            }
+            V_ASSERT(mIndices.size() == aStepNumber);
+            mIndices.push_back(index);
+            CddlibVector form = toForm(c);
+            if constexpr (MathSoSSupported<L, S>::value)
+            {
+                if (mRun.mPerturbationBits != 0)
+                {
+                    const L perturbation = MathSoS<L, S>::perturbationOf(index);
+                    mPolyhedron.setPerturbation(index, perturbation);
+                    const CddlibVector direction = toForm(toCddlibVector(perturbation));
+                    const mpq_class epsilon = getEpsilon(mRun.mPerturbationBits);
+                    for (size_t k = 0; k < 6; k++)
+                    {
+                        form[k] += epsilon * direction[k];
+                    }
+                }
+            }
+
+            if (mPath.mSplits.size() == aStepNumber)
+            {
+                mPath.mSplits.push_back(computeSplit(form));
+            }
+            const ReferenceSplit& reference = mPath.mSplits[aStepNumber];
+            if (!mError.empty())
+            {
+                return difference;
+            }
+
+            mLeft = own(new Polytope());
+            mRight = own(new Polytope());
+            const GeometryPositionType result = PluckerPolytopeSplitter<L, S>::split(&mPolyhedron, plane, mPolytope, mLeft, mRight, index, mNormalization, MathArithmetic<S>::Tolerance());
+            if (result != reference.mResult)
+            {
+                difference.mResult = std::string("the split answers ") + getName(result) + " instead of " + getName(reference.mResult);
+                return difference;
+            }
+            if (result != ON_BOTH_SIDES)
+            {
+                someCounts.mWhole++;
+                return difference;
+            }
+            someCounts.mCuts++;
+            mForms[index] = form;
+            for (size_t side = 0; side < 2; side++)
+            {
+                const Polytope* child = side == 0 ? mLeft : mRight;
+                const SplitDifference found = compareSplitCell(mPolyhedron, *child, reference.mChildren[side], mForms, mRun.mPerturbationBits);
+                someCounts.mCells++;
+                someCounts.mVertices += child->getVertices().size();
+                someCounts.mEdges += child->getEdgeCount();
+                someCounts.mRedundant += found.mRedundantIncidences;
+                someCounts.mLargestDistance = std::max(someCounts.mLargestDistance, found.mLargestDistance);
+                difference = difference.isEmpty() ? found : difference;
+            }
+            mPolytope = aStep.mIsLeft ? mLeft : mRight;
+            mReference = &reference.mChildren[aStep.mIsLeft ? 0 : 1];
+            return difference;
+        }
+
+        /** @brief The children of the last split that cut the cell: 0 on the negative side, 1 on the positive one*/
+        Polytope* getChild(size_t aSide) { return aSide == 0 ? mLeft : mRight; }
+
+    private:
+        static const char* getName(GeometryPositionType aPosition)
+        {
+            return aPosition == ON_BOTH_SIDES ? "both sides" : (aPosition == ON_NEGATIVE_SIDE ? "negative side" : (aPosition == ON_POSITIVE_SIDE ? "positive side" : "boundary"));
+        }
+
+        static GeometryConvexPolygon toPolygon(const CddlibPolygon& aPolygon)
+        {
+            std::vector<MathVector3d> vertices;
+            for (const std::array<double, 3>& v : aPolygon)
+            {
+                vertices.push_back(MathVector3d(v[0], v[1], v[2]));
+            }
+            return GeometryConvexPolygon(vertices);
+        }
+
+        Polytope* own(Polytope* aPolytope)
+        {
+            mOwned.emplace_back(aPolytope);
+            return aPolytope;
+        }
+
+        /** @brief Split the current cell by cddlib: the side from the signs at its vertices, the children from the half-spaces*/
+        ReferenceSplit computeSplit(const CddlibVector& aForm)
+        {
+            ReferenceSplit split;
+            bool isNegative = false;
+            bool isPositive = false;
+            for (const CddlibVector& vertex : mReference->mCell.mVertices)
+            {
+                const int side = sgn(evaluateCddlibForm(aForm, vertex));
+                isNegative = isNegative || side < 0;
+                isPositive = isPositive || side > 0;
+            }
+            split.mResult = isNegative && isPositive ? ON_BOTH_SIDES : (isNegative ? ON_NEGATIVE_SIDE : (isPositive ? ON_POSITIVE_SIDE : ON_BOUNDARY));
+            for (size_t side = 0; side < 2 && split.mResult == ON_BOTH_SIDES && mError.empty(); side++)
+            {
+                // the hyperplane in its two orientations
+                ReferenceCell& child = split.mChildren[side];
+                child.mHalfSpaces = mReference->mHalfSpaces;
+                child.mHalfSpaces.mHalfSpaces.push_back(aForm);
+                for (mpq_class& c : child.mHalfSpaces.mHalfSpaces.back())
+                {
+                    c = side == 0 ? mpq_class(-c) : c;
+                }
+                computeCddlibCell(child.mHalfSpaces, child.mCell, mError);
+            }
+            return split;
+        }
+
+        /** @brief The exact form of each hyperplane of the initial cell: those of the source edges, built again in rationals, and for
+        the others the facet of cddlib with the same lines on it*/
+        void findInitialForms(const SplitScene& aScene, GeometryConvexPolygon& aSource, GeometryConvexPolygon& aReceiver)
+        {
+            typedef MathPlucker6<MathGmpRational> Exact;
+            PluckerPolyhedron<Exact> exactPolyhedron;
+            PluckerPolytopeBuilder<Exact, MathGmpRational> builder(MathPluckerNormalization<Exact, MathGmpRational>(), MathArithmetic<MathGmpRational>::Tolerance());
+            const std::unique_ptr<PluckerPolytope<Exact>> exact(builder.build(aSource, aReceiver, &exactPolyhedron));
+            const size_t first = std::max(size_t(3), aScene.mSource.size()) + std::max(size_t(3), aScene.mReceiver.size());
+            for (size_t i = 0; i < first; i++)
+            {
+                mForms[i] = toForm(toCddlibVector(exactPolyhedron.get(i)));
+            }
+            std::vector<CddlibVector> lines;
+            std::map<size_t, LineSet> described;
+            for (size_t line = 0; line < aScene.mSource.size() * aScene.mReceiver.size(); line++)
+            {
+                lines.push_back(toCddlibVector(exactPolyhedron.get(first + line)));
+                for (size_t facet : mPolyhedron.getFacetsDescription(first + line))
+                {
+                    described[facet].insert(line);
+                }
+            }
+            std::map<LineSet, CddlibVector> facets;
+            for (const CddlibVector& halfSpace : mReference->mHalfSpaces.mHalfSpaces)
+            {
+                LineSet on;
+                for (size_t line = 0; line < lines.size(); line++)
+                {
+                    if (evaluateCddlibForm(halfSpace, lines[line]) == 0)
+                    {
+                        on.insert(line);
+                    }
+                }
+                facets[on] = halfSpace;
+            }
+            for (const std::pair<const size_t, LineSet>& hyperplane : described)
+            {
+                if (hyperplane.first >= first)
+                {
+                    const auto facet = facets.find(hyperplane.second);
+                    if (facet == facets.end())
+                    {
+                        mError = "a hyperplane of the initial cell is no facet: see SolverHullCddlibTest";
+                        return;
+                    }
+                    mForms[hyperplane.first] = facet->second;
+                }
+            }
+        }
+
+        SplitRun mRun;
+        std::string mError;
+        MathPluckerNormalization<L, S> mNormalization;
+        PluckerPolyhedron<L> mPolyhedron;
+        std::vector<std::unique_ptr<Polytope>> mOwned;
+        Polytope* mPolytope = nullptr;
+        Polytope* mLeft = nullptr;
+        Polytope* mRight = nullptr;
+        ReferencePath& mPath;
+        const ReferenceCell* mReference = nullptr; /**< @brief The cell mPolytope has to be, in mPath*/
+        CellForms mForms;
+        std::vector<size_t> mIndices;            /**< @brief The hyperplane of each step*/
+    };
+
+    std::array<double, 6> getLineThrough(const std::array<double, 3>& a, const std::array<double, 3>& b)
+    {
+        return { b[0] - a[0], b[1] - a[1], b[2] - a[2], a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+    }
+
+    /** @brief A hyperplane at random: a line between the sources, as an occluder edge, or any one through the middle of a few
+    vertices of the cell, which cuts it however small it is. The coordinates are short, or cddlib spends its time on long rationals.*/
+    SplitStep drawGeneralStep(const ReferenceCell& aCell, double aDistance, std::mt19937& aGenerator)
+    {
+        std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+        auto shorten = [](double aValue, double aDenominator) { return std::round(aValue * aDenominator) / aDenominator; };
+        SplitStep step;
+        if (aGenerator() % 2 == 0)
+        {
+            auto draw = [&]() { return std::array<double, 3>{ shorten(aDistance * (0.5 + 0.3 * uniform(aGenerator)), 64), shorten(1.5 * uniform(aGenerator), 64), shorten(1.5 * uniform(aGenerator), 64) }; };
+            const std::array<double, 3> a = draw();
+            step.mLine = getLineThrough(a, draw());
+        }
+        else
+        {
+            std::array<double, 6> middle = { 0, 0, 0, 0, 0, 0 };
+            for (size_t i = 0; i < 4; i++)
+            {
+                const CddlibVector& vertex = aCell.mCell.mVertices[aGenerator() % aCell.mCell.mVertices.size()];
+                for (size_t k = 0; k < 6; k++)
+                {
+                    middle[k] += vertex[k].get_d();
+                }
+            }
+            std::array<double, 6> form;
+            double value = 0.0, norm = 0.0;
+            for (size_t k = 0; k < 6; k++)
+            {
+                form[k] = uniform(aGenerator);
+                value += form[k] * middle[k];
+                norm += middle[k] * middle[k];
+            }
+            for (size_t k = 0; k < 6; k++)
+            {
+                step.mLine[(k + 3) % 6] = shorten(form[k] - value / norm * middle[k], 1024);
+            }
+        }
+        step.mIsLeft = aGenerator() % 2 == 0;
+        return step;
+    }
+
+    /** @brief An edge of small integer coordinates, between sources in the planes x = 0 and x = 8, chosen to meet what is there: a
+    vertex of an edge already cut with, one of a source, the plane of an edge, a line of the initial cell, or an edge again.*/
+    class DegenerateSteps
+    {
+    public:
+        explicit DegenerateSteps(const SplitScene& aScene) : mScene(aScene) {}
+
+        SplitStep draw(std::mt19937& aGenerator)
+        {
+            typedef std::array<double, 3> Point;
+            auto pick = [&](const std::vector<Point>& somePoints) { return somePoints[aGenerator() % somePoints.size()]; };
+            auto drawPoint = [&]()
+            {
+                return Point{ double(2 + 2 * int(aGenerator() % 3)), double(int(aGenerator() % 5) - 2), double(int(aGenerator() % 5) - 2) };
+            };
+            auto translate = [](const Point& a, const Point& from, const Point& to) { return Point{ a[0] + to[0] - from[0], a[1] + to[1] - from[1], a[2] + to[2] - from[2] }; };
+            while (true)
+            {
+                const CddlibPolygon& polygon = aGenerator() % 2 == 0 ? mScene.mSource : mScene.mReceiver;
+                Point a = drawPoint();
+                Point b = drawPoint();
+                switch (aGenerator() % 9)
+                {
+                case 0:
+                case 1:
+                case 2:
+                    a = mPoints.empty() ? a : pick(mPoints); // two edges with one vertex: they are in one plane
+                    break;
+                case 3:
+                    if (!mPoints.empty())
+                    {
+                        const size_t edge = 2 * (aGenerator() % (mPoints.size() / 2)); // parallel to one of them
+                        b = translate(a, mPoints[edge], mPoints[edge + 1]);
+                    }
+                    break;
+                case 4:
+                    a = pick(polygon);
+                    break;
+                case 5:
+                    b = translate(a, polygon[0], polygon[aGenerator() % polygon.size()]);
+                    break;
+                case 6:
+                    a = polygon[0];
+                    b = polygon[aGenerator() % polygon.size()];
+                    break;
+                case 7:
+                    a = pick(mScene.mSource);
+                    b = pick(mScene.mReceiver);
+                    break;
+                default:
+                    break;
+                }
+                if (a == b)
+                {
+                    continue;
+                }
+                SplitStep step;
+                step.mLine = getLineThrough(a, b);
+                step.mIsLeft = aGenerator() % 2 == 0;
+                for (size_t i = 0; i < mSteps.size() && step.mRepeated == size_t(-1); i++)
+                {
+                    // the library has one hyperplane for one line, whatever its orientation
+                    if (areProportional(mSteps[i].mLine, step.mLine))
+                    {
+                        step.mLine = mSteps[i].mLine;
+                        step.mRepeated = i;
+                    }
+                }
+                mPoints.push_back(a);
+                mPoints.push_back(b);
+                mSteps.push_back(step);
+                return step;
+            }
+        }
+
+    private:
+        static bool areProportional(const std::array<double, 6>& a, const std::array<double, 6>& b)
+        {
+            for (size_t i = 0; i < 6; i++)
+            {
+                for (size_t j = i + 1; j < 6; j++)
+                {
+                    if (a[i] * b[j] != a[j] * b[i])
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        const SplitScene& mScene;
+        std::vector<std::array<double, 3>> mPoints;
+        std::vector<SplitStep> mSteps;
+    };
+
+    /** @brief What a path met: nothing, or its first difference*/
+    struct SplitOutcome
+    {
+        SplitDifference mDifference;
+        size_t mDepth = 0;
+        std::string mError;
+    };
+
+    /** @brief Follow a path of splits, until the first difference. The steps of aPath are drawn as they are needed.*/
+    template<class S>
+    SplitOutcome followSplitPath(const SplitScene& aScene, const SplitRun& aRun, ReferencePath& aPath, SplitCounts& someCounts)
+    {
+        const size_t cDepth = 8;
+        SplitOutcome outcome;
+        SplitComparison<S> comparison(aScene, aRun, aPath);
+        outcome.mError = comparison.getError();
+        if (!outcome.mError.empty())
+        {
+            return outcome;
+        }
+        someCounts.mScenes++;
+        someCounts.mCells++;
+        outcome.mDifference = comparison.compareInitial();
+        std::mt19937 generator(aScene.mSeed);
+        DegenerateSteps degenerate(aScene);
+        for (size_t depth = 0; depth < cDepth && outcome.mDifference.isEmpty(); depth++)
+        {
+            // drawn again when the step is known: the generator goes on as in the first run
+            const SplitStep step = aScene.mIsGeneral ? drawGeneralStep(comparison.getReference(), aScene.mReceiver[0][0], generator) : degenerate.draw(generator);
+            if (aPath.mSteps.size() == depth)
+            {
+                aPath.mSteps.push_back(step);
+            }
+            outcome.mDifference = comparison.split(aPath.mSteps[depth], depth, someCounts);
+            outcome.mDepth = depth + 1;
+            outcome.mError = comparison.getError();
+            if (!outcome.mError.empty())
+            {
+                return outcome;
+            }
+        }
+        return outcome;
+    }
+
+    void printSplitOutcome(const SplitScene& aScene, const SplitRun& aRun, const SplitOutcome& anOutcome, const std::vector<SplitStep>& someSteps)
+    {
+        std::cout << "    " << aRun.mName << ", " << aScene.mName << ", after " << anOutcome.mDepth << " splits: " << anOutcome.mDifference.toString() << std::endl;
+        auto printPolygon = [](const char* aName, const CddlibPolygon& aPolygon)
+        {
+            std::cout << "      " << aName << ":";
+            for (const std::array<double, 3>& v : aPolygon)
+            {
+                std::cout << " (" << v[0] << ", " << v[1] << ", " << v[2] << ")";
+            }
+            std::cout << std::endl;
+        };
+        const std::streamsize precision = std::cout.precision(17);
+        printPolygon("source", aScene.mSource);
+        printPolygon("receiver", aScene.mReceiver);
+        for (size_t i = 0; i < anOutcome.mDepth; i++)
+        {
+            std::cout << "      hyperplane";
+            for (double c : someSteps[i].mLine)
+            {
+                std::cout << " " << c;
+            }
+            std::cout << (someSteps[i].mRepeated != size_t(-1) ? " (again)" : "") << (someSteps[i].mIsLeft ? ", then the negative side" : ", then the positive side") << std::endl;
+        }
+        std::cout.precision(precision);
+    }
+
+    /** @brief Follow the path of every scene. Any difference is an error, but on a degenerate scene in double, where it is reported: the
+    tolerance may be at work. With the perturbation, a difference has to be there with a second epsilon too, or the scene is undecided.*/
+    template<class S>
+    bool checkSplitsWithCddlib(const std::vector<SplitScene>& someScenes, std::vector<ReferencePath>& somePaths, const SplitRun& aRun)
+    {
+        SplitCounts counts;
+        const auto start = std::chrono::steady_clock::now();
+        // the shortest path with a difference, for the errors and for the others
+        struct Shortest { const SplitScene* mScene = nullptr; SplitOutcome mOutcome; std::vector<SplitStep> mSteps; };
+        Shortest shortest[2];
+        for (size_t i = 0; i < someScenes.size(); i++)
+        {
+            const SplitScene& scene = someScenes[i];
+            if (aRun.mPerturbationBits != 0 && scene.mIsGeneral)
+            {
+                continue; // no tie to break
+            }
+            ReferencePath perturbed;
+            ReferencePath& path = aRun.mPerturbationBits == 0 ? somePaths[i] : perturbed;
+            SplitOutcome outcome = followSplitPath<S>(scene, aRun, path, counts);
+            bool isUndecided = false;
+            if (aRun.mPerturbationBits != 0 && outcome.mError.empty() && !outcome.mDifference.isEmpty())
+            {
+                SplitRun second = aRun;
+                second.mPerturbationBits *= 2;
+                SplitCounts ignored;
+                // the same steps, whatever the cells they are drawn on
+                ReferencePath again;
+                again.mSteps = path.mSteps;
+                const SplitOutcome other = followSplitPath<S>(scene, second, again, ignored);
+                isUndecided = other.mDifference.isEmpty() || other.mDepth != outcome.mDepth;
+            }
+            if (!outcome.mError.empty())
+            {
+                std::cout << "Error: " << aRun.mName << ", " << scene.mName << ": " << outcome.mError << std::endl;
+                return false;
+            }
+            if (outcome.mDifference.isEmpty())
+            {
+                continue;
+            }
+            const bool isError = !isUndecided && (MathIsExact<S>::value || scene.mIsGeneral);
+            (isUndecided ? counts.mUndecided : (isError ? counts.mErrors : counts.mReported))++;
+            Shortest& candidate = shortest[isError ? 0 : 1];
+            if (candidate.mScene == nullptr || outcome.mDepth < candidate.mOutcome.mDepth)
+            {
+                candidate.mScene = &scene;
+                candidate.mOutcome = outcome;
+                candidate.mSteps = path.mSteps;
+            }
+        }
+        for (size_t i = 0; i < 2; i++)
+        {
+            if (shortest[i].mScene != nullptr)
+            {
+                std::cout << (i == 0 ? "Error, the shortest path:" : "Reported, the shortest path:") << std::endl;
+                printSplitOutcome(*shortest[i].mScene, aRun, shortest[i].mOutcome, shortest[i].mSteps);
+            }
+        }
+        std::cout << "splits against cddlib, " << aRun.mName << ": " << counts.mScenes << " paths, " << counts.mCells << " cells, " << counts.mCuts << " cuts, " << counts.mWhole << " cells left whole, "
+                  << counts.mVertices << " vertices, " << counts.mEdges << " edges, " << counts.mRedundant << " incidences not described on hyperplanes that are no facet, largest distance "
+                  << counts.mLargestDistance << ", " << counts.mErrors << " errors, " << counts.mReported << " reported, " << counts.mUndecided << " undecided, "
+                  << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s" << std::endl;
+        return counts.mErrors == 0;
+    }
+
+    /** @brief The cells of cddlib on known answers, and each fault put in a right split is found*/
+    bool checkSplitComparison()
+    {
+        // the cube of dimension 5, then cut by a hyperplane through its center: one of its facets bounds nothing any more
+        CddlibHalfSpaces cube;
+        cube.mChart.mAxis = { 1, 0, 0 };
+        for (size_t k = 1; k < 6; k++)
+        {
+            for (int side : { -1, 1 })
+            {
+                CddlibVector form = { 1, 0, 0, 0, 0, 0 };
+                form[k] = side;
+                cube.mHalfSpaces.push_back(form);
+            }
+        }
+        CddlibCell cell;
+        std::string error;
+        LATTICE_CHECK(computeCddlibCell(cube, cell, error) && cell.mVertices.size() == 32 && cell.mEdges.size() == 80);
+        cube.mHalfSpaces.push_back({ 0, 1, 0, 0, 0, 0 });
+        LATTICE_CHECK(computeCddlibCell(cube, cell, error) && cell.mVertices.size() == 32 && cell.mEdges.size() == 80);
+        cube.mHalfSpaces.push_back({ -2, 1, 0, 0, 0, 0 });
+        LATTICE_CHECK(!computeCddlibCell(cube, cell, error));
+
+        // half-spaces, then vertices: back to the lines, and to the edges of their hull
+        const SplitScene triangles = { "two triangles", { { -1, -1, -1 }, { -1, -1, 1 }, { -1, 1, 0.5 } }, { { 1, -1, -0.25 }, { 1, 1, -1 }, { 1.25, 0.75, 1 } }, true, 1 };
+        SplitScene segments = triangles;
+        segments.mSource.resize(2);
+        segments.mReceiver.resize(2);
+        SplitScene point = triangles;
+        point.mSource.resize(1);
+        struct Known { const SplitScene* mScene; size_t mVertices, mEdges; };
+        for (const Known& known : { Known{ &triangles, 9, 36 }, Known{ &segments, 4, 6 }, Known{ &point, 3, 3 } })
+        {
+            CddlibHalfSpaces halfSpaces;
+            LATTICE_CHECK(computeCddlibHalfSpaces(known.mScene->mSource, known.mScene->mReceiver, halfSpaces, error));
+            LATTICE_CHECK(computeCddlibCell(halfSpaces, cell, error) && cell.mVertices.size() == known.mVertices && cell.mEdges.size() == known.mEdges);
+        }
+
+        const SplitRun run = { "GMP_RATIONAL", NO_NORMALIZATION };
+        SplitStep step;
+        step.mLine = getLineThrough({ 0, -1, 0.125 }, { 0.25, 1, 0 });
+        SplitCounts counts;
+        ReferencePath path;
+        SplitComparison<MathGmpRational> right(triangles, run, path);
+        LATTICE_CHECK(right.getError().empty() && right.compareInitial().isEmpty());
+        LATTICE_CHECK(right.split(step, 0, counts).isEmpty() && counts.mCuts == 1);
+
+        // the two sides exchanged
+        LATTICE_CHECK(compareSplitCell(right.getPolyhedron(), *right.getChild(0), path.mSplits[0].mChildren[1], right.getForms(), 0).mMissingVertices > 0);
+
+        // a hyperplane described on a vertex of the child that is not on it, then one taken from it
+        PluckerPolyhedron<MathPlucker6<MathGmpRational>>& polyhedron = right.getPolyhedron();
+        const size_t vertex = *std::min_element(right.getChild(0)->getVertices().begin(), right.getChild(0)->getVertices().end());
+        const std::vector<size_t> description = polyhedron.getFacetsDescription(vertex);
+        size_t foreign = 0;
+        while (MathCombinatorial::hasFacet(description, foreign))
+        {
+            foreign++;
+        }
+        polyhedron.addToFacetsDescription(vertex, foreign);
+        LATTICE_CHECK(compareSplitCell(polyhedron, *right.getChild(0), path.mSplits[0].mChildren[0], right.getForms(), 0).mWrongIncidences == 1);
+        polyhedron.getFacetsDescription(vertex) = std::vector<size_t>(description.begin(), description.end() - 1);
+        const SplitDifference taken = compareSplitCell(polyhedron, *right.getChild(0), path.mSplits[0].mChildren[0], right.getForms(), 0);
+        LATTICE_CHECK(taken.mWrongIncidences == 0 && taken.mMissingIncidences + taken.mRedundantIncidences == 1);
+
+        // each edge of the parent removed in turn, before the split
+        const size_t edgeCount = SplitComparison<MathGmpRational>(triangles, run, path).getPolytope()->getEdgeCount();
+        for (size_t removed = 0; removed < edgeCount; removed++)
+        {
+            SplitComparison<MathGmpRational> faulty(triangles, run, path);
+            PluckerPolytope<MathPlucker6<MathGmpRational>>* parent = new PluckerPolytope<MathPlucker6<MathGmpRational>>();
+            size_t number = 0;
+            for (const LinePair& edge : faulty.getPolytope()->getEdges())
+            {
+                if (number++ != removed)
+                {
+                    parent->addEdge(edge.first, edge.second, &faulty.getPolyhedron());
+                }
+            }
+            faulty.setPolytope(parent);
+            const SplitDifference difference = faulty.split(step, 0, counts);
+            LATTICE_CHECK(difference.mMissingEdges > 0 || difference.mMissingVertices > 0);
+        }
+        return true;
+    }
+
+    std::vector<SplitScene> getSplitScenes()
+    {
+        std::vector<SplitScene> scenes;
+        std::mt19937 generator(31);
+        std::uniform_int_distribution<int> slope(-1, 1);
+        struct Size { size_t mFirst, mSecond, mCount; };
+        for (const Size& size : { Size{ 1, 3, 10 }, Size{ 2, 3, 10 }, Size{ 3, 3, 20 }, Size{ 3, 4, 15 }, Size{ 4, 4, 10 } })
+        {
+            for (size_t i = 0; i < size.mCount; i++)
+            {
+                auto draw = [&](size_t aCount, int aDistance)
+                {
+                    CddlibPolygon polygon = placePolygon(drawConvexPolygon(aCount, 64, generator), aDistance, slope(generator), slope(generator));
+                    for (std::array<double, 3>& v : polygon)
+                    {
+                        v = { v[0] / 32, v[1] / 32, v[2] / 32 }; // up to 2: exact
+                    }
+                    return polygon;
+                };
+                const std::string name = "random " + std::to_string(size.mFirst) + " x " + std::to_string(size.mSecond) + " #" + std::to_string(i);
+                const CddlibPolygon source = draw(size.mFirst, 0);
+                scenes.push_back(SplitScene{ name, source, draw(size.mSecond, 256), true, unsigned(generator()) });
+            }
+        }
+
+        const std::vector<std::array<int, 2>> square = { { -2, -2 }, { 2, -2 }, { 2, 2 }, { -2, 2 } };
+        const std::vector<std::array<int, 2>> small = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
+        const std::vector<std::array<int, 2>> diamond = { { -2, 0 }, { 0, -2 }, { 2, 0 }, { 0, 2 } };
+        const std::vector<std::array<int, 2>> triangle = { { -2, -2 }, { 2, -2 }, { 0, 2 } };
+        const std::vector<std::array<int, 2>> segment = { { 0, -1 }, { 0, 1 } };
+        const std::vector<std::array<int, 2>> origin = { { 0, 0 } };
+        struct Pair { const char* mName; const std::vector<std::array<int, 2>>* mSource; const std::vector<std::array<int, 2>>* mReceiver; size_t mCount; };
+        for (const Pair& pair : { Pair{ "a point and a square", &origin, &square, 10 }, Pair{ "a segment and a square", &segment, &square, 10 }, Pair{ "two triangles", &triangle, &triangle, 20 },
+                                  Pair{ "a triangle and a diamond", &triangle, &diamond, 20 }, Pair{ "homothetic squares", &small, &square, 20 }, Pair{ "the same square twice", &square, &square, 20 } })
+        {
+            for (size_t i = 0; i < pair.mCount; i++)
+            {
+                scenes.push_back(SplitScene{ std::string("degenerate, ") + pair.mName + " #" + std::to_string(i), placePolygon(*pair.mSource, 0, 0, 0), placePolygon(*pair.mReceiver, 8, 0, 0), false, unsigned(generator()) });
+            }
+        }
+        return scenes;
+    }
+}
+
+bool SolverSplitCddlibTest(std::string&)
+{
+    LATTICE_CHECK(checkSplitComparison());
+    const std::vector<SplitScene> scenes = getSplitScenes();
+    std::vector<ReferencePath> paths(scenes.size());
+    bool ok = checkSplitsWithCddlib<MathGmpRational>(scenes, paths, { "GMP_RATIONAL", NO_NORMALIZATION });
+    ok = checkSplitsWithCddlib<MathGmpRational>(scenes, paths, { "GMP_RATIONAL in the chart, perturbed", CHART_NORMALIZATION, 60 }) && ok;
+    ok = checkSplitsWithCddlib<double>(scenes, paths, { "DOUBLE", NO_NORMALIZATION }) && ok;
+    ok = checkSplitsWithCddlib<double>(scenes, paths, { "DOUBLE on the hypersphere", HYPERSPHERE_NORMALIZATION }) && ok;
+    ok = checkSplitsWithCddlib<double>(scenes, paths, { "DOUBLE in the chart", CHART_NORMALIZATION }) && ok;
+    return ok;
+}
 #else
 bool SolverHullCddlibTest(std::string&)
 {
     std::cout << "SolverHullCddlibTest skipped: built without cddlib (cmake -DUSE_CDDLIB=ON)" << std::endl;
+    return true;
+}
+
+bool SolverSplitCddlibTest(std::string&)
+{
+    std::cout << "SolverSplitCddlibTest skipped: built without cddlib (cmake -DUSE_CDDLIB=ON)" << std::endl;
     return true;
 }
 #endif

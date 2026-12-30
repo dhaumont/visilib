@@ -103,6 +103,7 @@ const TestDefinition cTests[] =
     { "SolverClipOccludersTest", &SolverClipOccludersTest },
     { "SolverLatticeCheckTest", &SolverLatticeCheckTest },
     { "SolverHullCddlibTest", &SolverHullCddlibTest },
+    { "SolverSplitCddlibTest", &SolverSplitCddlibTest },
     { "SolverCellFamiliesTest", &SolverCellFamiliesTest },
     { "SolverEdgeCases", &SolverEdgeCases },
     { "DegenerateSceneGeometryTest", &DegenerateSceneGeometryTest },
