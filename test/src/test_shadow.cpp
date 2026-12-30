@@ -967,12 +967,14 @@ namespace
     /* MODEL_GLASSES on its table, lit from above, the table taken first by the ordering: the glasses are hidden behind
     it, and none of their edges meets a line of the cells left around the table. Their hyperplanes cut those cells all
     the same; the rejection test of Charneau et al. (Fig. 3) keeps them whole. With and without it, both solvers must
-    give the same answer and the same arcs, and the test must spare splits. */
+    give the same answer and the same arcs, and the test must spare splits. The number of arcs is checked as well: edges
+    missing from the initial cell lose the same arcs in both runs (12 were left of 32), and comparing them shows nothing. */
     bool checkUselessEdgeRejection(std::string& message)
     {
         const std::string path = DemoHelper::testCaseFolder()
             + "/shadow__model_glasses__oc0_785398__1_5708_0_1__l4_0_01__st0_0_1__rc4_0_549_0__oh0_07__enl1__ord3.json";
         const double budget = 120.0;
+        const size_t expectedArcs = 32;
         bool ok = true;
         struct Run
         {
@@ -1006,6 +1008,14 @@ namespace
             {
                 std::cout << " FAILED" << std::endl;
                 message += std::string("useless edge rejection: ") + run.name + " over budget with the rejection\n";
+                ok = false;
+                continue;
+            }
+            if (with.arcs.size() != expectedArcs)
+            {
+                std::cout << " FAILED (" << expectedArcs << " arcs expected)" << std::endl;
+                message += std::string("useless edge rejection: ") + run.name + " finds " + std::to_string(with.arcs.size()) + " arcs instead of "
+                         + std::to_string(expectedArcs) + "\n";
                 ok = false;
                 continue;
             }
