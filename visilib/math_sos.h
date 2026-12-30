@@ -370,57 +370,37 @@ namespace visilib
         }
     };
 
-    /** @brief A Plucker point of the symbolically perturbed scene: a polynomial of the infinitesimal epsilon,
-
-        v(epsilon) = c[0] + c[1] epsilon + c[2] epsilon^2 + ...
-
-    c[0] is the point the polyhedron stores; the higher terms say where the perturbation took it. A point of the input
-    (a vertex built from the source and the receiver) has no higher term. The leading term c[0] is never zero: a
-    polynomial whose first terms vanish is divided by the power of epsilon they make, a positive factor, which a
-    projective point does not see.*/
-    template<class P>
-    struct MathSymbolicPoint
-    {
-        std::vector<P> c;
-
-        MathSymbolicPoint() {}
-        explicit MathSymbolicPoint(const P& aLeading) : c(1, aLeading) {}
-
-        const P& leading() const { return c[0]; }
-        size_t size() const { return c.size(); }
-
-        /** @brief Multiply every coefficient by a positive factor: the same projective point*/
-        template<class S>
-        void scale(const S& aFactor)
-        {
-            for (P& p : c)
-            {
-                p *= aFactor;
-            }
-        }
-    };
-
     /** @brief Simulation of Simplicity for the Plucker CSG (Edelsbrunner and Mucke), in an exact arithmetic.
 
     The silhouette hyperplanes are perturbed: the hyperplane of index i becomes h_i + epsilon u_i, u_i a small integer
-    vector derived from i, different from one hyperplane to the next. The vertices the splits build from them carry the
-    perturbation as the higher terms of their symbolic point. Every decision is then the sign of a polynomial of
-    epsilon, read from its first coefficient that does not vanish: the decisions are the ones of a single scene in
+    vector derived from i, different from one hyperplane to the next. The vertices the splits build from them are then
+    series of epsilon, v(epsilon) = v_0 + v_1 epsilon + v_2 epsilon^2 + ...: v_0 is the point the polyhedron stores, and the
+    higher terms are computed when a tie asks for them (see PluckerPolyhedron::getSymbolicTerm). Every decision is the
+    sign of a series, read from its first coefficient that does not vanish: the decisions are the ones of a single scene in
     general position, epsilon being as small as needed, and the CSG only meets the generic case.
 
-    A polynomial that vanishes to every order kept is not an accident the perturbation can break: the vertex lies on
+    A series that vanishes to the order below is not an accident the perturbation can break: it is zero, and the vertex lies on
     the hyperplane (or on the quadric) by construction, as every combination of two lines through one vertex of the
     light is again such a line. It is answered as an incidence, as the facet descriptions answer the recorded ones.*/
     template<class P, class S>
     class MathSoS
     {
     public:
-        /** @brief The number of terms of epsilon kept beyond the leading one.
+        /** @brief The order a series that is not zero has a term at, at the latest, for the product of a hyperplane and a vertex.
 
-        Each term kept multiplies the cost of the crossings (a product of polynomials). On the test scenes every tie was
-        broken at order 1, and none deeper; the second order is kept as a margin for the nested degeneracies, a tie on
-        a point built from a broken tie. A polynomial that vanishes to that order is answered as an incidence.*/
-        static constexpr size_t cOrder = 2;
+        A vertex of the chart is the solution of a linear system of five perturbed hyperplanes, so a quotient of polynomials of
+        epsilon of degree 5. Its product with a sixth hyperplane has a determinant of degree 6 as numerator, which is zero when its
+        terms up to epsilon^6 are, and the denominator only lowers the order.*/
+        static constexpr size_t cOrder = 6;
+
+        /** @brief The same for the difference of two vertices: a numerator of degree 10*/
+        static constexpr size_t cPointOrder = 10;
+
+        /** @brief The last order the quadric is read to at a vertex. A proof would take 10, but one vertex in 15 is a real line by
+        construction, on which every term is computed: a query then takes several times longer. Of a million vertices of the test
+        scenes, order 1 decided 11%, order 2 100 vertices, orders 3 to 5 none. A vertex left undecided is taken for a real line: the cell
+        is kept, and no line is lost.*/
+        static constexpr size_t cQuadricOrder = 2;
 
         static bool isZero(const P& p)
         {
@@ -450,164 +430,6 @@ namespace visilib
             return P(S(c[0]), S(c[1]), S(c[2]), S(c[3]), S(c[4]), S(c[5]));
         }
 
-        /** @brief The sign of the Klein product of the perturbed hyperplane h + epsilon u with the symbolic point v.
-
-        The coefficient of epsilon^k is h . v_k + u . v_(k-1). anOrder returns the k that decided, or cOrder + 1 when
-        every coefficient vanished: the return value is then 0, an incidence by construction.
-        @param aPerturbation: u, null for a hyperplane that is not perturbed*/
-        static int sign(const P& aPlane, const P* aPerturbation, const MathSymbolicPoint<P>& aPoint, size_t& anOrder)
-        {
-            for (size_t k = 0; k <= cOrder; k++)
-            {
-                S value(0);
-                if (k < aPoint.size())
-                {
-                    value = aPlane.dot(aPoint.c[k]);
-                }
-                if (aPerturbation != nullptr && k >= 1 && k - 1 < aPoint.size())
-                {
-                    value = value + aPerturbation->dot(aPoint.c[k - 1]);
-                }
-                const int s = getExactSign(value);
-                if (s != 0)
-                {
-                    anOrder = k;
-                    return s;
-                }
-            }
-            anOrder = cOrder + 1;
-            return 0;
-        }
-
-        /** @brief The sign of the Plucker quadric at the symbolic point: the coefficient of epsilon^k of v . v is the sum
-        of the v_a . v_b with a + b = k. 0 when every coefficient vanishes: the point is a real line by construction.*/
-        static int quadricSign(const MathSymbolicPoint<P>& aPoint, size_t& anOrder)
-        {
-            for (size_t k = 0; k <= cOrder; k++)
-            {
-                S value(0);
-                for (size_t a = 0; a <= k && a < aPoint.size(); a++)
-                {
-                    const size_t b = k - a;
-                    if (b < aPoint.size())
-                    {
-                        value = value + aPoint.c[a].dot(aPoint.c[b]);
-                    }
-                }
-                const int s = getExactSign(value);
-                if (s != 0)
-                {
-                    anOrder = k;
-                    return s;
-                }
-            }
-            anOrder = cOrder + 1;
-            return 0;
-        }
-
-        /** @brief The point where the edge from aNegative to aPositive crosses the perturbed hyperplane h + epsilon u.
-
-        With s_n and s_p the polynomials of the hyperplane at the two ends (negative and positive), the point is
-        s_p v_n - s_n v_p: both weights are positive, the point is on the segment between the ends, and it is division
-        free. The product of polynomials is truncated at cOrder, and the leading zero coefficients, which a crossing at
-        an end whose value vanished at order 0 leaves, are shifted out.*/
-        static MathSymbolicPoint<P> crossing(const P& aPlane, const P* aPerturbation, const MathSymbolicPoint<P>& aNegative, const MathSymbolicPoint<P>& aPositive)
-        {
-            return crossing(values(aPlane, aPerturbation, aNegative), values(aPlane, aPerturbation, aPositive), aNegative, aPositive);
-        }
-
-        /** @brief The same, sn and sp given (see values): a vertex ends many edges, and a split reads its values once.*/
-        static MathSymbolicPoint<P> crossing(const std::vector<S>& sn, const std::vector<S>& sp, const MathSymbolicPoint<P>& aNegative, const MathSymbolicPoint<P>& aPositive)
-        {
-            MathSymbolicPoint<P> result;
-            for (size_t k = 0; k <= cOrder; k++)
-            {
-                P term = P::Zero();
-                bool any = false;
-                for (size_t a = 0; a <= k; a++)
-                {
-                    const size_t b = k - a;
-                    if (b < aNegative.size() && getExactSign(sp[a]) != 0)
-                    {
-                        term += aNegative.c[b] * sp[a];
-                        any = true;
-                    }
-                    if (b < aPositive.size() && getExactSign(sn[a]) != 0)
-                    {
-                        term -= aPositive.c[b] * sn[a];
-                        any = true;
-                    }
-                }
-                result.c.push_back(any ? term : P::Zero());
-            }
-
-            /* Bring the point back to the scale of its ends: divided by the series s_p - s_n. Its first term is positive, the
-            ends being on opposite sides, and the terms before it are zero in both: the same projective point, whose leading
-            term is the convex combination the interpolation of the rounded arithmetics gives, exactly. When the ends are in
-            the chart, so is the point, in every term of epsilon: this form is the only one, and its length does not depend
-            on the splits that led to it. Without it, the coordinates multiply at each split, and the parts of the solver
-            that read the points in double (the representative line, the rays) lose them. */
-            size_t shift = 0;
-            while (shift <= cOrder && getExactSign(sp[shift] - sn[shift]) == 0)
-            {
-                shift++;
-            }
-            if (shift <= cOrder)
-            {
-                const S factor = S(1) / S(sp[shift] - sn[shift]);
-                std::vector<P> quotient;
-                for (size_t k = 0; k + shift <= cOrder; k++)
-                {
-                    P term = result.c[k + shift];
-                    for (size_t a = 1; a <= k; a++)
-                    {
-                        const S weight = sp[a + shift] - sn[a + shift];
-                        if (getExactSign(weight) != 0)
-                        {
-                            term -= quotient[k - a] * weight;
-                        }
-                    }
-                    quotient.push_back(term * factor);
-                }
-                result.c = quotient;
-            }
-
-            // the leading zeros: divide by the power of epsilon they make
-            size_t first = 0;
-            while (first < result.c.size() && isZero(result.c[first]))
-            {
-                first++;
-            }
-            if (first == result.c.size())
-            {
-                // the two ends are the same symbolic point: no crossing to build, keep the negative end
-                return aNegative;
-            }
-            result.c.erase(result.c.begin(), result.c.begin() + first);
-            // drop the trailing zeros, so that the points of the input stay with their single term
-            while (result.c.size() > 1 && isZero(result.c.back()))
-            {
-                result.c.pop_back();
-            }
-            return result;
-        }
-
-        /** @brief Whether two symbolic points are the same, coefficient by coefficient*/
-        static bool areEqual(const MathSymbolicPoint<P>& a, const MathSymbolicPoint<P>& b)
-        {
-            const size_t n = std::max(a.size(), b.size());
-            for (size_t k = 0; k < n; k++)
-            {
-                const P pa = k < a.size() ? a.c[k] : P::Zero();
-                const P pb = k < b.size() ? b.c[k] : P::Zero();
-                if (!isZero(pa - pb))
-                {
-                    return false;
-                }
-            }
-            return true;
-        }
-
         /** @brief Whether the edge between two points of the polyhedron holds a real line, decided exactly (see
         exactEdgeCrossesQuadric). anEnd1 and anEnd2 are the positions of the ends relative to the quadric, as the polyhedron
         recorded them (an end on the quadric is a real line: the edge holds one).*/
@@ -615,24 +437,6 @@ namespace visilib
                                        const MathPlucker6d* anApproximation1 = nullptr, const MathPlucker6d* anApproximation2 = nullptr)
         {
             return exactEdgeCrossesQuadric<P, S>(v1, v2, anEnd1, anEnd2, isTangent, anApproximation1, anApproximation2);
-        }
-
-        /** @brief The coefficients of h(epsilon) . v(epsilon), up to cOrder*/
-        static std::vector<S> values(const P& aPlane, const P* aPerturbation, const MathSymbolicPoint<P>& aPoint)
-        {
-            std::vector<S> result(cOrder + 1, S(0));
-            for (size_t k = 0; k <= cOrder; k++)
-            {
-                if (k < aPoint.size())
-                {
-                    result[k] = aPlane.dot(aPoint.c[k]);
-                }
-                if (aPerturbation != nullptr && k >= 1 && k - 1 < aPoint.size())
-                {
-                    result[k] = result[k] + aPerturbation->dot(aPoint.c[k - 1]);
-                }
-            }
-            return result;
         }
     };
 }

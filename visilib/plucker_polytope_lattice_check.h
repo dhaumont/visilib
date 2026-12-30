@@ -351,13 +351,8 @@ namespace visilib
                         }
                     }
                     size_t order = 0;
-                    sign = MathSoS<P, S>::sign(aPolyhedron->get(aPlane), aPolyhedron->getPerturbation(aPlane), aPolyhedron->getSymbolicPoint(aVertex), order);
-                    /* The last order kept is not reliable at a vertex whose first terms vanished: MathSoS::crossing
-                    divided them out, and the last terms are then missing. A recorded incidence holds by construction. */
-                    if (sign != 0 && order == MathSoS<P, S>::cOrder && MathCombinatorial::hasFacet(aPolyhedron->getFacetsDescription(aVertex), aPlane))
-                    {
-                        return ON_BOUNDARY;
-                    }
+                    S value(0);
+                    sign = aPolyhedron->template getSymbolicSign<S>(aPolyhedron->get(aPlane), aPolyhedron->getPerturbation(aPlane), aVertex, order, value);
                     return toPosition(sign);
                 }
             }

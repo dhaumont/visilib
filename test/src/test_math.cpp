@@ -1536,19 +1536,29 @@ bool MathSimulationOfSimplicityTest(std::string&)
 	const L u = SoS::perturbationOf(42);
 	SOS_CHECK(getExactSign(plane.dot(vertexLine)) == 0);
 
+	PluckerPolyhedron<L> points;
+	points.setSymbolic(true);
+	const size_t planeIndex = points.add(plane, ON_BOUNDARY, false, tolerance);
+	points.setPerturbation(planeIndex, u);
+	const size_t vertexIndex = points.add(vertexLine, ON_BOUNDARY, false, tolerance);
+	Q value(0);
+
 	{//an accidental zero is broken at order 1, the same way every time; a structural one is a residual
 		size_t order = 0;
-		const int s1 = SoS::sign(plane, &u, MathSymbolicPoint<L>(vertexLine), order);
+		const int s1 = points.getSymbolicSign<Q>(plane, &u, vertexIndex, order, value);
 		SOS_CHECK(s1 != 0 && order == 1);
-		const int s2 = SoS::sign(plane, &u, MathSymbolicPoint<L>(vertexLine), order);
+		order = 0;
+		const int s2 = points.getSymbolicSign<Q>(plane, &u, vertexIndex, order, value);
 		SOS_CHECK(s2 == s1);
 		// the same plane unperturbed: nothing breaks the tie
-		SOS_CHECK(SoS::sign(plane, nullptr, MathSymbolicPoint<L>(vertexLine), order) == 0 && order == SoS::cOrder + 1);
+		order = 0;
+		SOS_CHECK(points.getSymbolicSign<Q>(plane, nullptr, vertexIndex, order, value) == 0 && order == SoS::cOrder + 1);
 	}
 
 	{//a crossing at an end whose value vanishes at order 0: the leading term is that end, the point another one
-		size_t order = 0;
-		const int sEnd = SoS::sign(plane, &u, MathSymbolicPoint<L>(vertexLine), order);
+		size_t endOrder = 0;
+		Q endValue(0);
+		const int sEnd = points.getSymbolicSign<Q>(plane, &u, vertexIndex, endOrder, endValue);
 		// the other end: a line strictly on the other side of the plane, at order 0
 		const L candidates[4] = { L(point(-1.0, 0.75, -0.5), point(1.0, 0.5, 0.5)), L(point(1.0, 0.5, 0.5), point(-1.0, 0.75, -0.5)),
 		                          L(point(-1.0, -0.75, 0.5), point(1.0, 0.25, -0.5)), L(point(1.0, 0.25, -0.5), point(-1.0, -0.75, 0.5)) };
@@ -1561,28 +1571,30 @@ bool MathSimulationOfSimplicityTest(std::string&)
 				break;
 			}
 		}
-		const int sOther = SoS::sign(plane, &u, MathSymbolicPoint<L>(other), order);
+		const size_t otherIndex = points.add(other, ON_BOUNDARY, false, tolerance);
+		size_t otherOrder = 0;
+		Q otherValue(0);
+		const int sOther = points.getSymbolicSign<Q>(plane, &u, otherIndex, otherOrder, otherValue);
 		SOS_CHECK(sEnd != 0 && sOther != 0);
 		SOS_CHECK(sEnd != sOther); // the edge crosses the perturbed plane: the case under test
 		{
-			const MathSymbolicPoint<L> negative(sEnd < 0 ? vertexLine : other);
-			const MathSymbolicPoint<L> positive(sEnd < 0 ? other : vertexLine);
-			const MathSymbolicPoint<L> crossing = SoS::crossing(plane, &u, negative, positive);
+			const size_t crossing = sEnd < 0 ? points.addSymbolicCrossing<Q>(planeIndex, vertexIndex, otherIndex, endOrder, endValue, otherOrder, otherValue, tolerance)
+			                                 : points.addSymbolicCrossing<Q>(planeIndex, otherIndex, vertexIndex, otherOrder, otherValue, endOrder, endValue, tolerance);
 			// the leading term is a positive multiple of the end on the plane
-			SOS_CHECK(MathPredicates::getProportionality(crossing.leading(), vertexLine, Q(0)) == 1);
-			SOS_CHECK(!SoS::areEqual(crossing, MathSymbolicPoint<L>(vertexLine)));
-			SOS_CHECK(crossing.size() > 1);
+			SOS_CHECK(MathPredicates::getProportionality(points.get(crossing), vertexLine, Q(0)) == 1);
+			SOS_CHECK(!points.areSymbolicPointsEqual<Q>(crossing, vertexIndex));
+			SOS_CHECK(!SoS::isZero(points.getSymbolicTerm(crossing, 1)));
 			// it lies on the perturbed plane: every coefficient of the plane at the crossing vanishes
-			SOS_CHECK(SoS::sign(plane, &u, crossing, order) == 0);
+			size_t order = 0;
+			SOS_CHECK(points.getSymbolicSign<Q>(plane, &u, crossing, order, value) == 0);
 		}
 	}
 
 	{//the quadric: a line is real by construction (a residual), an interpolated point of two skew lines is not
-		size_t order = 0;
-		SOS_CHECK(SoS::quadricSign(MathSymbolicPoint<L>(vertexLine), order) == 0);
+		SOS_CHECK(points.getSymbolicQuadricSign<Q>(vertexIndex) == 0);
 		const L skew(point(0.0, 1.0, 0.0), point(0.0, 1.0, 1.0));
 		SOS_CHECK(getExactSign(vertexLine.dot(skew)) != 0);
-		SOS_CHECK(SoS::quadricSign(MathSymbolicPoint<L>(vertexLine + skew), order) != 0);
+		SOS_CHECK(points.getSymbolicQuadricSign<Q>(points.add(L(vertexLine + skew), ON_BOUNDARY, false, tolerance)) != 0);
 	}
 
 	{//the exact quadric crossing of an edge agrees with the double one on generic edges
@@ -1594,9 +1606,8 @@ bool MathSimulationOfSimplicityTest(std::string&)
 			const MathVector3d p0 = point(r(), r(), r()), p1 = point(r(), r(), r()), p2 = point(r(), r(), r()), p3 = point(r(), r(), r());
 			const L v1 = L(p0, p1) + L(p2, p3) * Q(r());
 			const L v2 = L(p1, p2) + L(p3, p0) * Q(r());
-			size_t order = 0;
-			const int q1 = SoS::quadricSign(MathSymbolicPoint<L>(v1), order);
-			const int q2 = SoS::quadricSign(MathSymbolicPoint<L>(v2), order);
+			const int q1 = getExactSign(v1.dot(v1));
+			const int q2 = getExactSign(v2.dot(v2));
 			const GeometryPositionType e1 = q1 > 0 ? ON_POSITIVE_SIDE : ON_NEGATIVE_SIDE;
 			const GeometryPositionType e2 = q2 > 0 ? ON_POSITIVE_SIDE : ON_NEGATIVE_SIDE;
 			bool tangent = false;

@@ -3175,12 +3175,11 @@ namespace
         if (aPerturbationBits != 0)
         {
             const mpq_class epsilon = getEpsilon(aPerturbationBits);
-            const MathSymbolicPoint<MathPlucker6<S>> symbolic = aPolyhedron.getSymbolicPoint(aVertex);
             mpq_class power(1);
-            for (size_t k = 1; k < symbolic.size(); k++)
+            for (size_t k = 1; k <= 2; k++)
             {
                 power *= epsilon;
-                const CddlibVector term = toCddlibVector(symbolic.c[k]);
+                const CddlibVector term = toCddlibVector(aPolyhedron.getSymbolicTerm(aVertex, k));
                 for (size_t i = 0; i < 6; i++)
                 {
                     line[i] += power * term[i];
@@ -3192,8 +3191,7 @@ namespace
     }
 
     /** @brief How far a vertex of the splitter can be from the one of cddlib: nothing but the conversion to 1024 bits in an exact
-    arithmetic. With the perturbation, the vertices are told by their hyperplanes, and only the leading term is asked of the
-    position (within the square root of epsilon): each division by a value that vanishes with epsilon takes one of the few terms kept.*/
+    arithmetic; epsilon^2.5 with the perturbation, between the last term read and the first one left out.*/
     template<class S>
     mpf_class getMatchDistance(size_t aPerturbationBits)
     {
@@ -3202,7 +3200,7 @@ namespace
             return mpf_class(1e-6, 1024);
         }
         mpf_class distance(1, 1024);
-        mpf_div_2exp(distance.get_mpf_t(), distance.get_mpf_t(), aPerturbationBits == 0 ? 900 : aPerturbationBits / 2);
+        mpf_div_2exp(distance.get_mpf_t(), distance.get_mpf_t(), aPerturbationBits == 0 ? 900 : aPerturbationBits * 5 / 2);
         return distance;
     }
 

@@ -115,12 +115,113 @@ namespace visilib
         void setSymbolic(bool isSymbolic) { mIsSymbolic = isSymbolic; }
         bool isSymbolic() const { return mIsSymbolic; }
 
-        /**@brief The symbolic point anIndex: the stored point and the higher terms of its perturbation*/
-        MathSymbolicPoint<P> getSymbolicPoint(size_t anIndex) const
+        /**@brief The term of epsilon^anOrder of the point anIndex (see MathSoS): the stored point at order 0; zero above it for a
+        point of the input. Those of a crossing are computed the first time they are asked, from the terms of its ends, and kept: they
+        are exact, whatever the ties the crossing was built on.*/
+        const P& getSymbolicTerm(size_t anIndex, size_t anOrder) const
         {
-            MathSymbolicPoint<P> result(mLines[anIndex]);
-            result.c.insert(result.c.end(), mHigherTerms[anIndex].begin(), mHigherTerms[anIndex].end());
-            return result;
+            static const P zero = P::Zero();
+            if (anOrder == 0)
+            {
+                return mLines[anIndex];
+            }
+            if (!isCrossing(anIndex))
+            {
+                return zero;
+            }
+            while (mHigherTerms[anIndex].size() < anOrder)
+            {
+                addSymbolicTerm(anIndex);
+            }
+            return mHigherTerms[anIndex][anOrder - 1];
+        }
+
+        /**@brief The coefficient of epsilon^anOrder of the Klein product of the hyperplane aPlane + epsilon aPerturbation (null: not
+        perturbed) with the point aPoint*/
+        auto getSymbolicValue(const P& aPlane, const P* aPerturbation, size_t aPoint, size_t anOrder) const
+        {
+            decltype(aPlane.dot(aPlane)) value(0);
+            if (anOrder == 0 || isCrossing(aPoint))
+            {
+                value = aPlane.dot(getSymbolicTerm(aPoint, anOrder));
+            }
+            if (aPerturbation != nullptr && anOrder > 0 && (anOrder == 1 || isCrossing(aPoint)))
+            {
+                value = value + aPerturbation->dot(getSymbolicTerm(aPoint, anOrder - 1));
+            }
+            return value;
+        }
+
+        /**@brief The sign of that product, the one of its first coefficient that is not zero, from epsilon^anOrder up (the terms
+        before are known to be zero). anOrder and aValue return this coefficient. 0, and MathSoS::cOrder + 1, when the product is
+        zero: an incidence by construction.*/
+        template<class S>
+        int getSymbolicSign(const P& aPlane, const P* aPerturbation, size_t aPoint, size_t& anOrder, S& aValue) const
+        {
+            const size_t last = isCrossing(aPoint) ? MathSoS<P, S>::cOrder : 1;
+            for (; anOrder <= last; anOrder++)
+            {
+                aValue = getSymbolicValue(aPlane, aPerturbation, aPoint, anOrder);
+                const int sign = visilib::getExactSign(aValue);
+                if (sign != 0)
+                {
+                    return sign;
+                }
+            }
+            anOrder = MathSoS<P, S>::cOrder + 1;
+            return 0;
+        }
+
+        /**@brief The sign of the quadric at the point aPoint: 0 for a real line by construction (see MathSoS::cQuadricOrder)*/
+        template<class S>
+        int getSymbolicQuadricSign(size_t aPoint) const
+        {
+            for (size_t order = 0; order <= (isCrossing(aPoint) ? MathSoS<P, S>::cQuadricOrder : 0); order++)
+            {
+                S value(0);
+                for (size_t a = 0; 2 * a <= order; a++)
+                {
+                    const P& last = getSymbolicTerm(aPoint, order - a); // the longest first: it can move the others
+                    const S product = getSymbolicTerm(aPoint, a).dot(last);
+                    value = value + (2 * a == order ? product : S(product + product));
+                }
+                const int sign = visilib::getExactSign(value);
+                if (sign != 0)
+                {
+                    return sign;
+                }
+            }
+            return 0;
+        }
+
+        /**@brief Add the point where the edge from aNegative to aPositive crosses the perturbed hyperplane aPlane, with its side of
+        the quadric.
+
+        With s_n and s_p the products of the hyperplane with the two ends (negative and positive), it is
+        (s_p v_n - s_n v_p) / (s_p - s_n): the weights are positive, the point is on the segment between the ends, and in the
+        chart when they are, in every term of epsilon. Only the first term is computed here, from the first coefficients of s_n and s_p,
+        anOrderN and aValueN, anOrderP and aValueP (see getSymbolicSign).*/
+        template<class S>
+        size_t addSymbolicCrossing(size_t aPlane, size_t aNegative, size_t aPositive, size_t anOrderN, const S& aValueN, size_t anOrderP, const S& aValueP, S aTolerance)
+        {
+            const size_t order = std::min(anOrderN, anOrderP);
+            const S sn = anOrderN == order ? aValueN : S(0);
+            const S sp = anOrderP == order ? aValueP : S(0);
+            const S factor = S(1) / S(sp - sn);
+            P point = P::Zero();
+            if (anOrderP == order)
+            {
+                point += mLines[aNegative] * S(sp * factor);
+            }
+            if (anOrderN == order)
+            {
+                point -= mLines[aPositive] * S(sn * factor);
+            }
+            const size_t index = add(point, ON_BOUNDARY, false, aTolerance);
+            mCrossings[index] = { aNegative, aPositive, aPlane, order };
+            const int side = getSymbolicQuadricSign<S>(index);
+            mQuadricRelativePositions[index] = side > 0 ? ON_POSITIVE_SIDE : (side < 0 ? ON_NEGATIVE_SIDE : ON_BOUNDARY);
+            return index;
         }
 
         /**@brief The double approximation of the point anIndex, for the sign filter of the exact arithmetics (see
@@ -151,13 +252,15 @@ namespace visilib
                     return false;
                 }
             }
-            return MathSoS<P, S>::areEqual(getSymbolicPoint(anIndex0), getSymbolicPoint(anIndex1));
-        }
-
-        /**@brief Record the higher terms of the symbolic point anIndex (its leading term is the stored point)*/
-        void setSymbolicPoint(size_t anIndex, const MathSymbolicPoint<P>& aPoint)
-        {
-            mHigherTerms[anIndex].assign(aPoint.c.begin() + 1, aPoint.c.end());
+            const size_t last = isCrossing(anIndex0) || isCrossing(anIndex1) ? MathSoS<P, S>::cPointOrder : 0;
+            for (size_t order = 0; order <= last; order++)
+            {
+                if (!MathSoS<P, S>::isZero(getSymbolicTerm(anIndex0, order) - getSymbolicTerm(anIndex1, order)))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /**@brief Record the perturbation direction of the hyperplane anIndex*/
@@ -419,6 +522,60 @@ namespace visilib
         }
 
     private:
+        static constexpr size_t cNoPoint = static_cast<size_t>(-1);
+
+        /** @brief A point where an edge crosses a perturbed hyperplane (see addSymbolicCrossing). Its ends and its hyperplane come before
+        it in the polyhedron: they are there as long as it is (see resize).*/
+        struct Crossing
+        {
+            size_t mNegative = cNoPoint;
+            size_t mPositive = cNoPoint;
+            size_t mPlane = cNoPoint;
+            size_t mOrder = 0;       /**< @brief The order of the first term of the products of the hyperplane with the ends*/
+        };
+
+        bool isCrossing(size_t anIndex) const { return mCrossings[anIndex].mNegative != cNoPoint; }
+
+        /** @brief Compute one term more of the crossing anIndex: the series of addSymbolicCrossing divided term by term. The division by
+        a series that starts at epsilon^mOrder asks for as many terms more of the ends.*/
+        void addSymbolicTerm(size_t anIndex) const
+        {
+            typedef decltype(mLines[0].dot(mLines[0])) S;
+            const Crossing& crossing = mCrossings[anIndex];
+            const size_t k = mHigherTerms[anIndex].size() + 1;
+            const size_t last = k + crossing.mOrder;
+            // the longest first: the terms are not moved any more below
+            getSymbolicTerm(crossing.mNegative, last);
+            getSymbolicTerm(crossing.mPositive, last);
+            const P& plane = mLines[crossing.mPlane];
+            const P* perturbation = getPerturbation(crossing.mPlane);
+            P term = P::Zero();
+            S first(0);
+            for (size_t a = crossing.mOrder; a <= last; a++)
+            {
+                const S sn = getSymbolicValue(plane, perturbation, crossing.mNegative, a);
+                const S sp = getSymbolicValue(plane, perturbation, crossing.mPositive, a);
+                const S weight = sp - sn;
+                if (visilib::getExactSign(sp) != 0)
+                {
+                    term += getSymbolicTerm(crossing.mNegative, last - a) * sp;
+                }
+                if (visilib::getExactSign(sn) != 0)
+                {
+                    term -= getSymbolicTerm(crossing.mPositive, last - a) * sn;
+                }
+                if (a == crossing.mOrder)
+                {
+                    first = weight;
+                }
+                else if (visilib::getExactSign(weight) != 0)
+                {
+                    term -= getSymbolicTerm(anIndex, last - a) * weight;
+                }
+            }
+            mHigherTerms[anIndex].push_back(term * S(S(1) / first));
+        }
+
         /**@brief Check that the vertex has a valid facet description
 
         The check verify that the facet description is sorted
@@ -434,7 +591,8 @@ namespace visilib
         std::vector<char> mHasInputLine;                              /** < @brief Whether each point is a line through two grid points*/
         std::vector<size_t> mSplittingHyperplanes;                    /** < @brief The hyperplanes added with addSplittingHyperplane*/
         bool mIsSymbolic = false;                                     /** < @brief Whether the points carry their symbolic perturbation*/
-        std::vector<std::vector<P>> mHigherTerms;                     /** < @brief The terms of epsilon of each point beyond the stored one*/
+        mutable std::vector<std::vector<P>> mHigherTerms;             /** < @brief The terms of epsilon of each point beyond the stored one, as far as they were asked (see getSymbolicTerm)*/
+        std::vector<Crossing> mCrossings;                             /** < @brief How each point was built by a symbolic split*/
         std::vector<unsigned long long> mSerials;                     /** < @brief The serial number of each point, never reused (see getCachedSide)*/
         unsigned long long mNextSerial = 0;                           /** < @brief The serial number of the next point*/
         std::vector<std::vector<std::pair<unsigned long long, signed char>>> mSideCache; /** < @brief The sides of each point of the hyperplanes, by their serial number*/
@@ -460,6 +618,7 @@ namespace visilib
         mInputLines.push_back({ MathIntegerPoint{ 0, 0, 0 }, MathIntegerPoint{ 0, 0, 0 } });
         mHasInputLine.push_back(0);
         mHigherTerms.push_back(std::vector<P>());
+        mCrossings.push_back(Crossing());
         mSerials.push_back(mNextSerial++);
         mDescriptionVersions.push_back(mDescriptionVersion);
         mSideCache.push_back(std::vector<std::pair<unsigned long long, signed char>>());
@@ -495,6 +654,7 @@ namespace visilib
         mInputLines.resize(size);
         mHasInputLine.resize(size);
         mHigherTerms.resize(size);
+        mCrossings.resize(size);
         while (mSerials.size() < size)
         {
             mSerials.push_back(mNextSerial++);

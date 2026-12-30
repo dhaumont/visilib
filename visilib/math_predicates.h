@@ -364,7 +364,7 @@ namespace visilib
         {
             if (aPolyhedron->isSymbolic())
             {
-                // the order 0 term is the stored point: it decides almost always, without building the symbolic point, and
+                // the order 0 term is the stored point: it decides almost always, without the higher terms, and
                 // its sign is almost always far enough from zero for the double approximations to tell it
                 if constexpr (MathHasSignFilter<S>::value)
                 {
@@ -381,9 +381,10 @@ namespace visilib
                     aPosition = leading > 0 ? ON_POSITIVE_SIDE : ON_NEGATIVE_SIDE;
                     return true;
                 }
-                size_t order = 0;
+                size_t order = 1;
+                S value(0);
                 const P* perturbation = aPlaneIndex == cNoPlaneIndex ? nullptr : aPolyhedron->getPerturbation(aPlaneIndex);
-                const int s = MathSoS<P, S>::sign(aPlane, perturbation, aPolyhedron->getSymbolicPoint(v), order);
+                const int s = aPolyhedron->template getSymbolicSign<S>(aPlane, perturbation, v, order, value);
                 aPosition = s > 0 ? ON_POSITIVE_SIDE : (s < 0 ? ON_NEGATIVE_SIDE : ON_BOUNDARY);
                 return true;
             }

@@ -100,7 +100,7 @@ namespace visilib
         {
             if constexpr (MathSoSSupported<P, S>::value)
             {
-                // the order 0 term is the stored point: it decides almost always, without building the symbolic point, and
+                // the order 0 term is the stored point: it decides almost always, without the higher terms, and
                 // its sign is almost always far enough from zero for the double approximations to tell it
                 if constexpr (MathHasSignFilter<S>::value)
                 {
@@ -115,8 +115,9 @@ namespace visilib
                 {
                     return leading > 0 ? ON_POSITIVE_SIDE : ON_NEGATIVE_SIDE;
                 }
-                size_t order = 0;
-                const int s = MathSoS<P, S>::sign(aPlane, aPolyhedron->getPerturbation(aPlaneID), aPolyhedron->getSymbolicPoint(aVertex), order);
+                size_t order = 1;
+                S value(0);
+                const int s = aPolyhedron->template getSymbolicSign<S>(aPlane, aPolyhedron->getPerturbation(aPlaneID), aVertex, order, value);
                 if (aStatistic != nullptr)
                 {
                     if (s == 0)
@@ -133,35 +134,26 @@ namespace visilib
             return ON_BOUNDARY;
         }
 
-        /** @brief Build, normalize and add the vertex where the edge from aNegative to aPositive crosses the perturbed
-        hyperplane aPlaneID; its side of the quadric is the sign of its symbolic quadric. Return its index.
-        someValues keeps the values of the hyperplane at the ends, for the other edges of the split.*/
-        static size_t addSymbolicCrossing(PluckerPolyhedron<P>* aPolyhedron, const P& aPlane, size_t aPlaneID, size_t aNegative, size_t aPositive,
-                                          const MathPluckerNormalization<P, S>& aNormalization, S tolerance, std::unordered_map<size_t, std::vector<S>>& someValues)
+        /** @brief Add the vertex where the edge from aNegative to aPositive crosses the perturbed hyperplane aPlaneID (see
+        PluckerPolyhedron::addSymbolicCrossing), and return its index. It has the normalization of the ends: the chart keeps the
+        points between two of its points. someValues keeps the first term of the hyperplane at the ends, for the other edges of the split.*/
+        static size_t addSymbolicCrossing(PluckerPolyhedron<P>* aPolyhedron, size_t aPlaneID, size_t aNegative, size_t aPositive, S tolerance,
+                                          std::unordered_map<size_t, std::pair<size_t, S>>& someValues)
         {
             if constexpr (MathSoSSupported<P, S>::value)
             {
-                const MathSymbolicPoint<P> negative = aPolyhedron->getSymbolicPoint(aNegative);
-                const MathSymbolicPoint<P> positive = aPolyhedron->getSymbolicPoint(aPositive);
-                auto getValues = [&](size_t aVertex, const MathSymbolicPoint<P>& aPoint) -> const std::vector<S>&
+                for (size_t vertex : { aNegative, aPositive })
                 {
-                    std::vector<S>& known = someValues[aVertex];
-                    if (known.empty())
+                    if (someValues.find(vertex) == someValues.end())
                     {
-                        known = MathSoS<P, S>::values(aPlane, aPolyhedron->getPerturbation(aPlaneID), aPoint);
+                        std::pair<size_t, S> first(0, S(0));
+                        aPolyhedron->template getSymbolicSign<S>(aPolyhedron->get(aPlaneID), aPolyhedron->getPerturbation(aPlaneID), vertex, first.first, first.second);
+                        someValues.insert(std::make_pair(vertex, first));
                     }
-                    return known;
-                };
-                const std::vector<S>& negativeValues = getValues(aNegative, negative);
-                const std::vector<S>& positiveValues = getValues(aPositive, positive);
-                MathSymbolicPoint<P> crossing = MathSoS<P, S>::crossing(negativeValues, positiveValues, negative, positive);
-                aNormalization.normalizeSymbolic(crossing);
-                size_t order = 0;
-                const int q = MathSoS<P, S>::quadricSign(crossing, order);
-                const GeometryPositionType quadric = q > 0 ? ON_POSITIVE_SIDE : (q < 0 ? ON_NEGATIVE_SIDE : ON_BOUNDARY);
-                const size_t index = aPolyhedron->add(crossing.leading(), quadric, aNormalization.isUnitNorm(), tolerance);
-                aPolyhedron->setSymbolicPoint(index, crossing);
-                return index;
+                }
+                const std::pair<size_t, S>& negative = someValues.find(aNegative)->second;
+                const std::pair<size_t, S>& positive = someValues.find(aPositive)->second;
+                return aPolyhedron->template addSymbolicCrossing<S>(aPlaneID, aNegative, aPositive, negative.first, negative.second, positive.first, positive.second, tolerance);
             }
             return 0;
         }
@@ -390,7 +382,7 @@ namespace visilib
             }
         }
 
-        std::unordered_map<size_t, std::vector<S>> mySymbolicValues; // the values of the perturbed hyperplane at the ends of the edges cut
+        std::unordered_map<size_t, std::pair<size_t, S>> mySymbolicValues; // the first term of the perturbed hyperplane at the ends of the edges cut
 
         // We iterate though all the edges to determine the operation required for each edge
         for (auto iter = aPolytope->getEdges().begin(); iter != aPolytope->getEdges().end(); iter++)
@@ -464,8 +456,8 @@ namespace visilib
                     size_t vertexIndex = 0;
                     if (isSymbolic(aPolyhedron))
                     {
-                        // the exact crossing of the perturbed hyperplane, carrying its terms of epsilon (myI1 is the negative end)
-                        vertexIndex = addSymbolicCrossing(aPolyhedron, aPlane, aPlaneID, myI1, myI2, normalization, tolerance, mySymbolicValues);
+                        // the exact crossing of the perturbed hyperplane, its terms of epsilon left for later (myI1 is the negative end)
+                        vertexIndex = addSymbolicCrossing(aPolyhedron, aPlaneID, myI1, myI2, tolerance, mySymbolicValues);
                     }
                     else
                     {

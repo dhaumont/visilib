@@ -122,17 +122,6 @@ namespace visilib
             }
         }
 
-        /** @brief Normalize a symbolic point (see MathSoS): every term is multiplied by the factor of its leading term,
-        which is one positive factor for the whole polynomial, the same projective point.*/
-        void normalizeSymbolic(MathSymbolicPoint<P>& aPoint) const
-        {
-            if (mType == NO_NORMALIZATION)
-            {
-                return;
-            }
-            aPoint.scale(getPointScale(aPoint.leading()));
-        }
-
         /** @brief Normalize a hyperplane, the line of an edge.*/
         P normalizeHyperplane(const P& aHyperplane) const
         {

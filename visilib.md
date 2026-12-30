@@ -409,7 +409,9 @@ fixed in d1d6314, which was another loss of arcs the rejection exposed).
 - `math_integer_predicates.h`: occluders and sources snapped to an integer grid; exact predicates on 128-bit integers
   between input lines.
 - `math_sos.h`: Simulation of Simplicity (Edelsbrunner–Mücke) for the CSG in exact arithmetic: each hyperplane gets a
-  symbolic perturbation `h + εu`; ties of signs are broken by the ε-polynomial; `MathSignFilter` filters in double.
+  symbolic perturbation `h + εu`; ties of signs are broken by the ε-series; `MathSignFilter` filters in double. A vertex
+  stores its leading term, and the edge and the hyperplane it is the crossing of: the higher terms are computed from them when a tie asks
+  (`PluckerPolyhedron::getSymbolicTerm`), exact at any order. Six orders tell a tie from an incidence for good (`MathSoS::cOrder`).
 - `math_predicates.h`, `MathGeometry` (`math_geometry.h`, the largest file): incidence, side tests, watertight
   ray–triangle, beam capsule, back to 3D (`getBackTo3D`), cell measures.
 - Mutual clipping of the two query polygons (`createInitialPolygons`, `visibility_exact_query.h`): each polygon is
@@ -800,8 +802,7 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   the initial cell, and each splitting hyperplane on the side of the child): the answer of the split, the vertices, the
   hyperplanes on each and the edges. 65 paths are random, 100 meet degeneracies on purpose (edges sharing a vertex, coplanar, through
   a vertex of a source, in the plane of one of its edges, taken twice). In `GMP_RATIONAL` with and without the symbolic perturbation,
-  and in double. With the perturbation, the reference takes epsilon = 2^-60, and 2^-120 to confirm a difference. It fails today,
-  on the finding of section 10.
+  and in double. With the perturbation, the reference takes epsilon = 2^-60, and 2^-120 to confirm a difference. No difference is accepted.
 - **Measuring the skeletons**: with `VISILIB_CHECK_LATTICE=1`, in release as in debug, every split is checked against
   the face lattice (section 2.3); `VISILIB_CHECK_LATTICE=10` checks one split in ten. Off by default (unset, empty or
   0), read once per process. It never stops the program: the counts are in the statistics of the query, and the totals
@@ -915,13 +916,15 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   - **Cost of the exact fallback**: in double, a hull with a sign in doubt (a value between 1e-13 and 1e-9) is computed again in
     `MathGmpRational`. Rare on random polygons (about 1%), but regular polygons rounded to float are concerned: two regular heptagons
     take 0.12 s instead of 0.004 s, once per query.
-- **What cddlib found on the splits** (`SolverSplitCddlibTest`, 2026-12-30; not fixed):
+- **What cddlib found on the splits** (`SolverSplitCddlibTest`, 2026-12-30; fixed):
   - No difference in double (three normalizations, vertices within 5e-15) and in `GMP_RATIONAL` without perturbation: 830 cuts, 1825 cells.
-  - **With the symbolic perturbation, two degenerate paths of 100 give wrong cells: `MathSoS::cOrder` = 2 is too small.** `MathSoS::crossing`
-    divides by a series that starts at epsilon when the ends are tied, and each such division takes one of the terms kept: after two
-    nested ties, the term that decides is gone. The shortest: two squares, 3 splits, 8 vertices and 30 edges missing in a child.
-    With 4 or 6 orders, no difference on the 100 paths. The vertices missing are epsilon close to vertices kept (3e-17 at most). Not
-    measured: whether a query loses lines by it, and the cost of 4 orders.
+  - With the symbolic perturbation, 34 degenerate paths of 1000 gave wrong cells, vertices missing within epsilon of others. Each vertex
+    kept three terms of its series, and a crossing whose ends are tied divides by a series that starts at epsilon, which took one of
+    them: after nested ties, the term that decides was gone. Keeping more terms was right too, but 1.7 to 1.9 times slower with 3 orders,
+    2.4 to 3.2 with 4. The terms are now computed when a tie asks for them: no difference on the 1000 paths, and the exact queries
+    take 0.2 to 0.5 times what they did (38 scenes, both solvers, same answers, splits and arcs).
+  - The quadric is read to order 2 only (`MathSoS::cQuadricOrder`): not a proof, but a vertex left undecided counts as a real line, and keeps
+    its cell.
 - **Aperture finder, `degenerate_coplanar_checkerboard`**: the light is wrong by up to 0.4 at 500 points of 3660 (light
   0.1), where the sequential solver agrees with the rays. The true hull changes little there, nor do the silhouette
   optimization and the edge rejection: the cells are not the cause. Not investigated yet.
