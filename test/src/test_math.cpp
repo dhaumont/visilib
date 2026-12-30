@@ -2489,12 +2489,125 @@ static bool checkFaceCrossedInside(const char* aName)
 	return true;
 }
 
+namespace
+{
+	/* A cell whose vertices are all on one side of the quadric reaches the other side by two, three or four of them (see
+	MathQuadricCrossing). In the coordinates p = d + m, n = d - m, the form is (|p|^2 - |n|^2) / 2: points with n = (1, 0, 0)
+	and p on a circle or a sphere a little larger than n are outside, and the middle of enough of them is inside. */
+	template<class S>
+	bool checkQuadricGroups(const char* aName)
+	{
+		typedef MathPlucker6<S> P;
+		auto point = [](int px, int py, int pz, int nx, int ny, int nz)
+		{
+			const double k = 0.0625;
+			return P(S(k * (px + nx)), S(k * (py + ny)), S(k * (pz + nz)), S(k * (px - nx)), S(k * (py - ny)), S(k * (pz - nz)));
+		};
+		struct Case
+		{
+			std::vector<P> points;
+			size_t size;
+		};
+		const std::vector<Case> cases =
+		{
+			{ { point(5, 0, 0, 1, 0, 0), point(-5, 0, 0, 1, 0, 0), point(0, 5, 0, 1, 0, 0) }, 2 },
+			// a triangle about the origin of p: its sides pass at 5 or more of it, its middle at 0
+			{ { point(10, 0, 0, 4, 0, 0), point(-5, 9, 0, 4, 0, 0), point(-5, -9, 0, 4, 0, 0) }, 3 },
+			// a regular tetrahedron: its edges pass at 10 of the origin, its faces at 5.8
+			{ { point(10, 10, 10, 4, 0, 0), point(10, -10, -10, 4, 0, 0), point(-10, 10, -10, 4, 0, 0), point(-10, -10, 10, 4, 0, 0) }, 4 },
+			// the same faces, reached
+			{ { point(10, 10, 10, 7, 0, 0), point(10, -10, -10, 7, 0, 0), point(-10, 10, -10, 7, 0, 0), point(-10, -10, 10, 7, 0, 0) }, 3 },
+			// all products of one sign, then negative products that do not suffice
+			{ { point(10, 1, 0, 4, 0, 0), point(10, -1, 0, 4, 0, 0), point(10, 0, 1, 4, 0, 0), point(9, 0, 0, 0, 4, 0) }, 0 },
+			{ { point(10, 0, 0, 4, 0, 0), point(-5, 9, 0, 0, 4, 0), point(10, 5, 0, 4, 0, 0) }, 0 }
+		};
+		bool ok = true;
+		for (size_t i = 0; i < cases.size(); i++)
+		{
+			for (int side = 0; side < 2; side++)
+			{
+				std::vector<P> points = cases[i].points;
+				if (side == 1)
+				{
+					// the moments reversed: the other side of the quadric
+					for (P& x : points)
+					{
+						x = P(x.getDirection().x, x.getDirection().y, x.getDirection().z, S(0) - x.getLocation().x, S(0) - x.getLocation().y, S(0) - x.getLocation().z);
+					}
+				}
+				const size_t size = MathQuadricCrossing::findSmallestGroup<P, S>(points);
+				if (size != cases[i].size)
+				{
+					std::cout << "Error: " << aName << ", quadric group " << i << ", side " << side << ": " << size << " instead of " << cases[i].size << std::endl;
+					ok = false;
+				}
+			}
+		}
+		return ok;
+	}
+
+	/* Random hulls on one side of the quadric: when no group reaches the other side, none of their points does; when one
+	does, its size is 2 exactly when a segment crosses. */
+	bool checkQuadricGroupsOnRandomHulls()
+	{
+		srand(77);
+		auto r = []() { return 2.0 * (rand() / (double)RAND_MAX) - 1.0; };
+		size_t counts[5] = { 0, 0, 0, 0, 0 };
+		for (int k = 0; k < 4000; k++)
+		{
+			std::vector<MathPlucker6d> points;
+			const size_t n = 3 + rand() % 5;
+			while (points.size() < n)
+			{
+				const MathVector3d p(r(), r(), r());
+				const MathVector3d q(0.45 + 0.15 * r(), 0.15 * r(), 0.15 * r());
+				const MathPlucker6d x(p.x + q.x, p.y + q.y, p.z + q.z, p.x - q.x, p.y - q.y, p.z - q.z);
+				if (x.dot(x) > 1e-3)
+				{
+					points.push_back(x);
+				}
+			}
+			const size_t size = MathQuadricCrossing::findSmallestGroup<MathPlucker6d, double>(points);
+			counts[size]++;
+			bool segment = false;
+			for (size_t i = 0; i < n; i++)
+			{
+				for (size_t j = i + 1; j < n; j++)
+				{
+					bool tangent = false;
+					segment = segment || exactEdgeCrossesQuadric<MathPlucker6d, double>(points[i], points[j], ON_POSITIVE_SIDE, ON_POSITIVE_SIDE, tangent);
+				}
+			}
+			bool inside = false;
+			for (int sample = 0; sample < 200 && size == 0; sample++)
+			{
+				MathPlucker6d x = MathPlucker6d::Zero();
+				for (const MathPlucker6d& point : points)
+				{
+					x += point * std::pow(0.5 * (r() + 1.0), 3.0);
+				}
+				inside = inside || x.dot(x) < -1e-9;
+			}
+			if (segment != (size == 2) || inside)
+			{
+				std::cout << "Error: random hull " << k << ": group of " << size << ", segment " << segment << ", point inside " << inside << std::endl;
+				return false;
+			}
+		}
+		std::cout << "    quadric groups of 0, 2, 3, 4 points: " << counts[0] << ", " << counts[2] << ", " << counts[3] << ", " << counts[4] << std::endl;
+		return counts[0] > 0 && counts[2] > 0 && counts[3] > 0;
+	}
+}
+
 bool MathEdgeCrossedTwiceTest(std::string&)
 {
 	bool ok = checkEdgeCrossedTwice<double>("double") && checkFaceCrossedInside<double>("double");
+	ok = checkQuadricGroups<double>("double") && checkQuadricGroupsOnRandomHulls() && ok;
 #ifdef ENABLE_GMP
 	ok = checkEdgeCrossedTwice<MathGmpRational>("GMP rational") && ok;
 	ok = checkFaceCrossedInside<MathGmpRational>("GMP rational") && ok;
+	ok = checkQuadricGroups<MathGmpRational>("GMP rational") && ok;
+	ok = checkQuadricGroups<MathLazyRational>("lazy rational") && ok;
 	ok = checkEdgeCrossedTwice<MathLazyRational>("lazy rational") && ok;
 	ok = checkFaceCrossedInside<MathLazyRational>("lazy rational") && ok;
 #endif

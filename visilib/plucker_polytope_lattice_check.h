@@ -901,6 +901,20 @@ namespace visilib
                     }
                 }
             }
+            if constexpr (!MathPluckerCellTraits<P>::cAllLinesReal)
+            {
+                /* No edge crosses the quadric: the cell can still reach it by a group of two to four of its vertices. The
+                solvers look at the pairs (see PluckerPolytope::computeEdgesIntersectingQuadric): they would miss the others. */
+                if (!skeletonReal && !trueReal)
+                {
+                    std::vector<P> points;
+                    for (size_t vertex : aCell.vertices)
+                    {
+                        points.push_back(aPolyhedron->get(vertex));
+                    }
+                    trueReal = MathQuadricCrossing::findSmallestGroup<P, S>(points) > 2;
+                }
+            }
             aReport[LATTICE_REAL_LINES_MISSED_COUNT] = trueReal && !skeletonReal ? 1 : 0;
             aReport[LATTICE_REAL_LINES_SPURIOUS_COUNT] = skeletonReal && !trueReal ? 1 : 0;
 

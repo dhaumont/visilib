@@ -847,8 +847,13 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   now. A cell without a crossing edge can still hold real lines: the quadric enters it through a face. The segments
   between the other pairs of vertices are then looked at too, and one that crosses the quadric proves it
   (`MathEdgeCrossedTwiceTest`). Summed over the degenerate scenes, the error against dense rays went from 22.5 to 8.1
-  (sequential) and from 81.2 to 20.2 (aperture finder). In theory the quadric can also miss every such segment and
-  still enter the cell; none was found among some 3000 dropped children.
+  (sequential) and from 81.2 to 20.2 (aperture finder). The quadric can also miss every such segment and
+  still enter the cell, by a group of three or four vertices, never more (`MathQuadricCrossing`, exact, from the signs of
+  the products). Measured on 2026-12-30 on 23 scenes, both solvers: none among 65412 cells without a crossing segment,
+  so the solvers look at the pairs only, and the lattice check counts such a cell in "real lines missed". The signs of
+  the products alone prove 99.9% of these cells empty in double: the pair loop reads them first (0 to 8% of a query).
+  Tried and left out: a cone of tangent hyperplanes, `e.(d + m) > |d - m|` for all vertices, linear in them, proved
+  only 55 to 74% of these cells empty, and had nothing left to save.
 - **Sequential solver, visible leaves with blocked lines** (2026-12-27). The main cause is fixed: a child holding blocked
   lines was dropped for want of a crossing edge (see above), the other child was outside the patch, so the pass found
   nothing blocked and was reverted, blocked lines included. On `degenerate_occlusion_fusion` (light 0.3) 13 such leaves

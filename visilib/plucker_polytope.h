@@ -488,6 +488,10 @@ namespace visilib
         bool mHasKeptFacets = false;                                     /** < @brief See getKeptFacets*/
         std::vector<size_t> mSplitPlanes;                                /** < @brief The hyperplanes of the splits of the ancestors (see getSplitPlanes)*/
         std::vector<GeometryPositionType> mSplitSides;                   /** < @brief The side of each of them the cell lies on (see getSplitPlaneSide)*/
+        /** @brief Whether two vertices strictly on one side of the quadric have a product of the sign of that side: the
+        segment between them does not cross it. False when it is not known without the full test (isSegmentCrossingQuadric).*/
+        static bool isProductOnSideOfEnds(size_t aVertex0, size_t aVertex1, PluckerPolyhedron<P>* aPolyhedron);
+
         /** @brief Whether the segment between two vertices crosses the Plucker quadric*/
         template<class S> static bool isSegmentCrossingQuadric(const std::pair<size_t, size_t>& aSegment, PluckerPolyhedron<P>* aPolyhedron, S aTolerance, HelperStatisticCollector* aStatistic);
 
@@ -1072,6 +1076,28 @@ namespace visilib
         }
     }
 
+    template<class P>
+    bool PluckerPolytope<P>::isProductOnSideOfEnds(size_t aVertex0, size_t aVertex1, PluckerPolyhedron<P>* aPolyhedron)
+    {
+        typedef typename std::remove_cv<typename std::remove_reference<decltype(aPolyhedron->get(aVertex0).getDirection().x)>::type>::type S;
+        const GeometryPositionType side = aPolyhedron->getQuadricRelativePosition(aVertex0);
+        if (side == ON_BOUNDARY || side != aPolyhedron->getQuadricRelativePosition(aVertex1))
+        {
+            return false;
+        }
+        const int sign = side == ON_POSITIVE_SIDE ? 1 : -1;
+        if constexpr (MathHasSignFilter<S>::value && MathSoSSupported<P, S>::value)
+        {
+            aPolyhedron->getApproximation(aVertex0); // both computed before the references are taken
+            const MathPlucker6d& approximation1 = aPolyhedron->getApproximation(aVertex1);
+            return MathSignFilter::sign(aPolyhedron->getApproximation(aVertex0), approximation1) == sign;
+        }
+        else
+        {
+            return getExactSign(aPolyhedron->get(aVertex0).dot(aPolyhedron->get(aVertex1))) == sign;
+        }
+    }
+
     template<class P> template<class S>
     void PluckerPolytope<P>::computeEdgesIntersectingQuadric(PluckerPolyhedron<P>* polyhedron, S tolerance, HelperStatisticCollector* aStatistic)
     {
@@ -1096,13 +1122,20 @@ namespace visilib
                 }
 
                 /* The quadric can enter the cell through a face and leave its edges alone. The segment between any two
-                vertices is in the cell: one that crosses the quadric holds real lines of the cell, and stands for an edge. */
+                vertices is in the cell: one that crosses the quadric holds real lines of the cell, and stands for an edge.
+                The vertices are then all strictly on one side of the quadric, and the form on their combinations is a sum
+                of their products: a segment only crosses when the product of its ends is of the other sign, which nearly
+                no pair has. That sign is read first, before the edges are searched for the pair. */
                 if (mEdgesIntersectingQuadric.empty())
                 {
                     for (auto first = mVertices.begin(); first != mVertices.end(); first++)
                     {
                         for (auto second = std::next(first); second != mVertices.end(); second++)
                         {
+                            if (isProductOnSideOfEnds(*first, *second, polyhedron))
+                            {
+                                continue;
+                            }
                             const std::pair<size_t, size_t> segment(std::min(*first, *second), std::max(*first, *second));
                             // the edges have been looked at above
                             if (mEdges.count(segment) == 0 && mEdges.count(std::make_pair(segment.second, segment.first)) == 0

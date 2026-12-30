@@ -221,6 +221,155 @@ namespace visilib
         return discriminantSign > 0;
     }
 
+    /** @brief Whether the hull of points strictly on one side of the Plucker quadric reaches its other side.
+
+    x = sum(l_i v_i), l_i >= 0, has x.x = sum(l_i l_j v_i.v_j). Take the smallest group of points whose simplex reaches the
+    other side: it does so inside only. If its span held two independent directions on the other side, a line of such
+    points would run to the border of the simplex. It holds one, and at most three of the side of the points, the signature
+    of the quadric being (3, 3): the group has four points at most. With G its products, signed for the side of the points,
+    and no smaller group reaching the other side, it does if and only if det G <= 0 and every cofactor of G is positive
+    (Hadeler's criterion of copositivity). A tangency (det G = 0) is no crossing, as for an edge.
+
+    Combinatorial in the points: for the checks (see PluckerPolytopeLatticeChecker). On 65000 cells of 23 scenes no group of
+    three or four was ever needed, and the solvers look at the pairs only.*/
+    struct MathQuadricCrossing
+    {
+        /** @brief The size of the smallest group reaching the other side, 0 when none does: the hull is then on one side.*/
+        template<class P, class S>
+        static size_t findSmallestGroup(const std::vector<P>& somePoints)
+        {
+            const size_t n = somePoints.size();
+            if (n == 0)
+            {
+                return 0;
+            }
+            const bool positive = somePoints[0].dot(somePoints[0]) > S(0);
+            std::vector<std::vector<S>> products(n, std::vector<S>(n, S(0)));
+            std::vector<size_t> candidates; // with a product of the other sign: the others belong to no smallest group
+            for (size_t i = 0; i < n; i++)
+            {
+                bool isCandidate = false;
+                for (size_t j = 0; j < n; j++)
+                {
+                    const S product = somePoints[i].dot(somePoints[j]);
+                    products[i][j] = positive ? product : S(0) - product;
+                    isCandidate = isCandidate || products[i][j] < S(0);
+                }
+                if (isCandidate)
+                {
+                    candidates.push_back(i);
+                }
+            }
+            for (size_t size = 2; size <= 4; size++)
+            {
+                std::vector<size_t> group;
+                if (hasGroup(products, candidates, 0, size, group))
+                {
+                    return size;
+                }
+            }
+            return 0;
+        }
+
+    private:
+        template<class S>
+        static bool hasGroup(const std::vector<std::vector<S>>& someProducts, const std::vector<size_t>& someCandidates, size_t aFirst, size_t aSize, std::vector<size_t>& aGroup)
+        {
+            if (aGroup.size() == aSize)
+            {
+                return isReaching(someProducts, aGroup);
+            }
+            for (size_t i = aFirst; i < someCandidates.size(); i++)
+            {
+                aGroup.push_back(someCandidates[i]);
+                if (hasGroup(someProducts, someCandidates, i + 1, aSize, aGroup))
+                {
+                    return true;
+                }
+                aGroup.pop_back();
+            }
+            return false;
+        }
+
+        template<class S>
+        static bool isReaching(const std::vector<std::vector<S>>& someProducts, const std::vector<size_t>& aGroup)
+        {
+            const size_t n = aGroup.size();
+            std::vector<std::vector<S>> g(n, std::vector<S>(n, S(0)));
+            size_t negativeCount = 0;
+            for (size_t i = 0; i < n; i++)
+            {
+                for (size_t j = 0; j < n; j++)
+                {
+                    g[i][j] = someProducts[aGroup[i]][aGroup[j]];
+                    negativeCount += i < j && g[i][j] < S(0) ? 1 : 0;
+                }
+            }
+            // the negative products join the points of a smallest group
+            if (negativeCount + 1 < n)
+            {
+                return false;
+            }
+            S determinant(0);
+            for (size_t i = 0; i < n; i++)
+            {
+                for (size_t j = i; j < n; j++)
+                {
+                    const S value = getMinor(g, i, j);
+                    const S cofactor = (i + j) % 2 == 0 ? value : S(0) - value;
+                    if (!(cofactor > S(0)))
+                    {
+                        return false;
+                    }
+                    if (i == 0)
+                    {
+                        determinant = determinant + g[0][j] * cofactor;
+                    }
+                }
+            }
+            return determinant < S(0);
+        }
+
+        /** @brief The determinant of a matrix of size 1 to 3*/
+        template<class S>
+        static S getDeterminant(const std::vector<std::vector<S>>& aMatrix)
+        {
+            if (aMatrix.size() == 1)
+            {
+                return aMatrix[0][0];
+            }
+            S result(0);
+            for (size_t j = 0; j < aMatrix.size(); j++)
+            {
+                const S term = aMatrix[0][j] * getMinor(aMatrix, 0, j);
+                result = j % 2 == 0 ? result + term : result - term;
+            }
+            return result;
+        }
+
+        template<class S>
+        static S getMinor(const std::vector<std::vector<S>>& aMatrix, size_t aRow, size_t aColumn)
+        {
+            std::vector<std::vector<S>> minor;
+            for (size_t i = 0; i < aMatrix.size(); i++)
+            {
+                if (i != aRow)
+                {
+                    std::vector<S> row;
+                    for (size_t j = 0; j < aMatrix.size(); j++)
+                    {
+                        if (j != aColumn)
+                        {
+                            row.push_back(aMatrix[i][j]);
+                        }
+                    }
+                    minor.push_back(row);
+                }
+            }
+            return getDeterminant(minor);
+        }
+    };
+
     /** @brief A Plucker point of the symbolically perturbed scene: a polynomial of the infinitesimal epsilon,
 
         v(epsilon) = c[0] + c[1] epsilon + c[2] epsilon^2 + ...
