@@ -23,6 +23,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <memory>
 #include <string>
 
+#include "helper_statistic_collector.h"
 #include "helper_timeout.h"
 #include "helper_visual_debugger.h"
 #include "visibility_event.h"
@@ -84,6 +85,7 @@ namespace visilib
             mSplitTree.reset();
             mCellComplex.reset();
             mMonsterCasePath.clear();
+            mStatistics = HelperQueryStatistics();
         }
 
         /** @brief The verdict of the query.*/
@@ -96,6 +98,10 @@ namespace visilib
         /** @brief The light and the receiver the query used (the polygons clipped against each other, the enlarged receiver,
         the center of a point light, the axis of a directional light).*/
         const VisibilityLightGeometry& getLight() const { return mLight; }
+
+        /** @brief The counters and the timers of the query, also after a timeout or a failure (all zero when it did not
+        start).*/
+        const HelperQueryStatistics& getStatistics() const { return mStatistics; }
 
         /** @brief The JSON of the monster case the query wrote before it stopped, empty when it wrote none (see
         VisibilityExactQueryConfiguration::monsterCaseFolder). A query that wrote one is not complete.*/
@@ -215,6 +221,7 @@ namespace visilib
             mComplete = aComplete;
         }
         void setLight(const VisibilityLightGeometry& aLight) { mLight = aLight; }
+        void setStatistics(const HelperQueryStatistics& someStatistics) { mStatistics = someStatistics; }
         void setMonsterCasePath(const std::string& aPath) { mMonsterCasePath = aPath; }
         void setCellComplex(VisibilityCellComplex* aCellComplex) { mCellComplex.reset(aCellComplex); }
         /** @brief The trace the Phase 2 calls are logged to, with the id of the call of the query (0: none; see
@@ -244,5 +251,6 @@ namespace visilib
         std::string mTraceFile;
         uint64_t mTraceId = 0;
         std::string mMonsterCasePath;
+        HelperQueryStatistics mStatistics;
     };
 }

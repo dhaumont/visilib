@@ -46,6 +46,9 @@ set(Tests
     ../demo/demo_scene_receivers.cpp
     ../demo/demo_bake_file.cpp
     ../demo/demo_scene_baker.cpp
+    ../demo/demo_ray_caster.cpp
+    ../demo/demo_raytracer.cpp
+    ../demo/demo_scene_setup.cpp
     ../demo/demo_monster_case.cpp
 )
 

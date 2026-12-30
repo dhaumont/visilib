@@ -391,3 +391,5 @@ build
 /demo/pictures/
 /demo/traces/
 /demo/.browser_state.json
+/benchmark/results/
+/benchmark/references/

@@ -20,6 +20,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <map>
 #include <vector>
 #include <iomanip>
@@ -199,6 +201,26 @@ namespace visilib
         MEASURE_LAST
     };
 
+    /** @brief The counters and the timers (in seconds) of a query, or of several added up: what is left of its
+    HelperStatisticCollector once the query is gone (see VisibilityQueryResult::getStatistics). */
+    struct HelperQueryStatistics
+    {
+        std::array<long long, COUNTER_LAST> counters = {};
+        std::array<double, TIMER_LAST> seconds = {};
+
+        void add(const HelperQueryStatistics& anOther)
+        {
+            for (size_t i = 0; i < counters.size(); i++)
+            {
+                counters[i] += anOther.counters[i];
+            }
+            for (size_t i = 0; i < seconds.size(); i++)
+            {
+                seconds[i] += anOther.seconds[i];
+            }
+        }
+    };
+
     /** @brief Container for statistic and timing information collected during visibility determination operations   */
 
     class HelperStatisticCollector
@@ -261,6 +283,52 @@ namespace visilib
                 "LP unresolved", "dimension 0", "dimension 1", "dimension 2", "dimension 3", "dimension 4", "dimension 5" };
             static_assert(sizeof(names) / sizeof(names[0]) == size_t(COUNTER_LAST) - size_t(LATTICE_CHECKED_CELL_COUNT), "a name per counter");
             return names[aCounter - LATTICE_CHECKED_CELL_COUNT];
+        }
+
+        /**@brief The name of a counter and of a timer in the data files (see bench/): that of its enumerator, in lower case and
+        without _COUNT. Files are read by these names: they stay as they are.*/
+        static const char* getCounterName(int aCounter)
+        {
+            static const char* const names[] = {
+                "ray", "polytope_split", "split_plane_skipped", "split_missed", "occluder_triangle",
+                "representative_line_asked", "representative_line_direct", "representative_line_walked",
+                "representative_line_rejected", "silhouette_face_rejected", "silhouette_edge_dropped",
+                "polytope_shadow_blocked", "outline_split", "fat_ray_cast", "fat_ray_face", "incidence_combinatorial",
+                "incidence_numeric_boundary", "incidence_exact", "sos_tie_break", "sos_residual", "sos_tangency",
+                "collapsed_edge_merged", "silhouette_piece", "silhouette_merged_edge", "silhouette_line",
+                "silhouette_chained_piece", "lazy_double_decision", "lazy_interval_decision", "lazy_exact_decision",
+                "lazy_exact_evaluation", "shadow_umbra_boundary", "shadow_internal", "shadow_indeterminate",
+                "large_occluder", "hidden_edge_dropped", "edge_cell_rejected", "small_cell_diameter_rejected",
+                "small_cell_inradius_rejected", "small_cell_program", "leaf_witness_asked", "leaf_witness_visible",
+                "ordering_ray_cast", "ordering_ray_kept", "ordering_ray_added", "lattice_checked_cell",
+                "lattice_inconsistent_cell", "lattice_introduced", "lattice_non_simple_vertex", "lattice_non_vertex",
+                "lattice_duplicate_vertex", "lattice_foreign_facet", "lattice_missing_incidence",
+                "lattice_wrong_incidence", "lattice_missing_edge", "lattice_missed_esl", "lattice_spurious_edge",
+                "lattice_spurious_esl", "lattice_dependent_edge", "lattice_undecided_edge",
+                "lattice_low_degree_vertex", "lattice_disconnected", "lattice_real_lines_missed",
+                "lattice_real_lines_spurious", "lattice_outside_vertex", "lattice_missing_vertex", "lattice_open_cell",
+                "lattice_lp_unresolved", "lattice_dimension_0", "lattice_dimension_1", "lattice_dimension_2",
+                "lattice_dimension_3", "lattice_dimension_4", "lattice_dimension_5" };
+            static_assert(sizeof(names) / sizeof(names[0]) == size_t(COUNTER_LAST), "a name per counter");
+            return names[aCounter];
+        }
+
+        static const char* getTimerName(int aTimer)
+        {
+            static const char* const names[] = {
+                "visibility_query", "ray_intersection", "silhouette_processing", "polytope_split", "polytope_build",
+                "stabbing_line_extraction", "occluder_treatment" };
+            static_assert(sizeof(names) / sizeof(names[0]) == size_t(TIMER_LAST), "a name per timer");
+            return names[aTimer];
+        }
+
+        /**@brief The counters and the timers, as they stand (see HelperQueryStatistics)*/
+        HelperQueryStatistics getQueryStatistics() const
+        {
+            HelperQueryStatistics statistics;
+            std::copy(mCounts.begin(), mCounts.end(), statistics.counters.begin());
+            std::copy(mTimers.begin(), mTimers.end(), statistics.seconds.begin());
+            return statistics;
         }
 
         /**@brief Keep a measurement, of which only the smallest value seen is kept

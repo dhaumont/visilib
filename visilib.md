@@ -797,6 +797,41 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
     arithmetic (`math_lazy.h`).
   - Undefined (option off, or the headers used alone): the header only mode, `visilib.h` brings the whole solver.
 
+### 8.1 Benchmark: bakes and images, measured
+
+`scripts/benchmark.py EXPERIMENT` bakes each scene of `benchmark/<EXPERIMENT>.json` with each solver configuration, renders
+an image from each saved camera by each method, and writes the measures to two CSV files. It needs pandas
+(`scripts/requirements.txt`) and the headless program `visilibBench` (`bench/`, built with the rest).
+
+```
+scripts/benchmark.py smoke                          two small scenes, a few seconds
+scripts/benchmark.py methods --size 1920x1080       another image size (several may be given): no new bake
+scripts/benchmark.py methods --scenes A --bakes B --methods M --cameras C      a part of it
+scripts/benchmark.py methods --dry-run              what would run
+```
+
+- **Results**, in `benchmark/results/<experiment>/` (ignored by git): `bakes.csv` and `images.csv`, joined by `bake_id`;
+  the pictures and their difference with the reference, in `images/<scene>/<camera>/<size>/`; what the program wrote, in `raw/`.
+- **Reuse**: what is measured already with the same settings, scene and program is kept, so a run can be stopped and
+  started again. `--force` measures again. A crashed or stopped bake is only tried again with `--force`.
+- **Reference**: Monte Carlo with `referenceSamples` samples, kept in `benchmark/references/` for every experiment. Its key
+  leaves out the solver and the program; `--force-reference` renews it, after a change of the Monte Carlo code. It has noise
+  of its own (up to 0.5 / sqrt(samples) on a pixel): smaller errors say nothing.
+- **Experiment file**: `settings` (the keys of the case files, all listed by `visilibBench defaults`), `scenes` (`stem`,
+  with its own `name`, `settings` or `case` file), `bakes` (`name`, `settings`), `images` (size, `repeat`, `cameras`,
+  `methods`...), `maxBakeSeconds`. The later settings win: defaults, experiment, case, scene, bake. An unknown key is an
+  error. A `case` is read as the demo reads it, older files included; its mode must be the scene rendering or the ambient
+  occlusion.
+- **Cameras**: every scene needs `demo/data/cameras/<stem>.json`, saved from the demo. The size of the image is that of the
+  experiment, not that of a window.
+- **A new metric** is one line in `BAKE_METRICS` or `IMAGE_METRICS` (`scripts/benchmark_metrics.py`), computed from the raw
+  data; `--extract-only` then adds its column to what is measured. A new counter of the solver goes in
+  `HelperStatisticCollector`, with its name: it becomes a column of `receivers.csv`.
+- **Code**: `demo/demo_scene_setup.h` builds the scene, the bake job and the ray tracer for both the demo and
+  `visilibBench`, so they measure the same thing. The statistics of a query are in its `VisibilityQueryResult`
+  (`getStatistics`), and `DemoSceneBaker::Job::onRecord` gives them for each side baked.
+- Timings compare only on the same machine, otherwise idle. The first images after a pause may be faster (the processor is cool).
+
 ## 9. Investigation recipes that worked
 
 - **Scratch replay**: a small program in the scratchpad that includes `visilib.h` and `../demo/demo_helper.h`,

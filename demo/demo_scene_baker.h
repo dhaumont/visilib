@@ -21,6 +21,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -72,6 +73,14 @@ namespace visilibDemo
     class DemoSceneBaker
     {
     public:
+        /* What the queries of a side of a patch cost, added up (a segment light may run several), whatever they found. */
+        struct Cost
+        {
+            size_t queries = 0;                                 /* none for an UNLIT side */
+            double seconds = 0.0;                               /* the budget of the receiver they used */
+            visilib::HelperQueryStatistics statistics;
+        };
+
         struct Job
         {
             std::string path;                                   /* the bake file */
@@ -92,6 +101,9 @@ namespace visilibDemo
             bool hasFrustum = false;                            /* the view frustum below is set: the receivers in it are baked first */
             visilib::GeometryConvexHull frustum;                /* the view frustum at the start of the bake (DemoCamera::getFrustum) */
             visilib::MathPlane3d depth;                         /* the depth along that view (DemoCamera::getDepthPlane): the receivers in the frustum are baked front to back */
+            /* Called with each record just written: its patch, side, light, entry and cost. In the thread of the worker,
+            one call at a time (under the lock of the file): a slow one holds the bake. */
+            std::function<void(size_t aPatch, size_t aSide, size_t aLight, const DemoBakeEntry& anEntry, const Cost& aCost)> onRecord;
         };
 
         ~DemoSceneBaker() { stop(); }
@@ -184,20 +196,20 @@ namespace visilibDemo
         void run();
 
         /* The bake of one side of one patch, for the light, or for the tile aTile of the ambient occlusion: its record, or
-        false when stopped (the query is dropped). aSlot is the worker's, in mCurrent. */
-        bool bakeSide(size_t aPatch, size_t aSide, size_t aTile, double aTolerance, size_t aSlot, DemoBakeEntry& anEntry);
+        false when stopped (the query is dropped), and its cost. aSlot is the worker's, in mCurrent. */
+        bool bakeSide(size_t aPatch, size_t aSide, size_t aTile, double aTolerance, size_t aSlot, DemoBakeEntry& anEntry, Cost& aCost);
 
-        /* A query of the bake, from aLight to aReceiver, in what is left of the budget of the receiver: aSeconds is the time
-        its queries have taken, this one added. */
+        /* A query of the bake, from aLight to aReceiver, in what is left of the budget of the receiver: aCost is what
+        its queries have cost, this one added. */
         std::shared_ptr<visilib::VisibilityQueryResult> runQuery(const std::vector<float>& aLight, const std::vector<float>& aReceiver,
-            const visilib::VisibilityExactQueryConfiguration& aConfiguration, size_t aPatch, size_t aSlot, double& aSeconds);
+            const visilib::VisibilityExactQueryConfiguration& aConfiguration, size_t aPatch, size_t aSlot, Cost& aCost);
 
         /* The split tree of the part aReceiver of the receiver of a segment light, put in the leaf aNode of aTree. The strip
         queried must have the whole receiver on its front: a receiver seen from the segment under a wide angle (or that
         its line pierces) is cut in two by a plane through the segment, a split of the tree, and each part has its own
         strip. False when a query failed, ran out of time or was stopped. */
         bool bakeSegment(const std::vector<visilib::MathVector3d>& aReceiver, const visilib::VisibilityExactQueryConfiguration& aConfiguration,
-            size_t aPatch, size_t aSlot, int aNode, visilib::VisibilitySplitTree& aTree, double& aSeconds);
+            size_t aPatch, size_t aSlot, int aNode, visilib::VisibilitySplitTree& aTree, Cost& aCost);
 
         std::shared_ptr<DemoBakedScene> mScene;
         Job mJob;

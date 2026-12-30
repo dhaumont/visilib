@@ -85,6 +85,17 @@ namespace visilibDemo
             SOFT_SHADOW_VOLUME
         };
 
+        /* A cost over the pixels of the image that show the receiver: what each pixel took, all its view rays together. */
+        struct PixelCost
+        {
+            size_t total = 0;               /* over every pixel */
+            double mean = 0.0;
+            size_t median = 0;
+            size_t p95 = 0;                 /* the smallest value 95% of the pixels do not exceed */
+            size_t max = 0;
+            int worstX = -1, worstY = -1;   /* the first pixel of that cost, from the top left (-1: no pixel shows the receiver) */
+        };
+
         struct Statistics
         {
             size_t receiverPixels = 0;      /* pixels some view ray of which meets the receiver (a lit surface in the scene mode) */
@@ -102,9 +113,12 @@ namespace visilibDemo
             size_t volumeRays = 0;          /* the shadow rays cast, summed (one reference, plus one per unsafe sample) */
             double volumeSeconds[4] = {};   /* the time of the threads: collecting the faces of the groups, drawing the samples, classifying them, casting the rays */
             double viewSeconds = 0.0;       /* lazy: the part of the time before the trees (the view rays, the groups) */
+            double occluderSeconds = 0.0;   /* lazy, soft shadow volume: the part of the time taken by their occluder set, made by the first render */
             double seconds = 0.0;
             bool embree = false;            /* the rays were cast with Embree (else the BVH of the demo) */
             int packetWidth = 1;            /* the rays cast at once (see DemoRayCaster) */
+            PixelCost visitedPerPixel;      /* the tree nodes visited (split tree, lazy) */
+            PixelCost shadowRaysPerPixel;   /* the shadow rays (Monte Carlo, soft shadow volume, and any point or directional light without a tree) */
         };
 
         /* The scene: triangles as consecutive triples of points. */
@@ -156,6 +170,9 @@ namespace visilibDemo
         /* Supersampling: aSide x aSide view rays per pixel, on a regular grid of the pixel, averaged. */
         void setSupersampling(int aSide) { mSupersampling = std::max(1, aSide); }
 
+        /* The random samples of the light, and of the ambient occlusion: another seed, other samples. 0 by default. */
+        void setSeed(unsigned aSeed) { mSeed = aSeed; }
+
         Method getMethod() const { return mMethod; }
         int getSamples() const { return mSamples; }
         int getSupersampling() const { return mSupersampling; }
@@ -191,6 +208,8 @@ namespace visilibDemo
             float visible = 0.0f;         /* the receiver: form factors (see VisibilitySplitTree::Lighting) */
             float undecided = 0.0f;
             float unoccluded = 0.0f;
+            unsigned visited = 0;         /* the cost of its lighting: tree nodes, shadow rays */
+            unsigned shadowRays = 0;
         };
         /* The view rays of a pixel, summed by what they met: the image is composed from these in either shading. */
         struct Pixel
@@ -205,6 +224,13 @@ namespace visilibDemo
             float ratio = 0.0f;           /* visible / unoccluded */
             float undecided = 0.0f;
             float unoccluded = 0.0f;      /* the largest */
+        };
+        /* The work of a pixel, summed over its rays (see Statistics::visitedPerPixel). Without initial values, and apart
+        from Pixel: the array is allocated by one thread within the time of the image, and set by those of the tiles. */
+        struct PixelWork
+        {
+            unsigned visited;
+            unsigned shadowRays;
         };
         /* Monte Carlo at the point of one view ray: the visible form factor is unoccluded x free / weights, the
         weights of its shadow rays summed in the order they were drawn, those of the free ones once they are cast. */
@@ -277,6 +303,9 @@ namespace visilibDemo
         double getUnoccluded(const visilib::MathVector3d& x, const visilib::MathVector3d& n) const;
         void lightFromTree(const visilib::VisibilitySplitTree& aTree, const visilib::MathVector3d& x, const visilib::MathVector3d& n, Sample& aSample, size_t& aVisited) const;
 
+        /* The distribution of the costs of the pixels, read by aCost, over those that show the receiver. */
+        PixelCost getPixelCost(unsigned PixelWork::* aCost) const;
+
         std::vector<visilib::MathVector3d> mTriangles;
         DemoRayCaster mCaster;
         bool mEmbree = true;
@@ -314,6 +343,7 @@ namespace visilibDemo
         bool mLightGeometry = true;                               /* scene mode: the triangles are lit too (else only the ground; the triangles get the flat shading) */
         double mOffset = 0.0;                                     /* scene mode, Monte Carlo: the shadow rays leave the surface this far */
         int mSupersampling = 1;
+        unsigned mSeed = 0;                                       /* see setSeed */
         bool mAmbient = false;                                    /* see setAmbientOcclusion */
         double mRadius = 0.0;
         bool mFalloff = false;
@@ -321,6 +351,7 @@ namespace visilibDemo
         std::unique_ptr<visilib::HelperTriangleMeshContainer> mLazyMeshes;
         std::unique_ptr<visilib::GeometryOccluderSet> mLazyOccluders;
         std::vector<Pixel> mPixels;
+        std::unique_ptr<PixelWork[]> mPixelWork; /* that of the pixels of samples > 0 */
         int mWidth = 0, mHeight = 0;
         Statistics mStatistics;
     };

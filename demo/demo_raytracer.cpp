@@ -787,7 +787,7 @@ namespace visilibDemo
                         const double wx = aCamera.viewport[0] + (x + (i + 0.5) / side) * pixelWidth;
                         const double wy = aCamera.viewport[1] + (mHeight - 1 - y + (j + 0.5) / side) * pixelHeight;
                         // a seed per ray: the light samples differ from one ray of the pixel to the next
-                        aTile.seeds.push_back(((unsigned(y) * unsigned(mWidth) + unsigned(x)) * unsigned(side * side) + unsigned(j * side + i)) * 2654435761u + 1u);
+                        aTile.seeds.push_back(((unsigned(y) * unsigned(mWidth) + unsigned(x)) * unsigned(side * side) + unsigned(j * side + i)) * 2654435761u + 1u + mSeed);
                         aTile.pixels.push_back(y * mWidth + x);
                         aTile.samples.push_back(Sample());
                         aTile.estimates.push_back(LightEstimate());
@@ -826,7 +826,12 @@ namespace visilibDemo
                 continue;
             if (hit < 0)
                 hit = -2;
-            shadeSample(origin + direction * t, hit, direction * (1.0 / direction.getNorm()), s, aTile, aVisited);
+            size_t visited = 0;
+            const size_t rayCount = aTile.shadowRays.size();
+            shadeSample(origin + direction * t, hit, direction * (1.0 / direction.getNorm()), s, aTile, visited);
+            aVisited += visited;
+            aTile.samples[s].visited = unsigned(visited);
+            aTile.samples[s].shadowRays = unsigned(aTile.shadowRays.size() - rayCount);
         }
 
         // 3. Monte Carlo: the shadow rays of all the points cast together, the free ones summed back to their point
@@ -857,9 +862,15 @@ namespace visilibDemo
         {
             const Sample& sample = aTile.samples[s];
             Pixel& pixel = mPixels[size_t(aTile.pixels[s])];
+            PixelWork& work = mPixelWork[size_t(aTile.pixels[s])];
             if (pixel.samples == 0)
+            {
                 pixel.hit = sample.hit;
+                work = PixelWork();
+            }
             pixel.samples++;
+            work.visited += sample.visited;
+            work.shadowRays += sample.shadowRays;
             if (sample.kind == SURFACE)
             {
                 pixel.surface++;
@@ -898,6 +909,9 @@ namespace visilibDemo
             begin = end;
         }
         std::stable_sort(ranges.begin(), ranges.end(), [](const Range& a, const Range& b) { return a.second - a.first < b.second - b.first; });
+
+        // the work of each point: tree nodes, or shadow rays for the soft shadow volume (its place no longer changes when it is lit)
+        const std::unique_ptr<unsigned[]> costs(new unsigned[somePoints.size()]);
 
         std::mutex mutex;
         std::condition_variable changed;
@@ -950,6 +964,7 @@ namespace visilibDemo
                 aStatistics.volumeTested += classification.tested;
                 aStatistics.volumeProjected += classification.projected;
                 aStatistics.volumeRays += classification.rays.size();
+                costs[aRange.first + k] = unsigned(classification.rays.size());
             }
             mCaster.castOccluded(aWork.rays);
             lap(3);
@@ -994,6 +1009,7 @@ namespace visilibDemo
             for (size_t i = aRange.first; i < aRange.second && !aStop; i++)
             {
                 LazyPoint& point = somePoints[i];
+                const size_t visited = tree.getStatistics().visited;
                 if (mAmbient)
                 {
                     point.visible = float(1.0 - anAmbient.getOcclusion(point.position));
@@ -1003,6 +1019,7 @@ namespace visilibDemo
                     const VisibilitySplitTree::Lighting lighting = aShadow.light(point.position, n);
                     point.visible = lighting.unoccluded > 0.0 ? float(std::min(1.0, lighting.visible / lighting.unoccluded) * point.unoccluded) : 0.0f;
                 }
+                costs[i] = unsigned(tree.getStatistics().visited - visited);
                 const size_t count = ++done;
                 if ((count & 255) == 0)
                     aProgress = aBegin + (anEnd - aBegin) * float(count) / float(somePoints.size());
@@ -1111,11 +1128,14 @@ namespace visilibDemo
 
         if (aStop)
             return;
-        for (const LazyPoint& point : somePoints)
+        unsigned PixelWork::* const cost = mMethod == SOFT_SHADOW_VOLUME && !mAmbient ? &PixelWork::shadowRays : &PixelWork::visited;
+        for (size_t i = 0; i < somePoints.size(); i++)
         {
+            const LazyPoint& point = somePoints[i];
             Pixel& pixel = mPixels[size_t(point.pixel)];
             pixel.visible += point.visible;
             pixel.ratio += point.unoccluded > 0.0f ? point.visible / point.unoccluded : 0.0f;
+            mPixelWork[size_t(point.pixel)].*cost += costs[i];
         }
     }
 
@@ -1125,6 +1145,7 @@ namespace visilibDemo
         mWidth = std::max(1, aWidth);
         mHeight = std::max(1, int(std::lround(double(mWidth) * aCamera.viewport[3] / std::max(1, aCamera.viewport[2]))));
         mPixels.assign(size_t(mWidth) * mHeight, Pixel());
+        mPixelWork.reset(new PixelWork[mPixels.size()]);
         mStatistics = Statistics();
         aProgress = 0.0f;
 
@@ -1154,6 +1175,7 @@ namespace visilibDemo
             if (!indices.empty())
                 mLazyMeshes->add(new HelperTriangleMesh(vertices, indices));
             mLazyOccluders.reset(DemoHelper::createOccluderSet(mLazyMeshes.get(), mBvhLeafSize));
+            mStatistics.occluderSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         }
         // the lazy method takes the rows of tiles by bands, lighting the points of a band together; the others, all at once
         const size_t rowSamples = size_t(mWidth) * size_t(cTileSide) * size_t(mSupersampling) * size_t(mSupersampling);
@@ -1218,6 +1240,44 @@ namespace visilibDemo
         mStatistics.embree = mCaster.isEmbree();
         mStatistics.packetWidth = mCaster.getPacketWidth();
         mStatistics.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        // not part of the time of the image
+        mStatistics.visitedPerPixel = getPixelCost(&PixelWork::visited);
+        mStatistics.shadowRaysPerPixel = getPixelCost(&PixelWork::shadowRays);
+    }
+
+    DemoRayTracer::PixelCost DemoRayTracer::getPixelCost(unsigned PixelWork::* aCost) const
+    {
+        PixelCost cost;
+        std::vector<unsigned> values;
+        for (size_t i = 0; i < mPixels.size(); i++)
+        {
+            if (mPixels[i].samples == 0)
+                continue;
+            const unsigned value = mPixelWork[i].*aCost;
+            cost.total += value;
+            if (mPixels[i].receiver == 0)
+                continue;
+            if (values.empty() || value > cost.max)
+            {
+                cost.max = value;
+                cost.worstX = int(i % size_t(mWidth));
+                cost.worstY = int(i / size_t(mWidth));
+            }
+            values.push_back(value);
+        }
+        if (values.empty())
+            return cost;
+        cost.mean = double(cost.total) / double(values.size());
+        // the nearest rank: the value of a pixel, never one in between
+        auto getRank = [&](double aShare)
+        {
+            const size_t rank = std::min(values.size() - 1, size_t(std::max(0.0, std::ceil(aShare * double(values.size())) - 1.0)));
+            std::nth_element(values.begin(), values.begin() + long(rank), values.end());
+            return size_t(values[rank]);
+        };
+        cost.median = getRank(0.5);
+        cost.p95 = getRank(0.95);
+        return cost;
     }
 
     void DemoRayTracer::getVisibilityRatios(std::vector<float>& someRatios) const

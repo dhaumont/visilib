@@ -1,0 +1,23 @@
+{
+  "settings": { "sceneRendering": { "maxSeconds": 60, "threads": 0 } },
+  "scenes": [
+    { "stem": "simple_cube", "settings": { "sourcePhi": 0.6 } },
+    { "stem": "degenerate_occlusion_fusion", "settings": { "scaling0": 0.2 } }
+  ],
+  "bakes": [
+    { "name": "finder", "settings": { "solverType": 0 } },
+    { "name": "sequential", "settings": { "solverType": 1 } }
+  ],
+  "images": {
+    "width": 1024, "height": 768, "repeat": 3, "cameras": "all",
+    "png": true, "shading": "irradiance", "intensity": 1.0, "errorScale": 0.1,
+    "referenceSamples": 2048,
+    "methods": [
+      { "name": "exact", "method": "split_tree" },
+      { "name": "mc64", "method": "monte_carlo", "samples": 64 },
+      { "name": "mc256", "method": "monte_carlo", "samples": 256 },
+      { "name": "lazy", "method": "lazy" },
+      { "name": "ssv64", "method": "soft_shadow_volume", "samples": 64 }
+    ]
+  }
+}

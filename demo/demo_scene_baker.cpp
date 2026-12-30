@@ -409,12 +409,12 @@ namespace visilibDemo
     }
 
     std::shared_ptr<VisibilityQueryResult> DemoSceneBaker::runQuery(const std::vector<float>& aLight, const std::vector<float>& aReceiver,
-        const VisibilityExactQueryConfiguration& aConfiguration, size_t aPatch, size_t aSlot, double& aSeconds)
+        const VisibilityExactQueryConfiguration& aConfiguration, size_t aPatch, size_t aSlot, Cost& aCost)
     {
         // no debugger: the bake runs many queries, and their debug data would only slow it down
         std::shared_ptr<VisibilityQueryResult> result = std::make_shared<VisibilityQueryResult>();
         if (mJob.maximumSeconds > 0.0)
-            result->getTimeout().setMaximumDuration(std::max(1e-3, mJob.maximumSeconds - aSeconds));
+            result->getTimeout().setMaximumDuration(std::max(1e-3, mJob.maximumSeconds - aCost.seconds));
         {
             std::lock_guard<std::mutex> lock(mMutex);
             mCurrent[aSlot] = result;
@@ -426,16 +426,18 @@ namespace visilibDemo
             std::lock_guard<std::mutex> lock(mMutex);
             mCurrent[aSlot] = nullptr;
         }
-        aSeconds += result->getTimeout().getElapsed();
+        aCost.queries++;
+        aCost.seconds += result->getTimeout().getElapsed();
+        aCost.statistics.add(result->getStatistics());
         if (!result->getMonsterCasePath().empty())
             mMonsterCaseCount++;
         if (mJob.maximumSeconds > 0.0 && result->getTimeout().isOver())
-            aSeconds = std::max(aSeconds, mJob.maximumSeconds);
+            aCost.seconds = std::max(aCost.seconds, mJob.maximumSeconds);
         return result;
     }
 
     bool DemoSceneBaker::bakeSegment(const std::vector<MathVector3d>& aReceiver, const VisibilityExactQueryConfiguration& aConfiguration,
-        size_t aPatch, size_t aSlot, int aNode, VisibilitySplitTree& aTree, double& aSeconds)
+        size_t aPatch, size_t aSlot, int aNode, VisibilitySplitTree& aTree, Cost& aCost)
     {
         const double cMaximumAngle = 140.0 * M_PI / 180.0;   // of the receiver, seen along the segment, for one strip
         /* Of the length. The tree is cut by the segment, not by the strip: any width gives the same light, exactly. A thin
@@ -484,7 +486,7 @@ namespace visilibDemo
                 if (part.size() < 3)
                     continue;
                 const bool negative = MathLineForms::throughReceiverPoint(u * scale, location, 1.0, getCenter(part)).evaluate((a + b) * 0.5) <= 0.0;
-                if (!bakeSegment(part, aConfiguration, aPatch, aSlot, negative ? children.first : children.second, aTree, aSeconds))
+                if (!bakeSegment(part, aConfiguration, aPatch, aSlot, negative ? children.first : children.second, aTree, aCost))
                     return false;
             }
             return true;
@@ -502,7 +504,7 @@ namespace visilibDemo
                     floats.push_back(float(x));
             return floats;
         };
-        std::shared_ptr<VisibilityQueryResult> result = runQuery(toFloats({ a - e, b - e, b + e, a + e }), toFloats(aReceiver), aConfiguration, aPatch, aSlot, aSeconds);
+        std::shared_ptr<VisibilityQueryResult> result = runQuery(toFloats({ a - e, b - e, b + e, a + e }), toFloats(aReceiver), aConfiguration, aPatch, aSlot, aCost);
         std::shared_ptr<const VisibilitySplitTree> tree = result->getSplitTree();
         if (mStop || !result->isComplete() || tree == nullptr || !tree->isValid())
             return false;
@@ -510,10 +512,11 @@ namespace visilibDemo
         return true;
     }
 
-    bool DemoSceneBaker::bakeSide(size_t aPatch, size_t aSide, size_t aTile, double aTolerance, size_t aSlot, DemoBakeEntry& anEntry)
+    bool DemoSceneBaker::bakeSide(size_t aPatch, size_t aSide, size_t aTile, double aTolerance, size_t aSlot, DemoBakeEntry& anEntry, Cost& aCost)
     {
         const DemoReceiverPatch& patch = mScene->getPatches()[aPatch];
         anEntry = DemoBakeEntry();
+        aCost = Cost();
         std::vector<float> receiver = getReceiver(patch, aSide);
         if (mJob.ambientOcclusion)
         {
@@ -527,14 +530,13 @@ namespace visilibDemo
             for (const MathVector3d& p : tiles[aTile])
                 for (double x : { p.x, p.y, p.z })
                     source.push_back(float(x));
-            double seconds = 0.0;
-            const std::shared_ptr<VisibilityQueryResult> result = runQuery(source, receiver, mJob.config, aPatch, aSlot, seconds);
-            anEntry.seconds = float(seconds);
+            const std::shared_ptr<VisibilityQueryResult> result = runQuery(source, receiver, mJob.config, aPatch, aSlot, aCost);
+            anEntry.seconds = float(aCost.seconds);
             if (mStop)
                 return false;
             anEntry.tree = result->getSplitTree();
             anEntry.status = result->isComplete() && anEntry.tree != nullptr && anEntry.tree->isValid() ? DemoBakeStatus::TREE
-                : mJob.maximumSeconds > 0.0 && seconds >= mJob.maximumSeconds ? DemoBakeStatus::TIMED_OUT : DemoBakeStatus::FAILED;
+                : mJob.maximumSeconds > 0.0 && aCost.seconds >= mJob.maximumSeconds ? DemoBakeStatus::TIMED_OUT : DemoBakeStatus::FAILED;
             if (anEntry.status != DemoBakeStatus::TREE)
                 anEntry.tree = nullptr;
             return true;
@@ -560,7 +562,6 @@ namespace visilibDemo
         const bool wantsTree = mJob.config.isRequested(VisibilityExactQueryConfiguration::LIGHTING);
         const bool wantsArcs = mJob.config.isRequested(VisibilityExactQueryConfiguration::SHADOW_DISCONTINUITIES);
         const bool segment = mJob.config.getLightType() == VisibilityLightType::AREA && mJob.light.size() == 6;
-        double seconds = 0.0;
         std::shared_ptr<const VisibilitySplitTree> tree;
         bool complete = true, arcsRequired = wantsArcs;
         if (segment && wantsTree)
@@ -569,7 +570,7 @@ namespace visilibDemo
             config.postProcessing = VisibilityExactQueryConfiguration::LIGHTING;
             std::shared_ptr<VisibilitySplitTree> segmentTree = std::make_shared<VisibilitySplitTree>();
             segmentTree->reset(VisibilityLightType::AREA, toPoints(mJob.light), toPoints(receiver), MathVector3d(0, 0, 0));
-            complete = bakeSegment(toPoints(receiver), config, aPatch, aSlot, 0, *segmentTree, seconds);
+            complete = bakeSegment(toPoints(receiver), config, aPatch, aSlot, 0, *segmentTree, aCost);
             segmentTree->finish(complete);
             tree = segmentTree;
         }
@@ -579,7 +580,7 @@ namespace visilibDemo
             VisibilityExactQueryConfiguration config = mJob.config;
             if (segment && wantsTree)
                 config.postProcessing = VisibilityExactQueryConfiguration::SHADOW_DISCONTINUITIES;
-            result = runQuery(light, receiver, config, aPatch, aSlot, seconds);
+            result = runQuery(light, receiver, config, aPatch, aSlot, aCost);
             if (segment && wantsTree)
             {
                 // the arcs of the segment itself: its query fails on some receivers, the tree is kept without them
@@ -591,7 +592,7 @@ namespace visilibDemo
                 tree = result->getSplitTree();
             }
         }
-        anEntry.seconds = float(seconds);
+        anEntry.seconds = float(aCost.seconds);
         if (mStop)
             return false;   // stopped: the query is dropped
         std::vector<ShadowDiscontinuityArc> arcs;
@@ -605,7 +606,7 @@ namespace visilibDemo
             for (const ShadowDiscontinuityArc& arc : arcs)
                 anEntry.traces.push_back(ShadowDiscontinuityTrace(arc));
         }
-        else if (mJob.maximumSeconds > 0.0 && seconds >= mJob.maximumSeconds)
+        else if (mJob.maximumSeconds > 0.0 && aCost.seconds >= mJob.maximumSeconds)
         {
             anEntry.status = DemoBakeStatus::TIMED_OUT;
         }
@@ -715,7 +716,8 @@ namespace visilibDemo
                     break;
                 const size_t p = work[w].patch, side = work[w].side, light = work[w].light;
                 DemoBakeEntry entry;
-                if (!bakeSide(p, side, light, tolerance, aSlot, entry))
+                Cost cost;
+                if (!bakeSide(p, side, light, tolerance, aSlot, entry, cost))
                     break;
                 std::lock_guard<std::mutex> lock(mFileMutex);
                 if (mStop)
@@ -730,6 +732,8 @@ namespace visilibDemo
                     break;
                 }
                 mScene->setEntry(light, p, side, entry);
+                if (mJob.onRecord)
+                    mJob.onRecord(p, side, light, entry, cost);
                 if (mJob.maximumRecords > 0 && ++records >= mJob.maximumRecords)
                     requestStop();
             }

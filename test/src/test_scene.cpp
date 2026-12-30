@@ -38,6 +38,8 @@ bake of their split trees, its file, and the resume of an interrupted bake. */
 #include "../demo/demo_scene_receivers.h"
 #include "../demo/demo_bake_file.h"
 #include "../demo/demo_scene_baker.h"
+#include "../demo/demo_raytracer.h"
+#include "../demo/demo_scene_setup.h"
 #include "helper_synthetic_mesh_builder.h"
 #include "test_definition.h"
 #include "math_line_halfspace.h"
@@ -917,6 +919,209 @@ namespace
         return true;
     }
 
+    /* What the queries of the bake cost (DemoSceneBaker::Job::onRecord): one call per record, and the counters of each side
+    those of its query run alone. A segment light runs several queries for a side, an unlit side none. */
+    bool checkBakeCosts(std::string& errorMessage)
+    {
+        const std::string folder = (std::filesystem::temp_directory_path() / "visilib_scene_cost_test").string();
+        std::filesystem::create_directories(folder);
+        struct Record
+        {
+            size_t patch, side;
+            DemoBakeStatus status;
+            float seconds;
+            DemoSceneBaker::Cost cost;
+        };
+        for (int l = 0; l < 2; l++)
+        {
+            const std::string path = folder + "/cost.vbake";
+            std::filesystem::remove(path);
+            BakeScene a(path);
+            if (l == 1)
+                a.job.light.resize(6);   // a segment
+            std::vector<Record> records;
+            a.job.onRecord = [&records](size_t aPatch, size_t aSide, size_t aLight, const DemoBakeEntry& anEntry, const DemoSceneBaker::Cost& aCost)
+            {
+                if (aLight == 0)
+                    records.push_back(Record{ aPatch, aSide, anEntry.status, anEntry.seconds, aCost });
+            };
+            DemoBakeFile::OpenResult opened;
+            std::shared_ptr<DemoBakedScene> scene = a.open(opened);
+            a.bake(scene, 0);
+            SCENE_CHECK(records.size() == scene->getCounts(0).total);
+
+            std::unique_ptr<HelperTriangleMeshContainer> occluders(DemoSceneBaker::createOccluders(a.triangles));
+            std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(occluders.get()));
+            size_t compared = 0, queries = 0;
+            long long splits = 0;
+            for (const Record& record : records)
+            {
+                const HelperQueryStatistics& cost = record.cost.statistics;
+                queries += record.cost.queries;
+                splits += cost.counters[POLYTOPE_SPLIT_COUNT];
+                SCENE_CHECK(record.status == scene->getEntry(0, record.patch, record.side).status && record.seconds == float(record.cost.seconds));
+                SCENE_CHECK((record.cost.queries == 0) == (record.status == DemoBakeStatus::UNLIT));
+                if (record.cost.queries == 0)
+                {
+                    SCENE_CHECK(cost.counters == HelperQueryStatistics().counters && cost.seconds == HelperQueryStatistics().seconds);
+                    continue;
+                }
+                SCENE_CHECK(cost.seconds[VISIBILITY_QUERY] > 0.0);
+                if (l == 1)
+                    continue;
+                const std::vector<float> receiver = DemoSceneBaker::getReceiver(a.patches[record.patch], record.side);
+                const std::vector<float> light = DemoSceneBaker::getLightFacing(a.job.light, receiver, a.job.config.getLightType());
+                VisibilityQueryResult result;
+                visilib::computeVisibility(occluderSet.get(), &light[0], light.size() / 3, &receiver[0], receiver.size() / 3, a.job.config, result);
+                SCENE_CHECK(record.cost.queries == 1 && result.getStatistics().counters == cost.counters);
+                compared++;
+            }
+            SCENE_CHECK(splits > 0 && (l == 1 ? queries > 0 : compared > 0));
+            std::cout << "    costs, " << (l == 0 ? "area" : "segment") << " light: " << records.size() << " records, " << queries << " queries, " << splits << " splits, "
+                << compared << " compared with their query alone" << std::endl;
+        }
+
+        // a query stopped by its budget keeps its counters; the next one on the result starts from zero
+        {
+            DemoConfiguration c = DemoConfiguration::defaultsFor(DemoConfiguration::SCENE_RENDERING);
+            c.occluders = "cubes_and_grid_100";
+            std::string message;
+            std::unique_ptr<HelperTriangleMeshContainer> container(DemoSceneSetup::createScene(c, nullptr, message));
+            SCENE_CHECK(container != nullptr);
+            std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(container.get()));
+            std::vector<float> light, ground;
+            DemoSceneSetup::generateLightingPolygons(c, container.get(), light, ground);
+            const VisibilityExactQueryConfiguration config = DemoSceneBaker::makeConfiguration(DemoSceneSetup::makeQueryConfiguration(c));
+            VisibilityQueryResult result;
+            result.getTimeout().setMaximumDuration(0.05);
+            visilib::computeVisibility(occluderSet.get(), &light[0], light.size() / 3, &ground[0], ground.size() / 3, config, result);
+            SCENE_CHECK(!result.isComplete() && result.getTimeout().isOver());
+            SCENE_CHECK(result.getStatistics().counters[POLYTOPE_SPLIT_COUNT] > 0 && result.getStatistics().seconds[VISIBILITY_QUERY] >= 0.04);
+            std::cout << "    a query stopped after 0.05 s: " << result.getStatistics().counters[POLYTOPE_SPLIT_COUNT] << " splits kept" << std::endl;
+            result.clear();
+            SCENE_CHECK(result.getStatistics().counters == HelperQueryStatistics().counters);
+        }
+
+        std::filesystem::remove_all(folder);
+        return true;
+    }
+
+    /* The setup shared by the demo and the benchmark program, headless: settings written to a file and read back make the
+    same bake; the costs of the pixels of the image of each method add up to its totals; the seed changes the samples of
+    Monte Carlo, and nothing else. */
+    bool checkSetup(std::string& errorMessage)
+    {
+        const std::string folder = (std::filesystem::temp_directory_path() / "visilib_scene_setup_test").string();
+        std::filesystem::create_directories(folder);
+        DemoConfiguration c = DemoConfiguration::defaultsFor(DemoConfiguration::SCENE_RENDERING);
+        c.occluders = "simple_cube";
+        c.sceneSplitSize = 0.25;
+        c.sourcePhi = 0.37f;
+        uint64_t hashes[2] = { 0, 0 };
+        std::unique_ptr<HelperTriangleMeshContainer> container;
+        std::vector<float> light, ground;
+        std::shared_ptr<DemoBakedScene> bake;
+        DemoSceneBaker::Job job;
+        std::string message;
+        for (int k = 0; k < 2; k++)
+        {
+            if (k == 1)
+            {
+                c.writeConfig(folder + "/case.json");
+                c = DemoConfiguration::defaultsFor(DemoConfiguration::SCENE_RENDERING);
+                c.readConfig(folder + "/case.json");
+            }
+            container.reset(DemoSceneSetup::createScene(c, nullptr, message));
+            SCENE_CHECK(container != nullptr);
+            DemoSceneSetup::generateLightingPolygons(c, container.get(), light, ground);
+            DemoSceneSetup::EnlargedGround enlarged;
+            SCENE_CHECK(DemoSceneSetup::makeJob(c, DemoSceneSetup::makeQueryConfiguration(c), *container, light, ground, folder + "/setup.vbake", enlarged, bake, job, message));
+            hashes[k] = job.hash;
+        }
+        SCENE_CHECK(hashes[0] == hashes[1] && hashes[0] != 0);
+        std::filesystem::remove(job.path);
+        SCENE_CHECK(DemoBakeFile::open(job.path, job.hash, *bake, false, message) == DemoBakeFile::CREATED);
+        DemoSceneBaker baker;
+        SCENE_CHECK(baker.start(bake, job));
+        while (baker.isRunning())
+        {
+            baker.poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+
+        VisibilityLightGeometry geometry;
+        SCENE_CHECK(DemoSceneSetup::getSceneLight(c, light, ground, geometry));
+        DemoCamera camera;
+        DemoCamera::Pose pose;
+        pose.position[1] = -2.0;
+        pose.position[2] = 1.2;
+        const double length = std::sqrt(2.0 * 2.0 + 0.8 * 0.8);
+        pose.direction[1] = 2.0 / length;
+        pose.direction[2] = -0.8 / length;
+        pose.up[1] = 0.8 / length;
+        pose.up[2] = 2.0 / length;
+        const int width = 160, height = 120;
+        DemoCamera::getPoseModelview(pose, DemoCamera::getPoseDistance(DemoCamera::PERSPECTIVE, 1.0, 45.0, width, height), 1.0, camera.modelview);
+        DemoCamera::getProjection(DemoCamera::PERSPECTIVE, 45.0, 1.0, width, height, width, height, camera.projection);
+        camera.viewport[2] = width;
+        camera.viewport[3] = height;
+        std::atomic<float> progress(0.0f);
+        std::atomic<bool> stop(false);
+        std::vector<float> reference;
+        for (int method : { int(DemoRayTracer::SPLIT_TREE), int(DemoRayTracer::MONTE_CARLO), int(DemoRayTracer::LAZY), int(DemoRayTracer::SOFT_SHADOW_VOLUME) })
+        {
+            c.display.softShadowMethod = method;
+            c.display.softShadowSamples = 16;
+            for (int side = 1; side <= 2; side++)
+            {
+                c.display.softShadowSupersampling = side;
+                DemoRayTracer tracer;
+                DemoSceneSetup::setRayTracer(tracer, c, *container);
+                DemoSceneSetup::setRayTracerScene(tracer, c, geometry, bake->getGroundPolygon(0), DemoSceneSetup::readsTrees(c) ? bake : nullptr);
+                SCENE_CHECK(int(tracer.getMethod()) == method);
+                tracer.render(camera, width, progress, stop);
+                const DemoRayTracer::Statistics& s = tracer.getStatistics();
+                const DemoRayTracer::PixelCost& nodes = s.visitedPerPixel;
+                const DemoRayTracer::PixelCost& rays = s.shadowRaysPerPixel;
+                const bool trees = method == DemoRayTracer::SPLIT_TREE || method == DemoRayTracer::LAZY;
+                SCENE_CHECK(s.receiverPixels > 1000 && s.unresolvedPixels == 0);
+                SCENE_CHECK(rays.total == s.shadowRays && (nodes.total > 0) == trees && (rays.total > 0) == !trees);
+                if (side == 1)   // a view ray per pixel: the mean of the image is that of its pixels
+                    SCENE_CHECK(std::fabs(nodes.mean - s.meanVisited) <= 1e-9 * s.meanVisited);
+                for (const DemoRayTracer::PixelCost* cost : { &nodes, &rays })
+                {
+                    SCENE_CHECK(cost->median <= cost->p95 && cost->p95 <= cost->max && cost->mean <= double(cost->max));
+                    SCENE_CHECK(cost->worstX >= 0 && cost->worstX < width && cost->worstY >= 0 && cost->worstY < height);
+                    SCENE_CHECK(std::fabs(cost->mean * double(s.receiverPixels) - double(cost->total)) <= 1e-6 * double(cost->total));
+                }
+                const DemoRayTracer::PixelCost& cost = trees ? nodes : rays;
+                std::cout << "    method " << method << ", " << side * side << " rays per pixel: " << (trees ? "nodes" : "shadow rays") << " per pixel " << cost.mean << ", median "
+                    << cost.median << ", 95% " << cost.p95 << ", largest " << cost.max << " at " << cost.worstX << ", " << cost.worstY << std::endl;
+
+                std::vector<float> ratios;
+                tracer.getVisibilityRatios(ratios);
+                if (side == 2)
+                    continue;
+                // the seed: the default again gives the same image, another one another noise about it
+                size_t differing[2] = { 0, 0 };
+                for (int k = 0; k < 2; k++)
+                {
+                    std::vector<float> again;
+                    tracer.setSeed(k == 0 ? 0u : 12345u);
+                    tracer.render(camera, width, progress, stop);
+                    tracer.getVisibilityRatios(again);
+                    for (size_t i = 0; i < again.size(); i++)
+                        differing[k] += again[i] != ratios[i] ? 1 : 0;
+                }
+                SCENE_CHECK(differing[0] == 0 && (differing[1] > 0) == !trees);
+            }
+        }
+
+        container.reset();
+        std::filesystem::remove_all(folder);
+        return true;
+    }
+
     /* The frustum of the bake order (DemoCamera): a camera at z = 10 looking down -z, 90 degrees, near 1, far 100. And
     the matrix it is made of (MathMatrix4d): its product and inverse. */
     bool checkFrustum(std::string& errorMessage)
@@ -961,5 +1166,6 @@ namespace
 
 bool SceneBakeTest(std::string& errorMessage)
 {
-    return checkOccluderPreview(errorMessage) && checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage) && checkBakeSegment(errorMessage);
+    return checkOccluderPreview(errorMessage) && checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage) && checkBakeSegment(errorMessage)
+        && checkBakeCosts(errorMessage) && checkSetup(errorMessage);
 }

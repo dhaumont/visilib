@@ -179,5 +179,6 @@ ENABLE_TESTING()
 
 add_subdirectory(visilib)
 add_subdirectory(demo)
+add_subdirectory(bench)
 add_subdirectory(test)
 

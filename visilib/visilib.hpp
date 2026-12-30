@@ -188,6 +188,7 @@ inline VisibilityResult runExactQuery(GeometryOccluderSet* scene, const float* v
         }
         result.addToDebugger(*someArcs);
     }
+    result.setStatistics(query->getStatistic()->getQueryStatistics());
 
     if (debugger)
     {
