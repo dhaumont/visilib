@@ -41,6 +41,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "../demo/demo_helper.h"
 #include "test_definition.h"
 #include "test_image.h"
+#ifdef ENABLE_CDDLIB
+#include "cddlib_polyhedron.h"
+#endif
 #include "visibility_occluder_ordering.h"
 #include "plucker_polytope_builder.h"
 #include "plucker_polytope_lattice_check.h"
@@ -2561,4 +2564,508 @@ bool SolverLatticeCheckTest(std::string&)
     LATTICE_CHECK(checkLatticeOfCube());
     return true;
 }
+
+#ifdef ENABLE_CDDLIB
+/* The initial cell against the exact hull of the same lines, by cddlib (cddlib_polyhedron.h). The lines are numbered as there:
+i * (vertices of the second polygon) + j. */
+namespace
+{
+    typedef std::set<size_t> LineSet;
+    typedef std::pair<size_t, size_t> LinePair;
+
+    /** @brief A pair of polygons, of small integer coordinates*/
+    struct HullCase
+    {
+        std::string mName;
+        CddlibPolygon mSource;
+        CddlibPolygon mReceiver;
+        bool mIsGeneral;  /**< @brief Drawn at random: nothing degenerate was put in it*/
+        CddlibHull mReference = CddlibHull();
+    };
+
+    /** @brief The initial cell as the builder made it*/
+    struct BuiltHull
+    {
+        std::map<size_t, LineSet> mHyperplanes;  /**< @brief The lines on each hyperplane, by the descriptions*/
+        std::set<LinePair> mEdges;
+        size_t mSourceHyperplaneCount = 0;       /**< @brief The first hyperplanes are those of the edges of the polygons*/
+        size_t mRank = 0;
+    };
+
+    struct HullDifference
+    {
+        std::vector<LineSet> mMissingFacets;     /**< @brief Facets of the hull no hyperplane has exactly the lines of*/
+        std::vector<LineSet> mForeignFacets;     /**< @brief Hyperplanes added by the builder that are no facet*/
+        std::vector<LinePair> mMissingEdges;
+        std::vector<LinePair> mSpuriousEdges;
+        size_t mSourceHyperplanes = 0;           /**< @brief Hyperplanes of source edges that are no facet: no error*/
+        std::vector<std::pair<LineSet, LineSet>> mIncomplete; /**< @brief Among them, those a line lies on and is not described on: the lines described, and those left out*/
+        bool mIsRankWrong = false;
+
+        bool isEmpty() const
+        {
+            return mMissingFacets.empty() && mForeignFacets.empty() && mMissingEdges.empty() && mSpuriousEdges.empty() && !mIsRankWrong;
+        }
+    };
+
+    /** @brief The edges of the hull: two distinct lines, when no third one lies on all the facets they share*/
+    std::set<LinePair> getReferenceEdges(const CddlibHull& aHull)
+    {
+        std::set<LinePair> edges;
+        const size_t n = aHull.mRepresentatives.size();
+        for (size_t a = 0; a < n; a++)
+        {
+            for (size_t b = a + 1; b < n; b++)
+            {
+                if (aHull.mRepresentatives[a] != a || aHull.mRepresentatives[b] != b)
+                {
+                    continue;
+                }
+                std::vector<bool> isHolder(n, true);
+                for (const std::vector<size_t>& facet : aHull.mFacets)
+                {
+                    if (std::binary_search(facet.begin(), facet.end(), a) && std::binary_search(facet.begin(), facet.end(), b))
+                    {
+                        for (size_t line = 0; line < n; line++)
+                        {
+                            isHolder[line] = isHolder[line] && std::binary_search(facet.begin(), facet.end(), line);
+                        }
+                    }
+                }
+                size_t holders = 0;
+                for (size_t line = 0; line < n; line++)
+                {
+                    holders += isHolder[line] && aHull.mRepresentatives[line] == line ? 1 : 0;
+                }
+                if (holders == 2)
+                {
+                    edges.insert(LinePair(a, b));
+                }
+            }
+        }
+        return edges;
+    }
+
+    HullDifference compareHulls(const CddlibHull& aReference, const BuiltHull& aBuilt)
+    {
+        HullDifference difference;
+        std::set<LineSet> facets;
+        for (const std::vector<size_t>& facet : aReference.mFacets)
+        {
+            facets.insert(LineSet(facet.begin(), facet.end()));
+        }
+        std::set<LineSet> found;
+        for (const std::pair<const size_t, LineSet>& hyperplane : aBuilt.mHyperplanes)
+        {
+            if (facets.count(hyperplane.second) != 0)
+            {
+                found.insert(hyperplane.second);
+            }
+            else if (hyperplane.first < aBuilt.mSourceHyperplaneCount)
+            {
+                difference.mSourceHyperplanes++;
+                // the lines on a hyperplane the hull is on one side of are a face: all those the facets through them share
+                LineSet face;
+                for (size_t line = 0; line < aReference.mRepresentatives.size(); line++)
+                {
+                    face.insert(face.end(), line);
+                }
+                for (const LineSet& facet : facets)
+                {
+                    if (std::includes(facet.begin(), facet.end(), hyperplane.second.begin(), hyperplane.second.end()))
+                    {
+                        LineSet common;
+                        std::set_intersection(face.begin(), face.end(), facet.begin(), facet.end(), std::inserter(common, common.end()));
+                        face.swap(common);
+                    }
+                }
+                LineSet left;
+                std::set_difference(face.begin(), face.end(), hyperplane.second.begin(), hyperplane.second.end(), std::inserter(left, left.end()));
+                if (!left.empty())
+                {
+                    difference.mIncomplete.push_back(std::make_pair(hyperplane.second, left));
+                }
+            }
+            else
+            {
+                difference.mForeignFacets.push_back(hyperplane.second);
+            }
+        }
+        std::set_difference(facets.begin(), facets.end(), found.begin(), found.end(), std::back_inserter(difference.mMissingFacets));
+
+        // two copies of one line are one vertex: an edge between them joins nothing
+        std::set<LinePair> built;
+        for (const LinePair& edge : aBuilt.mEdges)
+        {
+            const size_t a = aReference.mRepresentatives[edge.first];
+            const size_t b = aReference.mRepresentatives[edge.second];
+            if (a != b)
+            {
+                built.insert(LinePair(std::min(a, b), std::max(a, b)));
+            }
+        }
+        const std::set<LinePair> expected = getReferenceEdges(aReference);
+        std::set_difference(expected.begin(), expected.end(), built.begin(), built.end(), std::back_inserter(difference.mMissingEdges));
+        std::set_difference(built.begin(), built.end(), expected.begin(), expected.end(), std::back_inserter(difference.mSpuriousEdges));
+        difference.mIsRankWrong = aBuilt.mRank != aReference.mRank;
+        return difference;
+    }
+
+    template<class S>
+    BuiltHull buildInitialHull(const HullCase& aCase, NormalizationType aNormalization = NO_NORMALIZATION, double aScale = 1.0)
+    {
+        typedef MathPlucker6<S> L;
+        auto toPolygon = [aScale](const CddlibPolygon& aPolygon)
+        {
+            std::vector<MathVector3d> vertices;
+            for (const std::array<double, 3>& v : aPolygon)
+            {
+                vertices.push_back(MathVector3d(v[0] * aScale, v[1] * aScale, v[2] * aScale));
+            }
+            return GeometryConvexPolygon(vertices);
+        };
+        GeometryConvexPolygon source = toPolygon(aCase.mSource);
+        GeometryConvexPolygon receiver = toPolygon(aCase.mReceiver);
+        PluckerPolyhedron<L> polyhedron;
+        MathVector3d axis = MathGeometry::getGravityCenter(receiver) - MathGeometry::getGravityCenter(source);
+        axis.normalize();
+        const MathPluckerNormalization<L, S> normalization(aNormalization, convert<MathVector3_<S>>(axis));
+        PluckerPolytopeBuilder<L, S> builder(normalization, MathArithmetic<S>::Tolerance());
+        std::unique_ptr<PluckerPolytope<L>> polytope(builder.build(source, receiver, &polyhedron));
+
+        // the builder adds the edges of the polygons (three at least for each), the lines, then the other facets
+        BuiltHull built;
+        const size_t first = std::max(size_t(3), aCase.mSource.size()) + std::max(size_t(3), aCase.mReceiver.size());
+        built.mSourceHyperplaneCount = first;
+        built.mRank = polyhedron.getCommonFacetsForEdge() + 2;
+        for (size_t line = 0; line < aCase.mSource.size() * aCase.mReceiver.size(); line++)
+        {
+            for (size_t facet : polyhedron.getFacetsDescription(first + line))
+            {
+                built.mHyperplanes[facet].insert(line);
+            }
+        }
+        for (const LinePair& edge : polytope->getEdges())
+        {
+            built.mEdges.insert(LinePair(edge.first - first, edge.second - first));
+        }
+        return built;
+    }
+
+    /** @brief A strictly convex polygon of aCount vertices of integer coordinates in [-aRange, aRange]^2, counterclockwise*/
+    std::vector<std::array<int, 2>> drawConvexPolygon(size_t aCount, int aRange, std::mt19937& aGenerator)
+    {
+        std::uniform_int_distribution<int> uniform(-aRange, aRange);
+        auto turn = [](const std::array<int, 2>& a, const std::array<int, 2>& b, const std::array<int, 2>& c)
+        {
+            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        };
+        while (true)
+        {
+            std::vector<std::array<int, 2>> points;
+            for (size_t i = 0; i < 6 * aCount; i++)
+            {
+                points.push_back({ uniform(aGenerator), uniform(aGenerator) });
+            }
+            std::sort(points.begin(), points.end());
+            points.erase(std::unique(points.begin(), points.end()), points.end());
+            if (aCount < 3)
+            {
+                std::shuffle(points.begin(), points.end(), aGenerator);
+                points.resize(aCount);
+                return points;
+            }
+            // the monotone chain, lower then upper, without aligned points
+            std::vector<std::array<int, 2>> hull;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                const size_t start = hull.size();
+                for (const std::array<int, 2>& p : points)
+                {
+                    while (hull.size() >= start + 2 && turn(hull[hull.size() - 2], hull.back(), p) <= 0)
+                    {
+                        hull.pop_back();
+                    }
+                    hull.push_back(p);
+                }
+                hull.pop_back();
+                std::reverse(points.begin(), points.end());
+            }
+            while (hull.size() > aCount)
+            {
+                hull.erase(hull.begin() + static_cast<long>(aGenerator() % hull.size()));
+            }
+            if (hull.size() == aCount)
+            {
+                return hull;
+            }
+        }
+    }
+
+    /** @brief The polygon in the plane x = aDistance + aSlopeY y + aSlopeZ z*/
+    CddlibPolygon placePolygon(const std::vector<std::array<int, 2>>& aPolygon, int aDistance, int aSlopeY, int aSlopeZ)
+    {
+        CddlibPolygon placed;
+        for (const std::array<int, 2>& p : aPolygon)
+        {
+            placed.push_back({ double(aDistance + aSlopeY * p[0] + aSlopeZ * p[1]), double(p[0]), double(p[1]) });
+        }
+        return placed;
+    }
+
+    std::vector<HullCase> getHullCases()
+    {
+        std::vector<HullCase> cases;
+        const std::vector<std::array<int, 2>> square = { { -2, -2 }, { 2, -2 }, { 2, 2 }, { -2, 2 } };
+        const std::vector<std::array<int, 2>> shifted = { { -1, -3 }, { 3, -3 }, { 3, 1 }, { -1, 1 } };
+        const std::vector<std::array<int, 2>> small = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
+        const std::vector<std::array<int, 2>> diamond = { { -2, 0 }, { 0, -2 }, { 2, 0 }, { 0, 2 } };
+        const std::vector<std::array<int, 2>> triangle = { { -2, -2 }, { 2, -2 }, { 0, 3 } };
+        const std::vector<std::array<int, 2>> parallel = { { -3, -1 }, { 1, -1 }, { 2, 4 } };
+        const std::vector<std::array<int, 2>> octagon = { { 3, 1 }, { 1, 3 }, { -1, 3 }, { -3, 1 }, { -3, -1 }, { -1, -3 }, { 1, -3 }, { 3, -1 } };
+        auto add = [&](const std::string& aName, const CddlibPolygon& aSource, const CddlibPolygon& aReceiver)
+        {
+            cases.push_back(HullCase{ aName, aSource, aReceiver, false, CddlibHull() });
+        };
+        add("the same square twice", placePolygon(square, 0, 0, 0), placePolygon(square, 8, 0, 0));
+        add("homothetic squares", placePolygon(small, 0, 0, 0), placePolygon(square, 8, 0, 0));
+        add("a square and it shifted", placePolygon(square, 0, 0, 0), placePolygon(shifted, 8, 0, 0));
+        add("a square and a diamond", placePolygon(square, 0, 0, 0), placePolygon(diamond, 8, 0, 0));
+        add("parallel edges", placePolygon(triangle, 0, 0, 0), placePolygon(parallel, 8, 0, 0));
+        add("the same octagon twice", placePolygon(octagon, 0, 0, 0), placePolygon(octagon, 8, 0, 0));
+        // the plane of the receiver, x = 6 + 2 y, holds the edge y = -3 of the source
+        add("an edge in the plane of the other", { { 0, -3, -1 }, { 0, -3, 2 }, { 0, 1, 1 } }, { { 6, 0, -2 }, { 10, 2, 0 }, { 8, 1, 3 } });
+        // the first edge of the source, in the plane z = 0, runs through the first vertex of the receiver: two lines are one
+        add("an edge through a vertex of the other", { { 0, 0, 0 }, { 2, 0, 0 }, { 1, 3, 0 } }, { { 9, 0, 0 }, { 9, 3, 1 }, { 10, 1, 4 } });
+        // ... or crosses the first edge of the receiver, which is in the plane of the source
+        add("an edge pointing at an edge of the other", { { 0, 0, 0 }, { 2, 0, 0 }, { 1, 3, 0 } }, { { 9, -1, 0 }, { 9, 1, 0 }, { 10, 0, 4 } });
+        add("a point in front of a square", { { 0, 0, 0 } }, placePolygon(square, 8, 0, 0));
+        add("a segment parallel to a side of a square", { { 0, -1, 0 }, { 0, 1, 0 } }, placePolygon(square, 8, 0, 0));
+        add("two parallel segments", { { 0, -1, 0 }, { 0, 1, 0 } }, { { 8, -2, 1 }, { 8, 3, 1 } });
+
+        struct Size { size_t mFirst, mSecond, mCount; };
+        std::mt19937 generator(29);
+        std::uniform_int_distribution<int> slope(-1, 1);
+        for (const Size& size : { Size{ 1, 3, 10 }, Size{ 1, 6, 10 }, Size{ 2, 2, 10 }, Size{ 2, 3, 10 }, Size{ 3, 2, 10 }, Size{ 2, 4, 10 }, Size{ 3, 3, 30 }, Size{ 3, 4, 20 },
+                                  Size{ 4, 4, 20 }, Size{ 3, 6, 10 }, Size{ 5, 5, 5 }, Size{ 6, 6, 3 }, Size{ 8, 8, 1 } })
+        {
+            for (size_t i = 0; i < size.mCount; i++)
+            {
+                const bool isTilted = i % 2 == 1;
+                auto draw = [&](size_t aCount, int aDistance)
+                {
+                    const std::vector<std::array<int, 2>> polygon = drawConvexPolygon(aCount, 100, generator);
+                    const int slopeY = isTilted ? slope(generator) : 0;
+                    const int slopeZ = isTilted ? slope(generator) : 0;
+                    return placePolygon(polygon, aDistance, slopeY, slopeZ);
+                };
+                HullCase drawn;
+                drawn.mName = "random " + std::to_string(size.mFirst) + " x " + std::to_string(size.mSecond) + " #" + std::to_string(i) + (isTilted ? " tilted" : " parallel");
+                drawn.mSource = draw(size.mFirst, 0);
+                drawn.mReceiver = draw(size.mSecond, 1000);
+                drawn.mIsGeneral = true;
+                cases.push_back(drawn);
+            }
+        }
+        return cases;
+    }
+
+    /** @brief Whether each polygon lies on one side of the plane of the other, touching it at most: the builder is given such
+    pairs only (see VisibilityExactQuery_::createInitialPolygons). The coordinates are integers: the signs are exact.*/
+    bool areFacingPolygons(const HullCase& aCase)
+    {
+        auto isOnOneSide = [](const CddlibPolygon& aPolygon, const CddlibPolygon& anOther)
+        {
+            if (aPolygon.size() < 3)
+            {
+                return true;
+            }
+            auto toVector = [](const std::array<double, 3>& v) { return MathVector3d(v[0], v[1], v[2]); };
+            const MathVector3d origin = toVector(aPolygon[0]);
+            const MathVector3d normal = MathVector3d::cross(toVector(aPolygon[1]) - origin, toVector(aPolygon[2]) - origin);
+            bool isInFront = false, isBehind = false;
+            for (const std::array<double, 3>& v : anOther)
+            {
+                const double side = normal.dot(toVector(v) - origin);
+                isInFront = isInFront || side > 0.0;
+                isBehind = isBehind || side < 0.0;
+            }
+            return isInFront != isBehind;
+        };
+        return isOnOneSide(aCase.mSource, aCase.mReceiver) && isOnOneSide(aCase.mReceiver, aCase.mSource);
+    }
+
+    void printHullDifference(const HullCase& aCase, const HullDifference& aDifference)
+    {
+        auto printPolygon = [](const char* aName, const CddlibPolygon& aPolygon)
+        {
+            std::cout << "    " << aName << ":";
+            for (const std::array<double, 3>& v : aPolygon)
+            {
+                std::cout << " (" << v[0] << ", " << v[1] << ", " << v[2] << ")";
+            }
+            std::cout << std::endl;
+        };
+        auto printFacets = [](const char* aName, const std::vector<LineSet>& someFacets)
+        {
+            std::cout << "    " << someFacets.size() << " " << aName;
+            for (size_t i = 0; i < std::min(size_t(5), someFacets.size()); i++)
+            {
+                std::cout << " {";
+                for (size_t line : someFacets[i])
+                {
+                    std::cout << " " << line;
+                }
+                std::cout << " }";
+            }
+            std::cout << std::endl;
+        };
+        auto printEdges = [](const char* aName, const std::vector<LinePair>& someEdges)
+        {
+            std::cout << "    " << someEdges.size() << " " << aName;
+            for (size_t i = 0; i < std::min(size_t(10), someEdges.size()); i++)
+            {
+                std::cout << " " << someEdges[i].first << "-" << someEdges[i].second;
+            }
+            std::cout << std::endl;
+        };
+        printPolygon("source", aCase.mSource);
+        printPolygon("receiver", aCase.mReceiver);
+        printFacets("missing facets", aDifference.mMissingFacets);
+        printFacets("hyperplanes that are no facet", aDifference.mForeignFacets);
+        printEdges("missing edges", aDifference.mMissingEdges);
+        printEdges("spurious edges", aDifference.mSpuriousEdges);
+        for (const std::pair<LineSet, LineSet>& incomplete : aDifference.mIncomplete)
+        {
+            printFacets("lines described on a source hyperplane", { incomplete.first });
+            printFacets("... and lines on it but not described", { incomplete.second });
+        }
+        if (aDifference.mIsRankWrong)
+        {
+            std::cout << "    the rank of the lines differs" << std::endl;
+        }
+    }
+
+    /** @brief The comparison itself: cddlib on known answers, and each fault put in a right cell is found*/
+    bool checkHullComparison()
+    {
+        const HullCase triangles = { "two triangles", { { -1, -1, -1 }, { -1, -1, 1 }, { -1, 1, 0.5 } }, { { 1, -1, -0.25 }, { 1, 1, -1 }, { 1.25, 0.75, 1 } }, true, CddlibHull() };
+        HullCase parallel = triangles;
+        parallel.mReceiver = { { 1, -1, -0.5 }, { 1, 1, -1 }, { 1.25, 0.75, 1 } };
+        parallel.mReceiver[1] = { 1, -1, 1 }; // its first edge is parallel to the first one of the source
+        HullCase segments = triangles;
+        segments.mSource.resize(2);
+        segments.mReceiver.resize(2);
+        struct Known { const HullCase* mCase; size_t mFacets, mEdges, mRank; };
+        CddlibHull reference;
+        std::string error;
+        for (const Known& known : { Known{ &segments, 4, 6, 4 }, Known{ &parallel, 16, 34, 6 }, Known{ &triangles, 18, 36, 6 } })
+        {
+            LATTICE_CHECK(computeCddlibHull(known.mCase->mSource, known.mCase->mReceiver, reference, error));
+            LATTICE_CHECK(reference.mFacets.size() == known.mFacets && reference.mRank == known.mRank);
+            LATTICE_CHECK(getReferenceEdges(reference).size() == known.mEdges);
+        }
+
+        // reference is now the hull of the two triangles
+        const BuiltHull right = buildInitialHull<double>(triangles);
+        LATTICE_CHECK(compareHulls(reference, right).isEmpty());
+
+        BuiltHull wrong = right;
+        const LinePair removed = *wrong.mEdges.begin();
+        wrong.mEdges.erase(removed);
+        HullDifference difference = compareHulls(reference, wrong);
+        LATTICE_CHECK(difference.mMissingEdges.size() == 1 && difference.mMissingEdges[0] == removed && difference.mSpuriousEdges.empty());
+
+        // an incidence left out: the facet is missing, and the hyperplane left is none
+        wrong = right;
+        LineSet& lines = wrong.mHyperplanes.rbegin()->second;
+        lines.erase(lines.begin());
+        difference = compareHulls(reference, wrong);
+        LATTICE_CHECK(difference.mMissingFacets.size() == 1 && difference.mForeignFacets.size() == 1);
+
+        wrong = right;
+        wrong.mHyperplanes[wrong.mHyperplanes.rbegin()->first + 1] = LineSet{ 0, 4, 8 };
+        difference = compareHulls(reference, wrong);
+        LATTICE_CHECK(difference.mMissingFacets.empty() && difference.mForeignFacets.size() == 1);
+
+        wrong = right;
+        wrong.mRank = 5;
+        LATTICE_CHECK(compareHulls(reference, wrong).mIsRankWrong);
+        LATTICE_CHECK(!computeCddlibHull(triangles.mSource, triangles.mSource, reference, error));
+        return true;
+    }
+
+    /** @brief Compare the initial cell of every case with its hull. The coordinates of the random cases, up to 1100, are multiplied
+    by aScale (a power of two: exact), which only the tolerance of an inexact arithmetic can tell.
+
+    Any difference is an error, but on a degenerate case in double, where it is reported: the tolerance may be at work.*/
+    template<class S>
+    bool checkInitialHullsWithCddlib(const std::vector<HullCase>& someCases, const char* aName, NormalizationType aNormalization, double aScale)
+    {
+        size_t compared = 0, facets = 0, edges = 0, sourceHyperplanes = 0, incomplete = 0, errors = 0, reported = 0;
+        for (const HullCase& hullCase : someCases)
+        {
+            const BuiltHull built = buildInitialHull<S>(hullCase, aNormalization, hullCase.mIsGeneral ? aScale : 1.0);
+            const HullDifference difference = compareHulls(hullCase.mReference, built);
+            compared++;
+            facets += hullCase.mReference.mFacets.size();
+            edges += built.mEdges.size();
+            sourceHyperplanes += difference.mSourceHyperplanes;
+            incomplete += difference.mIncomplete.size();
+            if (!difference.isEmpty())
+            {
+                const bool isError = MathIsExact<S>::value || hullCase.mIsGeneral;
+                (isError ? errors : reported)++;
+                if (!isError)
+                {
+                    std::cout << "Reported: " << aName << ", " << hullCase.mName << ": " << difference.mMissingFacets.size() << " missing and " << difference.mForeignFacets.size() << " foreign facets, "
+                              << difference.mMissingEdges.size() << " missing and " << difference.mSpuriousEdges.size() << " spurious edges" << std::endl;
+                }
+                else if (errors <= 2)
+                {
+                    // the cases go from small to large: the first ones are the simplest
+                    std::cout << "Error: " << aName << ", " << hullCase.mName << std::endl;
+                    printHullDifference(hullCase, difference);
+                }
+            }
+        }
+        std::cout << "initial hulls against cddlib, " << aName << ", scale " << aScale << ": " << compared << " cells, " << facets << " facets, " << edges << " edges, "
+                  << sourceHyperplanes << " source hyperplanes that are no facet (" << incomplete << " with a line left out), " << errors << " errors, " << reported << " reported" << std::endl;
+        return errors == 0;
+    }
+}
+
+bool SolverHullCddlibTest(std::string&)
+{
+    LATTICE_CHECK(checkHullComparison());
+    std::vector<HullCase> cases = getHullCases();
+    for (HullCase& hullCase : cases)
+    {
+        std::string error = "the polygons do not face each other";
+        if (!areFacingPolygons(hullCase) || !computeCddlibHull(hullCase.mSource, hullCase.mReceiver, hullCase.mReference, error))
+        {
+            std::cout << "Error: " << hullCase.mName << ": " << error << std::endl;
+            return false;
+        }
+    }
+    // coordinates of a few units, as in a scene of the demo, then of a thousand
+    const double cUnits = 1.0 / 128;
+    bool ok = checkInitialHullsWithCddlib<double>(cases, "DOUBLE", NO_NORMALIZATION, cUnits);
+    ok = checkInitialHullsWithCddlib<double>(cases, "DOUBLE on the hypersphere", HYPERSPHERE_NORMALIZATION, cUnits) && ok;
+    ok = checkInitialHullsWithCddlib<double>(cases, "DOUBLE in the chart", CHART_NORMALIZATION, cUnits) && ok;
+    ok = checkInitialHullsWithCddlib<double>(cases, "DOUBLE", NO_NORMALIZATION, 1.0) && ok;
+    ok = checkInitialHullsWithCddlib<double>(cases, "DOUBLE on the hypersphere", HYPERSPHERE_NORMALIZATION, 1.0) && ok;
+    ok = checkInitialHullsWithCddlib<double>(cases, "DOUBLE in the chart", CHART_NORMALIZATION, 1.0) && ok;
+#ifdef ENABLE_GMP
+    ok = checkInitialHullsWithCddlib<MathGmpRational>(cases, "GMP_RATIONAL", NO_NORMALIZATION, 1.0) && ok;
+#endif
+    return ok;
+}
+#else
+bool SolverHullCddlibTest(std::string&)
+{
+    std::cout << "SolverHullCddlibTest skipped: built without cddlib (cmake -DUSE_CDDLIB=ON)" << std::endl;
+    return true;
+}
+#endif
 #undef LATTICE_CHECK

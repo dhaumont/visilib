@@ -791,6 +791,9 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   `PluckerPolytope::checkValidity` runs the complete test `isValid` on the initial cell, on each cell the aperture finder
   visits and on each cell the sequential solver keeps after a split. The first invalid one is described on the error
   output and the program aborts. Off by default (unset, empty or 0), in debug too; read once per process.
+- **Checking the initial cell**: `cmake -DUSE_CDDLIB=ON` (off by default; Linux: `libcdd-dev`), then
+  `./visilibTest SolverHullCddlibTest` (3 s) compares the facets and the edges of the initial cell with the exact hull of the same
+  lines by cddlib, for 161 pairs of polygons (`test/src/cddlib_polyhedron.h`). It fails today, on the findings of section 10.
 - **Measuring the skeletons**: with `VISILIB_CHECK_LATTICE=1`, in release as in debug, every split is checked against
   the face lattice (section 2.3); `VISILIB_CHECK_LATTICE=10` checks one split in ten. Off by default (unset, empty or
   0), read once per process. It never stops the program: the counts are in the statistics of the query, and the totals
@@ -889,6 +892,17 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
     enough (`exactEdgeCrossesQuadric`).
   - A thin cell on the inner side of every edge of a patch could be called outside it, because its representative line,
     no line of the cell, missed the patch: the outline is asked then too (`classifyRelativeToSilhouette`).
+- **What cddlib found on the initial cell** (`SolverHullCddlibTest`, 2026-12-30; not fixed). In `GMP_RATIONAL` every facet of the
+  161 cells is right, and every edge but on two degenerate pairs:
+  - **Spurious edges when an edge of a source lies in the plane of the other, or its line crosses an edge of the other** (9 and 10 edges
+    too many). `addExtremalStabbingLines` describes on the hyperplane of a source edge only the lines through its two ends, not the
+    others that meet its line. `addHullFacets` finds the complete facet and adds it as another hyperplane, but the first one
+    stays with its incomplete description, and `findHullEdges` reads it as a smaller face. These edges are segments inside the cell: they
+    lose no line. Same in double.
+  - **Without normalization (the default), in double, the facets depend on the scale of the scene.** The threshold of `addHullFacets`,
+    1e-13, is absolute, while the coordinates of the lines grow as the square of those of the scene. On the 149 random pairs: 6 wrong cells for
+    coordinates of a few units (up to 9), 101 for coordinates up to 1100, with edges missing in some. On the hypersphere: none at both scales. In
+    the chart: none, and 1.
 - **Aperture finder, `degenerate_coplanar_checkerboard`**: the light is wrong by up to 0.4 at 500 points of 3660 (light
   0.1), where the sequential solver agrees with the rays. The true hull changes little there, nor do the silhouette
   optimization and the edge rejection: the cells are not the cause. Not investigated yet.

@@ -48,6 +48,12 @@ set(Tests
     ../demo/demo_monster_case.cpp
 )
 
+if (USE_CDDLIB)
+  list(APPEND Tests ./src/cddlib_polyhedron.cpp)
+  # its rational version, chosen by a macro of its headers
+  set_source_files_properties(./src/cddlib_polyhedron.cpp PROPERTIES COMPILE_DEFINITIONS GMPRATIONAL)
+endif()
+
 include_directories( ../visilib/ )
 
 add_definitions(-DTEST_CASES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test_cases")
@@ -66,6 +72,12 @@ endif()
 
 if (USE_MPFR)
   target_link_libraries (visilibTest mpfr)
+endif()
+
+if (USE_CDDLIB)
+  target_compile_definitions (visilibTest PRIVATE ENABLE_CDDLIB)
+  target_include_directories (visilibTest PRIVATE ${CDDLIB_INCLUDE_DIR})
+  target_link_libraries (visilibTest ${CDDLIB_GMP_LIBRARY})
 endif()
 
 if (USE_GMP)

@@ -62,6 +62,7 @@ bool SolverFatRayTest(std::string&);
 bool SolverExcludedFacesTest(std::string&);
 bool SolverClipOccludersTest(std::string&);
 bool SolverLatticeCheckTest(std::string& errorMessage);
+bool SolverHullCddlibTest(std::string&);
 bool SolverCellFamiliesTest(std::string&);
 bool MathFaceBvhTest(std::string&);
 bool SolverEdgeCases(std::string&);
