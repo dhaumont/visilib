@@ -21,7 +21,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <bitset>
+#include <cmath>
 #include <cstdint>
 #include <unordered_map>
 #include "geometry_position_type.h"
@@ -47,6 +49,11 @@ namespace visilib
         which is then the segment between them. The descriptions have to list every facet of the cell on each vertex.*/
         static void findHullEdges(PluckerPolyhedron<P>* aPolyhedron, const std::vector<size_t>& someVertices, std::vector<std::pair<size_t, size_t>>& someEdges);
 
+        /** @brief Whether the vertices someHolders (bits, by position in someVertices) lie on one segment, a and b following
+        each other on it. In double, one point can be carried by several vertices a few tolerances apart, all on the
+        hyperplanes of an edge that ends there: each of them is then the third vertex that denies the edge to the others,
+        and the cell would lose it. Never in an exact arithmetic, where the third vertex is always off the segment.*/
+        static bool areNeighboursOnSegment(PluckerPolyhedron<P>* aPolyhedron, const std::vector<size_t>& someVertices, const std::vector<uint64_t>& someHolders, size_t a, size_t b);
         /** @brief Whether more than two bits are set*/
         static bool hasThirdBit(const std::vector<uint64_t>& someBits)
         {
@@ -160,6 +167,142 @@ namespace visilib
     };
 
     template<class P, class S>
+    inline bool PluckerPolytopeSplitter<P, S>::areNeighboursOnSegment(PluckerPolyhedron<P>* aPolyhedron, const std::vector<size_t>& someVertices, const std::vector<uint64_t>& someHolders, size_t a, size_t b)
+    {
+        if constexpr (!std::is_same<S, double>::value)
+        {
+            return false;
+        }
+        else
+        {
+            if (isSymbolic(aPolyhedron))
+            {
+                return false; // two points epsilon apart are two corners of the perturbed cell
+            }
+            typedef std::array<double, 6> Point;
+            auto dot = [](const Point& p, const Point& q)
+            {
+                return p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3] + p[4] * q[4] + p[5] * q[5];
+            };
+            auto unit = [&](size_t aPosition)
+            {
+                const P& vertex = aPolyhedron->get(someVertices[aPosition]);
+                const MathVector3d d = convert<MathVector3d>(vertex.getDirection());
+                const MathVector3d l = convert<MathVector3d>(vertex.getLocation());
+                const double k = 1.0 / std::sqrt(d.dot(d) + l.dot(l));
+                return Point{ d.x * k, d.y * k, d.z * k, l.x * k, l.y * k, l.z * k };
+            };
+            // the part of p off q (a unit point), and its length
+            auto partOff = [&](const Point& p, const Point& q, double& aLength)
+            {
+                const double along = dot(p, q);
+                Point part;
+                for (size_t k = 0; k < 6; k++)
+                {
+                    part[k] = p[k] - along * q[k];
+                }
+                aLength = std::sqrt(dot(part, part));
+                return part;
+            };
+            const double width = 1000.0 * MathArithmetic<double>::Tolerance();
+
+            /* The axis of the segment: from a to the holder farthest from it. Nearly every set of holders is a true face, and
+            is told by its first vertex off the axis from a to b, unless these two are one point. */
+            const Point origin = unit(a);
+            double length = 0.0;
+            Point axis = partOff(unit(b), origin, length);
+            const bool isShort = !(length > width);
+            std::vector<Point> points;
+            std::vector<size_t> positions;
+            for (size_t w = 0; w < someHolders.size(); w++)
+            {
+                for (uint64_t bits = someHolders[w]; bits != 0; bits &= bits - 1)
+                {
+                    const size_t position = w * 64 + countBits((bits & (~bits + 1)) - 1);
+                    if (position >= someVertices.size())
+                    {
+                        break;
+                    }
+                    const Point point = unit(position);
+                    double distance = 0.0;
+                    const Point part = partOff(point, origin, distance);
+                    if (!isShort)
+                    {
+                        const double t = dot(part, axis) / (length * length);
+                        double off = 0.0;
+                        for (size_t k = 0; k < 6; k++)
+                        {
+                            off += (part[k] - t * axis[k]) * (part[k] - t * axis[k]);
+                        }
+                        const double scale = std::max(1.0, std::fabs(t));
+                        if (off > width * width * scale * scale)
+                        {
+                            return false;
+                        }
+                    }
+                    points.push_back(part);
+                    positions.push_back(position);
+                }
+            }
+
+            // the same axis for every pair of these holders: between the two farthest apart
+            size_t first = 0;
+            size_t last = 0;
+            auto distance2 = [&](size_t i, size_t j)
+            {
+                Point d;
+                for (size_t k = 0; k < 6; k++)
+                {
+                    d[k] = points[i][k] - points[j][k];
+                }
+                return dot(d, d);
+            };
+            for (size_t i = 0; i < points.size(); i++)
+            {
+                first = distance2(0, i) > distance2(0, first) ? i : first;
+            }
+            for (size_t i = 0; i < points.size(); i++)
+            {
+                last = distance2(first, i) > distance2(first, last) ? i : last;
+            }
+            const double extent = std::sqrt(distance2(first, last));
+            if (!(extent > width))
+            {
+                return true; // all of them one point: joined, and merged later
+            }
+            Point direction;
+            for (size_t k = 0; k < 6; k++)
+            {
+                direction[k] = (points[last][k] - points[first][k]) / extent;
+            }
+            std::vector<std::pair<double, size_t>> order;
+            for (size_t i = 0; i < points.size(); i++)
+            {
+                Point d;
+                for (size_t k = 0; k < 6; k++)
+                {
+                    d[k] = points[i][k] - points[first][k];
+                }
+                const double t = dot(d, direction);
+                if (dot(d, d) - t * t > 4.0 * width * width)
+                {
+                    return false;
+                }
+                order.push_back(std::make_pair(t, positions[i]));
+            }
+            std::sort(order.begin(), order.end());
+            for (size_t i = 0; i + 1 < order.size(); i++)
+            {
+                if ((order[i].second == a && order[i + 1].second == b) || (order[i].second == b && order[i + 1].second == a))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    template<class P, class S>
     inline void PluckerPolytopeSplitter<P, S>::findHullEdges(PluckerPolyhedron<P>* aPolyhedron, const std::vector<size_t>& someVertices, std::vector<std::pair<size_t, size_t>>& someEdges)
     {
         const size_t n = someVertices.size();
@@ -219,7 +362,7 @@ namespace visilib
                         }
                     }
                 }
-                if (n == 2 || !hasThirdBit(holders))
+                if (n == 2 || !hasThirdBit(holders) || areNeighboursOnSegment(aPolyhedron, someVertices, holders, a, b))
                 {
                     someEdges.push_back(std::make_pair(a, b));
                 }

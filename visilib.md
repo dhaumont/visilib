@@ -161,8 +161,10 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
   - A source that is a point or a segment gives a cell of lower dimension: `PluckerPolyhedron::getCommonFacetsForEdge`.
 - `plucker_polytope_splitter.h`, `PluckerPolytopeSplitter::split`: splits a skeleton by a hyperplane, using the
   vertices' signs: new vertices where edges cross, new edges from the **combinatorial facet descriptions**
-  (`findHullEdges`): two vertices of the cut are joined when no third one is on all the hyperplanes they share. No
-  geometry is asked, and the descriptions are read as bit sets. A side thinner than the tolerance is merged into the
+  (`findHullEdges`): two vertices of the cut are joined when no third one is on all the hyperplanes they share. The
+  descriptions are read as bit sets, and no geometry is asked but in double, when there is a third one: the vertices of
+  one segment (within 1e-8) are joined one after the other, as a corner can be held by several vertices
+  (`areNeighboursOnSegment`). A side thinner than the tolerance is merged into the
   hyperplane, and the cell is then not cut. Returns ON_BOTH_SIDES, or the side the whole cell lies on.
 - `plucker_polytope_lattice_check.h`, `PluckerPolytopeLatticeChecker`: with the environment variable
   `VISILIB_CHECK_LATTICE`, measures how often the skeletons differ from what the full face lattice would give: missing
@@ -930,7 +932,8 @@ scripts/benchmark.py methods --dry-run              what would run
   - The vertices of a cell were not all the corners of the region its hyperplanes bound: nearly every cell had another
     corner, or was open. Fixed by the true hull: in general position (`SolverLatticeCheckTest`) every cell has all its
     corners and edges. On the degenerate scenes a few edges are still missing, where the tolerance decides an incidence
-    (16 in 3373 cells of `degenerate_spike`), and there are spurious edges, segments inside the cell.
+    (16 in 3373 cells of `degenerate_spike`), and there are spurious edges, segments inside the cell. Fewer since
+    2026-12-30 on the checkerboard (see its entry below), not on `degenerate_spike`.
 - **A cell is the convex hull of its vertices** (2026-12-28). Until then the skeleton joined the vertices sharing three
   hyperplanes: 18 edges for the nine lines between two triangles, whose hull has 36. A split cuts the edges of the
   skeleton only, so a child could be smaller than the part of its parent on its side, and the lines between were lost: in
@@ -974,9 +977,18 @@ scripts/benchmark.py methods --dry-run              what would run
     take 0.2 to 0.5 times what they did (38 scenes, both solvers, same answers, splits and arcs).
   - The quadric is read to order 2 only (`MathSoS::cQuadricOrder`): not a proof, but a vertex left undecided counts as a real line, and keeps
     its cell.
-- **Aperture finder, `degenerate_coplanar_checkerboard`**: the light is wrong by up to 0.4 at 500 points of 3660 (light
-  0.1), where the sequential solver agrees with the rays. The true hull changes little there, nor do the silhouette
-  optimization and the edge rejection: the cells are not the cause. Not investigated yet.
+- **Fixed 2026-12-30: wrong light on `degenerate_coplanar_checkerboard`**, for two reasons.
+  - The aperture finder took cells with a free line for hidden (see "the aperture finder under-lit small receivers"
+    below): most of the error, up to 1.0 at 1212 points of 3600.
+  - Both solvers lost edges, on the enlarged ground. In double, a corner of a cell can be two vertices, 3e-10 apart: too far
+    to be merged (1e-11). Both are on the hyperplanes of an edge that ends there, and each was the third vertex that denied
+    the edge to the other: the edge was lost, the next splits made the cell smaller than its lines, and 92 of the 121
+    free rays of one point were lost. `findHullEdges` now joins the vertices of one segment one after the other. Checked on
+    four lights, with both solvers: 0 wrong points of about 2800 each, for up to 20 before (error up to 0.16).
+    Tests: `checkCornerOfTwoVertices` (`SolverLatticeCheckTest`), `checkCheckerboard` (`SceneBakeTest`).
+  - Without the edge rejection or the silhouette optimization the error was not seen: the splits come in another order.
+  - Some edges are still missing (`VISILIB_CHECK_LATTICE`, one split in 10): 10 in 412 cells of the aperture finder, for 24 in
+    247 before; 4 in 318 of the sequential solver, for 11 in 434.
 - SINGLE_TRIANGLE_03/04 planar checks (silhouettes on) reported missing arcs from the Fig. 3 rejection until
   the two-phase refactor (36 failing lines of ShadowDiscontinuityTest). They all pass since Phase 2 replays the
   cells against the final registry (section 1.1): 0 missing and 0 spurious points. For example, SINGLE_TRIANGLE_04

@@ -2355,6 +2355,38 @@ static bool checkInitialHulls()
     return true;
 }
 
+/* A corner of a cut that rounding left as two vertices, 3e-10 apart, both on the hyperplanes of an edge that ends there:
+the edge has to reach one of them, and the two have to be joined. Four corners of a square, which only share the
+hyperplanes of its plane, do not get a diagonal. */
+static bool checkCornerOfTwoVertices()
+{
+    typedef MathPlucker6<double> L;
+    const double tolerance = MathArithmetic<double>::Tolerance();
+    auto getEdges = [&](const std::vector<L>& somePoints, const std::vector<std::vector<size_t>>& someFacets)
+    {
+        PluckerPolyhedron<L> polyhedron;
+        std::vector<size_t> vertices;
+        for (size_t i = 0; i < somePoints.size(); i++)
+        {
+            vertices.push_back(polyhedron.add(somePoints[i], ON_BOUNDARY, false, tolerance));
+            polyhedron.initFacetsDescription(vertices.back(), someFacets[i]);
+        }
+        std::vector<std::pair<size_t, size_t>> edges;
+        PluckerPolytopeSplitter<L, double>::findHullEdges(&polyhedron, vertices, edges);
+        return std::set<std::pair<size_t, size_t>>(edges.begin(), edges.end());
+    };
+    typedef std::set<std::pair<size_t, size_t>> Edges;
+    const double gap = 3e-10;
+    const L start(1.0, 0.0, 0.0, 0.0, 0.0, 0.0), corner(1.0, 0.5, 0.0, 0.0, 0.0, 0.0);
+    // the copy before the corner, after it, and beside it
+    LATTICE_CHECK((getEdges({ start, corner, L(1.0, 0.5 - gap, 0.0, 0.0, 0.0, 0.0) }, { { 1, 2, 3, 4, 5 }, { 1, 2, 3, 4, 6 }, { 1, 2, 3, 4, 7 } }) == Edges{ { 0, 2 }, { 1, 2 } }));
+    LATTICE_CHECK((getEdges({ start, corner, L(1.0, 0.5 + gap, 0.0, 0.0, 0.0, 0.0) }, { { 1, 2, 3, 4, 5 }, { 1, 2, 3, 4, 6 }, { 1, 2, 3, 4, 7 } }) == Edges{ { 0, 1 }, { 1, 2 } }));
+    LATTICE_CHECK(getEdges({ start, corner, L(1.0, 0.5, gap, 0.0, 0.0, 0.0) }, { { 1, 2, 3, 4, 5 }, { 1, 2, 3, 4, 6 }, { 1, 2, 3, 4, 7 } }).size() == 2);
+    LATTICE_CHECK((getEdges({ start, L(1.0, 1.0, 0.0, 0.0, 0.0, 0.0), L(1.0, 1.0, 1.0, 0.0, 0.0, 0.0), L(1.0, 0.0, 1.0, 0.0, 0.0, 0.0) },
+                            { { 1, 2, 3, 4, 7 }, { 1, 2, 3, 4, 5 }, { 1, 2, 3, 5, 6 }, { 1, 2, 3, 6, 7 } }) == Edges{ { 0, 1 }, { 1, 2 }, { 2, 3 }, { 0, 3 } }));
+    return true;
+}
+
 /* The cells of two squares split by hyperplanes in general position. The vertices of a face common to two source edges are
 not in one plane (the four lines joining the ends of two segments are not): a hyperplane can cut such a face in four
 points. The skeletons have to stay those of the hulls after such splits, and the check to say so. Then it has to find each
@@ -2558,6 +2590,7 @@ bool SolverLatticeCheckTest(std::string&)
 #ifdef ENABLE_GMP
     LATTICE_CHECK(checkInitialHulls<MathGmpRational>());
 #endif
+    LATTICE_CHECK(checkCornerOfTwoVertices());
     LATTICE_CHECK(checkLatticeOfSplits<double>(40));
 #ifdef ENABLE_GMP
     LATTICE_CHECK(checkLatticeOfSplits<MathGmpRational>(6));

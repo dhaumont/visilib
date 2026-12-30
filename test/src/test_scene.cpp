@@ -1025,6 +1025,78 @@ namespace
         return true;
     }
 
+    /* The enlarged ground of the coplanar checkerboard: its cubes have many edges in common planes, and the corners of the
+    cells are carried by several vertices a few tolerances apart. Cells lost their edges there, then their lines: the light
+    was 0.05 for 0.21 at (-0.77, -0.04). The tree against rays, on two rows of points. */
+    bool checkCheckerboard(std::string& errorMessage)
+    {
+        DemoConfiguration c = DemoConfiguration::defaultsFor(DemoConfiguration::SCENE_RENDERING);
+        c.occluders = "degenerate_coplanar_checkerboard";
+        c.silent = true;
+        c.areaLightVertexCount = 4;
+        c.scaling0 = 0.1f;
+        c.sourcePhi = 0.5f;
+        std::string message;
+        std::unique_ptr<HelperTriangleMeshContainer> container(DemoSceneSetup::createScene(c, nullptr, message));
+        SCENE_CHECK(container != nullptr);
+        std::vector<float> light, ground, receiver;
+        DemoSceneSetup::generateLightingPolygons(c, container.get(), light, ground);
+        const std::vector<MathVector3d> triangles = DemoSceneSetup::getTriangles(*container);
+        const std::vector<MathVector3d> corners = DemoSceneSetup::toPoints(light);
+        SCENE_CHECK(corners.size() == 4);
+        std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(container.get()));
+        const VisibilityExactQueryConfiguration configuration = DemoSceneBaker::makeConfiguration(DemoSceneSetup::makeQueryConfiguration(c));
+        visilib::computeShadowReceiver(occluderSet.get(), &light[0], light.size() / 3, &ground[0], ground.size() / 3, receiver, configuration);
+        SCENE_CHECK(receiver.size() >= 9);
+
+        auto isBlocked = [&](const MathVector3d& a, const MathVector3d& b)
+        {
+            const MathVector3d d = b - a;
+            for (size_t i = 0; i < triangles.size(); i += 3)
+            {
+                const MathVector3d e1 = triangles[i + 1] - triangles[i], e2 = triangles[i + 2] - triangles[i], q = MathVector3d::cross(d, e2);
+                const double determinant = e1.dot(q);
+                if (std::fabs(determinant) < 1e-18)
+                    continue;
+                const MathVector3d s = a - triangles[i], r = MathVector3d::cross(s, e1);
+                const double u = s.dot(q) / determinant, v = d.dot(r) / determinant, t = e2.dot(r) / determinant;
+                if (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 1e-6 && t < 1.0 - 1e-6)
+                    return true;
+            }
+            return false;
+        };
+        const MathVector3d side0 = corners[1] - corners[0], side1 = corners[3] - corners[0], normal = MathVector3d::cross(side0, side1);
+
+        for (auto solver : { VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER, VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER })
+        {
+            VisibilityExactQueryConfiguration query = configuration;
+            query.solverType = solver;
+            VisibilityQueryResult result;
+            visilib::computeVisibility(occluderSet.get(), &light[0], light.size() / 3, &receiver[0], receiver.size() / 3, query, result);
+            const std::shared_ptr<const VisibilitySplitTree> tree = result.getSplitTree();
+            SCENE_CHECK(tree != nullptr && tree->isValid());
+            double worst = 0.0;
+            for (int i = 0; i < 60; i++)
+            {
+                const MathVector3d x(-1.0 + 0.7 * (i / 2 + 0.5) / 30, i % 2 == 0 ? -0.0403 : 0.0403, 0.0);
+                const int count = 80;
+                double all = 0.0, seen = 0.0;
+                for (int k = 0; k < count * count; k++)
+                {
+                    const MathVector3d p = corners[0] + side0 * ((k % count + 0.5) / count) + side1 * ((k / count + 0.5) / count), d = p - x;
+                    const double distance = d.dot(d), weight = d.z * std::fabs(d.dot(normal)) / (distance * distance);
+                    all += weight;
+                    seen += isBlocked(x, p) ? 0.0 : weight;
+                }
+                const VisibilitySplitTree::Lighting lighting = tree->light(x, MathVector3d(0, 0, 1));
+                worst = std::max(worst, std::fabs((lighting.unoccluded > 0.0 ? lighting.visible / lighting.unoccluded : 0.0) - seen / all));
+            }
+            std::cout << "    checkerboard, solver " << int(solver) << ": the tree and the rays differ by " << worst << " at most" << std::endl;
+            SCENE_CHECK(worst < 0.02);
+        }
+        return true;
+    }
+
     /* What the queries of the bake cost (DemoSceneBaker::Job::onRecord): one call per record, and the counters of each side
     those of its query run alone. A segment light runs several queries for a side, an unlit side none. */
     bool checkBakeCosts(std::string& errorMessage)
@@ -1273,5 +1345,5 @@ namespace
 bool SceneBakeTest(std::string& errorMessage)
 {
     return checkOccluderPreview(errorMessage) && checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage) && checkBakeSegment(errorMessage)
-        && checkBakeCosts(errorMessage) && checkReceiverPolygons(errorMessage) && checkSetup(errorMessage);
+        && checkBakeCosts(errorMessage) && checkReceiverPolygons(errorMessage) && checkCheckerboard(errorMessage) && checkSetup(errorMessage);
 }
