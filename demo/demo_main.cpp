@@ -70,6 +70,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "demo_raytracer.h"
 #include "demo_scene_cameras.h"
 #include "demo_scene_receivers.h"
+#include "demo_scene_setup.h"
 #include "demo_bake_file.h"
 #include "demo_file_browser.h"
 #include "demo_scene_baker.h"
@@ -420,24 +421,9 @@ namespace visilibDemo
             newQueryResult();
 
             delete meshContainer;
-            meshContainer = mDemoConfiguration.isLightingLayout()
-                ? DemoHelper::createLightingScene(mDemoConfiguration, &mOccluderLift)
-                : DemoHelper::createRegionScene(mDemoConfiguration);
-            // the scene rendering mode with its geometry split: every view, the occluders and the bake see the split triangles
-            if (meshContainer != nullptr && mDemoConfiguration.isSceneRendering() && mDemoConfiguration.splitsGeometry())
-            {
-                size_t before = 0, after = 0;
-                for (const HelperTriangleMesh* mesh : meshContainer->getMeshArray())
-                    before += mesh->getIndiceCount() / 3;
-                const bool complete = HelperSyntheticMeshBuilder::splitLongEdges(meshContainer, float(mDemoConfiguration.sceneSplitSize));
-                for (const HelperTriangleMesh* mesh : meshContainer->getMeshArray())
-                    after += mesh->getIndiceCount() / 3;
-                mSplitMessage = "geometry split: " + std::to_string(before) + " -> " + std::to_string(after) + " triangles"
-                    + (complete ? "" : " (stopped early: too many triangles, raise the maximum edge)");
+            meshContainer = DemoSceneSetup::createScene(mDemoConfiguration, &mOccluderLift, mSplitMessage);
+            if (!mSplitMessage.empty())
                 std::cout << mSplitMessage << std::endl;
-            }
-            else
-                mSplitMessage.clear();
             mSplitGeometryScene = mDemoConfiguration.isSceneRendering() && mDemoConfiguration.splitsGeometry();
             mSplitGeometrySize = mDemoConfiguration.sceneSplitSize;
             /* No occluders read (a file naming none, as those of before the scenes became files, or a description
@@ -527,36 +513,7 @@ namespace visilibDemo
                 config.enlargedReceiver = false;
                 return config;
             }
-            VisibilityExactQueryConfiguration config;
-            config.silhouetteOptimization = mDemoConfiguration.silhouetteOptimisation;
-            config.normalization = mDemoConfiguration.normalization;
-            config.lightType = mDemoConfiguration.getLightType();
-            config.precision = mDemoConfiguration.precisionType;
-            config.solverType = mDemoConfiguration.getSolverType();
-            config.occluderOrdering = mDemoConfiguration.occluderOrdering;
-            config.silent = mDemoConfiguration.silent;
-            config.orderingRayCount = size_t(std::max(0, mDemoConfiguration.orderingRayCount));
-            config.largeOccluders = mDemoConfiguration.largeOccluders;
-            config.detectApertureOnly = mDemoConfiguration.isDetectApertureOnly();
-            config.tolerance = mDemoConfiguration.tolerance;
-            config.edgeChainTolerance = mDemoConfiguration.edgeChainTolerance;
-            config.confidenceValue = mDemoConfiguration.confidenceValue;
-            config.enlargedReceiver = mDemoConfiguration.isReceiverEnlarged();
-            config.minimumNormalizedApertureSize = mDemoConfiguration.getNormalizedMinimumApertureSize();
-            // the exact solvers drop the cells smaller than the aperture when it is checked (Monte Carlo always reads it)
-            config.exactMinimumAperture = mDemoConfiguration.minimumApertureEnabled && !mDemoConfiguration.monteCarlo;
-            // shadow mode: the visible share of the lines from the light to the receiver, measured on the cells
-            config.computeVisibilityMeasure = mDemoConfiguration.isShadowDiscontinuity() && !mDemoConfiguration.monteCarlo
-                && mDemoConfiguration.shadowArcs && mDemoConfiguration.formFactor;
-            config.visibilityMeasureSamples = size_t(std::max(1, mDemoConfiguration.measureSamples));
-#if EMBREE 
-            config.useEmbree = mDemoConfiguration.embree;
-#endif
-            config.monsterCaseFolder = mDemoConfiguration.monsterCaseSeconds > 0.0 || mDemoConfiguration.monsterCaseDepth > 0
-                ? mDemoConfiguration.getMonsterCaseFolder() : std::string();
-            config.monsterCaseSeconds = mDemoConfiguration.monsterCaseSeconds;
-            config.monsterCaseDepth = size_t(std::max(0, mDemoConfiguration.monsterCaseDepth));
-            return config;
+            return DemoSceneSetup::makeQueryConfiguration(mDemoConfiguration);
         }
 
         /* The body of the worker thread: the query (Phase 1), then what is drawn of its result (Phase 2). */
@@ -754,102 +711,16 @@ namespace visilibDemo
         }
 
         /* The light of the scene rendering mode, as the bake queries take it: v0, over the ground v1 (no occluder set
-        read: the bake may be running). A directional light is the same for every receiver: its rays and its plane
-        (each query projects its own receiver onto that plane). */
+        read: the bake may be running). */
         bool getSceneLightGeometry(visilib::VisibilityLightGeometry& aLight) const
         {
-            auto toPoints = [](const std::vector<float>& someCoordinates)
-            {
-                std::vector<MathVector3d> points;
-                for (size_t i = 0; i + 2 < someCoordinates.size(); i += 3)
-                    points.push_back(MathVector3d(someCoordinates[i], someCoordinates[i + 1], someCoordinates[i + 2]));
-                return points;
-            };
-            const std::vector<MathVector3d> source = toPoints(v0), receiver = toPoints(v1);
-            if (source.empty() || receiver.size() < 3)
-                return false;
-            aLight = makeLight(source, receiver);
-            return true;
-        }
-
-        /* The light of the current settings over aReceiver, as the query takes it: an area light, the point light at the
-        center of aSource, or the directional light from that center toward the origin, its polygon aReceiver projected
-        along its rays (see visilib::VisibilityLightGeometry). */
-        visilib::VisibilityLightGeometry makeLight(const std::vector<MathVector3d>& aSource, const std::vector<MathVector3d>& aReceiver) const
-        {
-            visilib::VisibilityLightGeometry light;
-            switch (mDemoConfiguration.getLightType())
-            {
-            case VisibilityLightType::DIRECTIONAL:
-                return visilib::VisibilityLightGeometry::makeDirectional(visilib::VisibilityLightGeometry::getCenter(aSource), aReceiver);
-            case VisibilityLightType::POINT:
-                light.reset(VisibilityLightType::POINT, aSource, aReceiver, MathVector3d(0, 0, 0));
-                return light;
-            default:
-                light.reset(VisibilityLightType::AREA, aSource, aReceiver, MathVector3d(0, 0, 0));
-                return light;
-            }
-        }
-
-        /* The ground enlarged to hold every shadow of the occluders, as the baker enlarges an unsplit ground (see
-        DemoSceneBaker::bakeSide): computed once per case and kept, since prepareBake runs on every change of the
-        settings and the enlargement may take long. Counterclockwise about the ground's normal; the ground as given when
-        it cannot be enlarged. */
-        std::vector<MathVector3d> getEnlargedGround(const DemoSceneTriangles& someTriangles, const DemoReceiverPatch& aGround,
-            const VisibilityExactQueryConfiguration& aConfiguration)
-        {
-            const std::string key = mDemoConfiguration.caseFileName();
-            if (key == mEnlargedGroundKey)
-                return mEnlargedGround;
-            std::vector<float> given;
-            for (const MathVector3d& p : aGround.polygon)
-            {
-                given.push_back(float(p.x));
-                given.push_back(float(p.y));
-                given.push_back(float(p.z));
-            }
-            // the occluders of the bake, as its queries see them
-            std::unique_ptr<HelperTriangleMeshContainer> occluders(DemoSceneBaker::createOccluders(someTriangles));
-            std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(occluders.get(), size_t(mDemoConfiguration.faceBvhLeafSize)));
-            std::vector<float> receiver;
-            visilib::computeShadowReceiver(occluderSet.get(), &v0[0], v0.size() / 3, &given[0], given.size() / 3, receiver, aConfiguration);
-            std::vector<MathVector3d> polygon;
-            for (size_t i = 0; i + 2 < receiver.size(); i += 3)
-                polygon.push_back(MathVector3d(receiver[i], receiver[i + 1], receiver[i + 2]));
-            DemoReceiverPatch enlarged;
-            if (polygon.size() < 3 || !DemoReceiverGrouping::makePatch(polygon, enlarged))
-                polygon = aGround.polygon;
-            else if (enlarged.normal.dot(aGround.normal) < 0.0)
-                std::reverse(polygon.begin(), polygon.end());
-            mEnlargedGroundKey = key;
-            mEnlargedGround = polygon;
-            return polygon;
-        }
-        /* The ground enlarged as prepareBake enlarges it (getEnlargedGround, kept per case), for an image that reads no
-        bake; aGiven, the ground of the light, when it cannot be. */
-        std::vector<MathVector3d> getImageGround(const std::vector<MathVector3d>& aGiven)
-        {
-            const DemoConfiguration& c = mDemoConfiguration;
-            // the ground of the bake: the receiver polygon, as prepareBake takes it
-            std::vector<MathVector3d> given;
-            for (size_t i = 0; i + 2 < v1.size(); i += 3)
-                given.push_back(MathVector3d(v1[i], v1[i + 1], v1[i + 2]));
-            DemoReceiverPatch patch;
-            if (meshContainer == nullptr || v0.empty() || !DemoReceiverGrouping::makePatch(given, patch))
-                return aGiven;
-            if (mEnlargedGroundKey == c.caseFileName())
-                return mEnlargedGround;
-            DemoSceneTriangles triangles;
-            triangles.build(*meshContainer);
-            const VisibilityExactQueryConfiguration config = DemoSceneBaker::makeConfiguration(makeQueryConfiguration(), c.extractsShadow(), c.extractsDiscontinuities());
-            return getEnlargedGround(triangles, patch, config);
+            return DemoSceneSetup::getSceneLight(mDemoConfiguration, v0, v1, aLight);
         }
 
         std::string mSplitMessage;          /* what the geometry split did, shown under its combo */
         bool mSplitGeometryScene = false;   /* the scene was built with its geometry split, at mSplitGeometrySize */
         double mSplitGeometrySize = 0.0;
-        std::string mEnlargedGroundKey;
-        std::vector<MathVector3d> mEnlargedGround;
+        DemoSceneSetup::EnlargedGround mEnlargedGround;
 
         /* The receivers of the current settings (the scene triangles grouped, and the ground) and their bake file, read
         into mBake: created when missing and aCreate. aJob gets what the baker needs. False when
@@ -862,87 +733,10 @@ namespace visilibDemo
             mBakeStale = false;
             if (meshContainer == nullptr || v0.empty() || v1.empty())
                 return false;
-            DemoSceneTriangles triangles;
-            triangles.build(*meshContainer);
-            std::vector<DemoReceiverPatch> patches;
-            const VisibilityExactQueryConfiguration config = DemoSceneBaker::makeConfiguration(makeQueryConfiguration(), c.extractsShadow(), c.extractsDiscontinuities());
-            // the receivers asked for: the scene triangles grouped, the ground, or both; a split scene keeps its
-            // patches under the split size
-            if (c.hasSceneGeometry())
-                DemoReceiverGrouping::create(DemoReceiverGrouping::Type(c.sceneGrouping), c.splitsGeometry() ? c.sceneSplitSize : 0.0)->build(triangles, patches);
-            if (c.hasSceneGround())
-            {
-                std::vector<MathVector3d> ground;
-                for (size_t i = 0; i + 2 < v1.size(); i += 3)
-                    ground.push_back(MathVector3d(v1[i], v1[i + 1], v1[i + 2]));
-                DemoReceiverPatch patch;
-                if (DemoReceiverGrouping::makePatch(ground, patch))
-                {
-                    patch.ground = true;
-                    patch.oneSided = true;   // lit from above: the occluders stand on it
-                    if (!c.splitsGround())
-                        patches.push_back(patch);
-                    else
-                    {
-                        /* The ground cut into tiles, each a receiver of its own: enlarged first when asked (the baker
-                        enlarges no tile, see DemoSceneBaker::Job::groundSplit). */
-                        const std::vector<MathVector3d> polygon = config.enlargedReceiver ? getEnlargedGround(triangles, patch, config) : patch.polygon;
-                        std::vector<std::vector<MathVector3d>> tiles;
-                        if (!DemoReceiverGrouping::splitPolygon(polygon, patch.normal, c.sceneSplitSize, tiles))
-                        {
-                            mBakeMessage = "the ground split would make too many tiles: raise the maximum edge";
-                            return false;
-                        }
-                        for (const std::vector<MathVector3d>& tile : tiles)
-                        {
-                            DemoReceiverPatch tilePatch;
-                            if (!DemoReceiverGrouping::makePatch(tile, tilePatch))
-                                continue;
-                            tilePatch.ground = true;
-                            tilePatch.oneSided = true;
-                            patches.push_back(tilePatch);
-                        }
-                    }
-                }
-            }
-            std::shared_ptr<DemoBakedScene> bake = std::make_shared<DemoBakedScene>();
-            aJob = DemoSceneBaker::Job();
-            if (c.isAmbientOcclusion())
-            {
-                // no light: each side of a receiver has a query per tile of the box around it
-                aJob.ambientOcclusion = true;
-                aJob.radius = c.getAmbientRadius();
-                aJob.hemisphereEdge = c.splitsHemisphere() ? c.sceneHemisphereSize : 0.0;
-                std::vector<size_t> tiles;
-                double total = 0.0;
-                for (const DemoReceiverPatch& patch : patches)
-                {
-                    const double count = DemoSceneBaker::getAmbientTileCount(patch, aJob.radius, aJob.hemisphereEdge);
-                    total += count;
-                    tiles.push_back(total > 2e6 ? 0 : size_t(count));
-                }
-                if (total > 2e6)
-                {
-                    mBakeMessage = "the hemisphere split would make too many queries: raise its maximum edge";
-                    return false;
-                }
-                bake->setPatches(std::move(patches), triangles.size(), tiles);
-            }
-            else
-            {
-                bake->setPatches(std::move(patches), triangles.size(), 1);
-                aJob.light = v0;
-            }
-            aJob.config = config;
-            aJob.groundSplit = c.hasSceneGround() && c.splitsGround();
-            aJob.hash = DemoSceneBaker::computeHash(triangles, *bake, aJob);
-            aJob.path = getBakePath();
-            aJob.maximumSeconds = c.sceneMaxSeconds;
+            std::shared_ptr<DemoBakedScene> bake;
+            if (!DemoSceneSetup::makeJob(c, makeQueryConfiguration(), *meshContainer, v0, v1, getBakePath(), mEnlargedGround, bake, aJob, mBakeMessage))
+                return false;
             aJob.retryFailed = mBakeRetryFailed;
-            aJob.frontOnly = c.sceneBackfaceCulling;
-            aJob.bvhLeafSize = size_t(c.faceBvhLeafSize);
-            aJob.threads = size_t(std::max(0, c.sceneThreads));
-            aJob.triangles = std::make_shared<const DemoSceneTriangles>(triangles);
 
             std::error_code error;
             if (!aCreate && !std::filesystem::exists(aJob.path, error))
@@ -1254,8 +1048,7 @@ namespace visilibDemo
         {
             /* Without the shadows the light alone is read, as by Monte Carlo (no tree, no bake, no shadow ray): the
             image needs no query. */
-            const bool shadows = mDemoConfiguration.hasImageShadows();
-            const bool monteCarlo = !shadows || mDemoConfiguration.getImageMethod() != DemoRayTracer::SPLIT_TREE;   // or lazy: no bake either
+            const bool monteCarlo = !DemoSceneSetup::readsTrees(mDemoConfiguration);   // or lazy: no bake either
             const bool scene = mDemoConfiguration.isSceneRendering();
             visilib::VisibilityLightGeometry light;
             std::shared_ptr<const DemoBakedScene> bake;
@@ -1286,32 +1079,8 @@ namespace visilibDemo
             DemoCamera camera;
             if (!getImageCamera(camera))
                 return false;
-            std::vector<MathVector3d> triangles;
-            for (size_t id : meshContainer->getGeometryIds())
-            {
-                GeometryDiscreteMeshDescription* mesh = meshContainer->createTriangleMeshDescription(id);
-                GeometryTriangleMeshDescription* description = dynamic_cast<GeometryTriangleMeshDescription*>(mesh);
-                if (description != nullptr)
-                {
-                    for (size_t f = 0; f < description->faceCount; f++)
-                    {
-                        for (int k = 0; k < 3; k++)
-                        {
-                            const size_t i = description->indexArray[3 * f + k];
-                            triangles.push_back(MathVector3d(description->vertexArray[3 * i], description->vertexArray[3 * i + 1], description->vertexArray[3 * i + 2]));
-                        }
-                    }
-                }
-                delete mesh;
-            }
             mRenderer = std::make_unique<DemoRayTracer>();
-            // before the triangles: they are built once
-            mRenderer->setEmbree(mDemoConfiguration.display.rayTracing == DemoDisplayOptions::RAY_TRACING_EMBREE);
-            mRenderer->setTriangles(std::move(triangles));
-            mRenderer->setSupersampling(std::max(1, std::min(8, mDemoConfiguration.display.softShadowSupersampling)));
-            mRenderer->setShadows(shadows);
-            mRenderer->setBvhLeafSize(size_t(mDemoConfiguration.faceBvhLeafSize));
-            mRenderer->setBackfaceCulling(scene && mDemoConfiguration.sceneBackfaceCulling);
+            DemoSceneSetup::setRayTracer(*mRenderer, mDemoConfiguration, *meshContainer);
             if (scene)
             {
                 /* The ground as baked (enlarged when the bake enlarged it), Monte Carlo included when a bake of these
@@ -1325,17 +1094,11 @@ namespace visilibDemo
                     if (loaded)
                         ground = mBake->getGroundPolygon(0);
                     else if (!ambient && mDemoConfiguration.isReceiverEnlarged())
-                        ground = getImageGround(light.getReceiver());
+                        ground = mEnlargedGround.get(mDemoConfiguration, meshContainer, v0, v1, makeQueryConfiguration(), light.getReceiver());
                     if (ground.size() < 3)
                         ground = light.getReceiver();
                 }
-                mRenderer->setScene(light, ground, bake, mDemoConfiguration.display.softShadowSamples, mDemoConfiguration.hasSceneGeometry());
-                if (shadows && mDemoConfiguration.getImageMethod() == DemoRayTracer::LAZY)
-                    mRenderer->setLazy();
-                else if (shadows && mDemoConfiguration.getImageMethod() == DemoRayTracer::SOFT_SHADOW_VOLUME)
-                    mRenderer->setSoftShadowVolume();
-                if (mDemoConfiguration.isAmbientOcclusion())
-                    mRenderer->setAmbientOcclusion(mDemoConfiguration.getAmbientRadius(), mDemoConfiguration.display.ambientFalloff);
+                DemoSceneSetup::setRayTracerScene(*mRenderer, mDemoConfiguration, light, ground, bake);
             }
             else if (monteCarlo)
                 mRenderer->setLight(light, mDemoConfiguration.display.softShadowSamples);
@@ -1626,10 +1389,7 @@ namespace visilibDemo
             }
             if (mDemoConfiguration.isLightingLayout())
             {
-                // the sphere of the light is centred on the occluders
-                float zMin = 0.0f, zMax = 0.0f;
-                DemoHelper::getHeightRange(meshContainer, zMin, zMax);
-                DemoHelper::generateLightingQuery(mDemoConfiguration, v0, v1, 0.5f * (zMin + zMax));
+                DemoSceneSetup::generateLightingPolygons(mDemoConfiguration, meshContainer, v0, v1);
             }
             else
             {
@@ -1689,7 +1449,7 @@ namespace visilibDemo
             return config;
         }
 
-        /* The light of the current settings for the Monte Carlo image, as the query takes it (see makeLight), over the
+        /* The light of the current settings for the Monte Carlo image, as the query takes it (see DemoSceneSetup::makeLight), over the
         receiver the query traces (enlarged when asked). */
         bool getLightGeometry(visilib::VisibilityLightGeometry& aLight)
         {
@@ -1697,19 +1457,12 @@ namespace visilibDemo
                 return false;
             std::vector<float> source, receiver;
             getShadowPolygons(source, receiver);
-            auto toPoints = [](const std::vector<float>& someCoordinates)
-            {
-                std::vector<MathVector3d> points;
-                for (size_t i = 0; i + 2 < someCoordinates.size(); i += 3)
-                    points.push_back(MathVector3d(someCoordinates[i], someCoordinates[i + 1], someCoordinates[i + 2]));
-                return points;
-            };
-            const std::vector<MathVector3d> sourcePoints = toPoints(source), receiverPoints = toPoints(receiver);
+            const std::vector<MathVector3d> sourcePoints = DemoSceneSetup::toPoints(source), receiverPoints = DemoSceneSetup::toPoints(receiver);
             // an area light is a polygon; a point or a directional light, its center (one vertex)
             const bool area = mDemoConfiguration.getLightType() == VisibilityLightType::AREA;
             if (sourcePoints.size() < (area ? 3u : 1u) || receiverPoints.size() < 3)
                 return false;
-            aLight = makeLight(sourcePoints, receiverPoints);
+            aLight = DemoSceneSetup::makeLight(mDemoConfiguration, sourcePoints, receiverPoints);
             return true;
         }
 

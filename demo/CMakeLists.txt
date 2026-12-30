@@ -40,6 +40,8 @@ set(Src
    demo_bake_file.cpp
    demo_scene_baker.h
    demo_scene_baker.cpp
+   demo_scene_setup.h
+   demo_scene_setup.cpp
    demo_monster_case.h
    demo_monster_case.cpp
    demo_viewer_glut.h
