@@ -919,6 +919,112 @@ namespace
         return true;
     }
 
+    /* The trees of receivers the solvers got wrong, against rays, over two boxes:
+    - a small tile, seen beside the boxes: the aperture finder took lit lines for hidden by a box they pass beside;
+    - a ground with a vertex a little inside of a straight side, as the rounding of its coordinates to floats leaves it:
+      both solvers lost cells. */
+    bool checkReceiverPolygons(std::string& errorMessage)
+    {
+        const std::vector<std::array<float, 6>> boxes = { { -0.3f, -0.3f, 0.3f, 0.3f, 0.3f, 0.6f }, { 0.4f, -0.5f, 0.2f, 0.6f, -0.1f, 0.9f } };
+        HelperTriangleMeshContainer container;
+        for (const std::array<float, 6>& b : boxes)
+        {
+            std::vector<float> vertices;
+            for (int i = 0; i < 8; i++)
+                for (float x : { b[(i & 1) ? 3 : 0], b[(i & 2) ? 4 : 1], b[(i & 4) ? 5 : 2] })
+                    vertices.push_back(x);
+            container.add(new HelperTriangleMesh(vertices, { 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 1, 3, 7, 1, 7, 5, 0, 4, 6, 0, 6, 2 }));
+        }
+        std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(&container));
+        const std::vector<float> light = { -0.3f, -0.3f, 2.0f, -0.3f, 0.3f, 2.0f, 0.3f, 0.3f, 2.0f, 0.3f, -0.3f, 2.0f };
+
+        auto isBlocked = [&](const MathVector3d& a, const MathVector3d& b)
+        {
+            for (const std::array<float, 6>& box : boxes)
+            {
+                double t0 = 0.0, t1 = 1.0;
+                for (int c = 0; c < 3; c++)
+                {
+                    const double d = b[c] - a[c];
+                    if (d == 0.0)
+                    {
+                        if (a[c] < box[c] || a[c] > box[c + 3])
+                            t1 = -1.0;
+                        continue;
+                    }
+                    const double u = (box[c] - a[c]) / d, v = (box[c + 3] - a[c]) / d;
+                    t0 = std::max(t0, std::min(u, v));
+                    t1 = std::min(t1, std::max(u, v));
+                }
+                if (t0 < t1)
+                    return true;
+            }
+            return false;
+        };
+        // the visible share of the light at a point of the ground: the form factor of each piece of the light
+        auto getShare = [&](const MathVector3d& x)
+        {
+            const int count = 60;
+            double all = 0.0, seen = 0.0;
+            for (int i = 0; i < count; i++)
+            {
+                for (int j = 0; j < count; j++)
+                {
+                    const MathVector3d p(-0.3 + 0.6 * (i + 0.5) / count, -0.3 + 0.6 * (j + 0.5) / count, 2.0);
+                    const double distance = (p - x).getSquaredNorm(), weight = 1.0 / (distance * distance);
+                    all += weight;
+                    seen += isBlocked(x, p) ? 0.0 : weight;
+                }
+            }
+            return seen / all;
+        };
+
+        struct Receiver
+        {
+            const char* name;
+            std::vector<float> polygon;
+            double x0, y0, x1, y1;   // where its light is read
+        };
+        const float inside = -1.5f + 1.2e-7f;
+        const std::vector<Receiver> receivers = {
+            { "tile", { -1.0f, 0.0f, 0.0f, -0.5f, 0.0f, 0.0f, -0.5f, 0.5f, 0.0f, -1.0f, 0.5f, 0.0f }, -1.0, 0.0, -0.5, 0.5 },
+            { "ground", { -1.5f, -1.5f, 0.0f, 1.5f, -1.5f, 0.0f, 1.5f, 1.5f, 0.0f, -1.5f, 1.5f, 0.0f }, -1.5, -1.5, 1.5, 1.5 },
+            { "ground, a vertex on a side", { -1.5f, -1.5f, 0.0f, 1.5f, -1.5f, 0.0f, 1.5f, 1.5f, 0.0f, -1.5f, 1.5f, 0.0f, -1.5f, 1.2f, 0.0f }, -1.5, -1.5, 1.5, 1.5 },
+            { "ground, a vertex inside of a side", { -1.5f, -1.5f, 0.0f, 1.5f, -1.5f, 0.0f, 1.5f, 1.5f, 0.0f, -1.5f, 1.5f, 0.0f, inside, 1.2f, 0.0f }, -1.5, -1.5, 1.5, 1.5 } };
+        SCENE_CHECK(inside > -1.5f);
+        for (const Receiver& receiver : receivers)
+        {
+            const int count = 14;
+            std::vector<MathVector3d> points;
+            std::vector<double> shares;
+            for (int i = 0; i < count * count; i++)
+            {
+                points.push_back(MathVector3d(receiver.x0 + (receiver.x1 - receiver.x0) * (i % count + 0.5) / count, receiver.y0 + (receiver.y1 - receiver.y0) * (i / count + 0.5) / count, 0.0));
+                shares.push_back(getShare(points.back()));
+            }
+            for (auto solver : { VisibilityExactQueryConfiguration::EXACT_APERTURE_FINDER, VisibilityExactQueryConfiguration::EXACT_SEQUENTIAL_SOLVER })
+            {
+                VisibilityExactQueryConfiguration base;
+                base.solverType = solver;
+                base.silent = true;
+                base.silhouetteOptimization = false;   // it misses a part of the penumbra of a small receiver
+                VisibilityQueryResult result;
+                visilib::computeVisibility(occluderSet.get(), &light[0], light.size() / 3, &receiver.polygon[0], receiver.polygon.size() / 3, DemoSceneBaker::makeConfiguration(base), result);
+                const std::shared_ptr<const VisibilitySplitTree> tree = result.getSplitTree();
+                SCENE_CHECK(tree != nullptr && tree->isValid());
+                double worst = 0.0;
+                for (size_t i = 0; i < points.size(); i++)
+                {
+                    const VisibilitySplitTree::Lighting lighting = tree->light(points[i], MathVector3d(0, 0, 1));
+                    worst = std::max(worst, std::fabs((lighting.unoccluded > 0.0 ? lighting.visible / lighting.unoccluded : 0.0) - shares[i]));
+                }
+                std::cout << "    " << receiver.name << ", solver " << int(solver) << ": the tree and the rays differ by " << worst << " at most" << std::endl;
+                SCENE_CHECK(worst < 0.02);   // the rays: 60 x 60 on the light
+            }
+        }
+        return true;
+    }
+
     /* What the queries of the bake cost (DemoSceneBaker::Job::onRecord): one call per record, and the counters of each side
     those of its query run alone. A segment light runs several queries for a side, an unlit side none. */
     bool checkBakeCosts(std::string& errorMessage)
@@ -1167,5 +1273,5 @@ namespace
 bool SceneBakeTest(std::string& errorMessage)
 {
     return checkOccluderPreview(errorMessage) && checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage) && checkBakeSegment(errorMessage)
-        && checkBakeCosts(errorMessage) && checkSetup(errorMessage);
+        && checkBakeCosts(errorMessage) && checkReceiverPolygons(errorMessage) && checkSetup(errorMessage);
 }

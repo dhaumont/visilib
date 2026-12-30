@@ -1043,11 +1043,14 @@ scripts/benchmark.py methods --dry-run              what would run
   `SceneBakeTest`'s split check and `split_check` run SEQ with the optimization off. Not investigated: probably an
   occluder edge dropped as non-silhouette against a receiver that is too small to show it. Repro:
   `agent_verification/tile_query.cpp`, `split_check.cpp`, built by `build_split.sh` (untracked).
-- **The aperture finder under-lights small receivers**, even with the silhouette optimization off: on the point
-  above, the tile gives 0.650526 (0.723459 with the optimization on), against 0.946362 for the whole ground and for
-  SEQ. In `SceneBakeTest`'s split check, the outer corners of the corner tiles get 0.41 from the AF, against 0.494
-  from SEQ, the whole ground and ray sampling. Not investigated; it may share a cause with the triangulation
-  dependence above.
+- **Fixed 2026-12-30: the aperture finder under-lit small receivers** (0.65 for 0.946 on the tile above; 651 of 2422 ground
+  tiles of `simple_cube` dark). A cell on the negative side of every edge of a patch was taken for hidden by it, though its
+  line was free and the patch only near it (found by the beam). A patch often has one edge in the shaft, that its
+  neighbour has the other way round: one of the two then "hid" any cell. A cell with a free line is no longer tested, in the
+  queries that need every visible cell. `SceneBakeTest` (`checkReceiverPolygons`) compares the trees with rays.
+- **Fixed 2026-12-30: a receiver with a vertex in the middle of a side** gave wrong trees with both solvers, or none
+  (`degenerate_spike`, ground enlarged and not split, errors up to 1.0). Rounded to floats, the vertex was 1e-8 inside of
+  the side: the polygon was not convex. `GeometryConvexPolygon::removeFlatVertices` drops them when the query starts.
 - **Thin cells lost by the sequential solver, found by the ambient occlusion** (2026-12-21, `AmbientOcclusionBakeTest`: three
   triangles over a quad, the sources the faces of the box around each receiver). At 129 of 150 points the trees of the
   whole faces, those of the faces cut in tiles and the lazy tree of 7.4 agree to 1e-6 (mostly 1e-9). At the 21 others,

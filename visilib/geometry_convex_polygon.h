@@ -21,6 +21,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <vector>
 #include "math_vector_2.h"
 #include "math_vector_3.h"
@@ -92,6 +94,14 @@ namespace visilib
 
         A repeated vertex makes an edge of length zero, which has no hyperplane, and doubles every line through it.*/
         bool removeRepeatedVertices();
+
+        /** @brief Remove the vertices in the middle of a side, and return whether there were any: those that the line joining
+        their neighbours leaves inside the polygon, or outside by no more than the rounding of the coordinates to floats. A
+        polygon keeps three vertices. The plane is not computed again.
+
+        Rounded to floats, such a vertex may be a little inside of the side: the polygon is then not convex, and the lines
+        through its vertices are not the corners of a cell.*/
+        bool removeFlatVertices();
 
     private:
         void computePlane();
@@ -169,6 +179,52 @@ namespace visilib
         }
         mVertices.swap(kept);
         return true;
+    }
+
+    inline bool GeometryConvexPolygon::removeFlatVertices()
+    {
+        if (mVertices.size() < 4)
+        {
+            return false;
+        }
+        double extent = 0.0;
+        MathVector3d normal(0.0, 0.0, 0.0);
+        for (size_t i = 0; i < mVertices.size(); i++)
+        {
+            extent = std::max(extent, std::max(std::fabs(mVertices[i].x), std::max(std::fabs(mVertices[i].y), std::fabs(mVertices[i].z))));
+            normal += MathVector3d::cross(mVertices[i] - mVertices[0], mVertices[(i + 1) % mVertices.size()] - mVertices[0]);
+        }
+        const double length = normal.getNorm();
+        if (!(length > 0.0))
+        {
+            return false;
+        }
+        normal *= 1.0 / length;
+        const double tolerance = 4.0 * std::numeric_limits<float>::epsilon() * extent;
+        const double cStraight = 1e-3;
+        bool removed = false;
+        for (size_t i = 0; i < mVertices.size() && mVertices.size() > 3;)
+        {
+            const size_t count = mVertices.size();
+            const MathVector3d& before = mVertices[(i + count - 1) % count];
+            const MathVector3d& after = mVertices[(i + 1) % count];
+            const MathVector3d side = after - before;
+            // the distance of the vertex out of the side joining its neighbours, times the length of the side
+            const double outside = MathVector3d::cross(mVertices[i] - before, side).dot(normal);
+            // the corner of a sliver, or of a tiny polygon, is as near: its angle tells it from the middle of a side
+            const double nearest = std::min((mVertices[i] - before).getNorm(), (after - mVertices[i]).getNorm());
+            if (outside <= std::min(tolerance, cStraight * nearest) * side.getNorm())
+            {
+                mVertices.erase(mVertices.begin() + long(i));
+                removed = true;
+                i = i > 0 ? i - 1 : 0;   // its neighbours have changed
+            }
+            else
+            {
+                i++;
+            }
+        }
+        return removed;
     }
 
     inline bool GeometryConvexPolygon::isValid()const

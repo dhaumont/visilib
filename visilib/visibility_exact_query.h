@@ -844,10 +844,12 @@ namespace visilib
         GeometryConvexPolygon myQuery0(vertices0, numVertices0);
         GeometryConvexPolygon myQuery1(vertices1, numVertices1);
 
-        // the plane of a polygon comes from consecutive edges, that a repeated vertex breaks: computed again without it
+        // the plane of a polygon comes from consecutive edges, that a repeated or a flat vertex breaks: computed again without it
         for (GeometryConvexPolygon* polygon : { &myQuery0, &myQuery1 })
         {
-            if (polygon->removeRepeatedVertices())
+            const bool hasRepeated = polygon->removeRepeatedVertices();
+            const bool hasFlat = polygon->removeFlatVertices();
+            if (hasRepeated || hasFlat)
             {
                 polygon->setPlane(MathGeometry::computePlane(*polygon));
             }

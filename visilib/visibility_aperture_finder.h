@@ -59,7 +59,10 @@ namespace visilib
 
         VisibilityResult resolve();
     private:
-        VisibilityResult resolveInternal(VisibilityResult& aGlobalResult, PluckerPolytope<P>* aPolytope, const std::string& occlusionTreeNodeSymbol, const std::vector<Silhouette*>& anOccluders, const std::vector<P>& aPolytopeLines, const std::vector<size_t>& aCellRays, int depth);
+        /** @brief Search a cell. aHasFreeLine: the query needs every visible cell, and aPolytopeLines holds a line of this one
+        known to meet no occluder (that of the parent, on this side of the split): the cell is then never taken for hidden by
+        the edges of its occluders.*/
+        VisibilityResult resolveInternal(VisibilityResult& aGlobalResult, PluckerPolytope<P>* aPolytope, const std::string& occlusionTreeNodeSymbol, const std::vector<Silhouette*>& anOccluders, const std::vector<P>& aPolytopeLines, const std::vector<size_t>& aCellRays, int depth, bool aHasFreeLine = false);
         void resize(size_t myInitiaLineCount, PluckerPolyhedron<P>* myPolyhedron, PluckerPolytope<P>* aPolytope);
 
         /** @brief A sample ray, for the order cell by cell: the line, as a point of the space of the cells, and the keys of
@@ -221,7 +224,7 @@ namespace visilib
     }
 
     template<class P, class S>
-    VisibilityResult VisibilityApertureFinder<P, S>::resolveInternal(VisibilityResult& aGlobalResult, PluckerPolytope<P>* aPolytope, const std::string& occlusionTreeNodeSymbol, const std::vector<Silhouette*>& anOccluders, const std::vector<P>& aPolytopeLines, const std::vector<size_t>& aCellRays, int aDepth)
+    VisibilityResult VisibilityApertureFinder<P, S>::resolveInternal(VisibilityResult& aGlobalResult, PluckerPolytope<P>* aPolytope, const std::string& occlusionTreeNodeSymbol, const std::vector<Silhouette*>& anOccluders, const std::vector<P>& aPolytopeLines, const std::vector<size_t>& aCellRays, int aDepth, bool aHasFreeLine)
     {
         PluckerPolyhedron<P>* myPolyhedron = reinterpret_cast<PluckerPolyhedron<P>*> (VisibilitySolver<P, S>::mQuery->getComplex()->getPolyhedron());
         size_t myInitiaLineCount = myPolyhedron->getLinesCount();
@@ -269,6 +272,7 @@ namespace visilib
         aPolytope->checkValidity(myPolyhedron, mNormalization.isUnitNorm(), mTolerance);
 
         bool hasRay = false;
+        bool myHasFreeLine = aHasFreeLine;
         std::vector<Silhouette*> myOccluders = anOccluders;
         std::vector<P> polytopeLines = aPolytopeLines;
         std::vector<size_t> myCellRays = aCellRays;
@@ -319,6 +323,7 @@ namespace visilib
                     V_LOG(debugOutput, "RAY: IS VISIBLE", occlusionTreeNodeSymbol);
 #endif
                     hasRay = true;
+                    myHasFreeLine = VisibilitySolver<P, S>::mQuery->isKeepingEveryVisibleCell();
                     aGlobalResult = VISIBLE;
                     VisibilitySolver<P, S>::mQuery->onVisibilityProven();
                 if (mDetectApertureOnly)
@@ -346,9 +351,14 @@ namespace visilib
             return HIDDEN;
         }
 
+        /* The cell on the negative side of the edges of a patch is behind it, when a line of the cell hits the patch. The
+        occluders of a free line are those near it, found by the beam: the lines of the cell may all pass beside one of
+        them, on the negative side of the few edges it has in the shaft. A cell with a free line is never all hidden: it is
+        split further, down to its leaves, by a query that needs every visible cell. The answer of the others is known since
+        the free line, and they keep the shorter search (see SilhouetteContainer::isOccluded).*/
 {
         HelperScopedTimer timer(VisibilitySolver<P, S>::mQuery->getStatistic(), OCCLUDER_TREATMENT);
-        if (VisibilitySolver<P, S>::mQuery->isOccluded(aPolytope, myPolyhedron, myOccluders, polytopeLines))
+        if (!myHasFreeLine && VisibilitySolver<P, S>::mQuery->isOccluded(aPolytope, myPolyhedron, myOccluders, polytopeLines))
         {
 #ifdef OUTPUT_DEBUG_FILE
             V_LOG(debugOutput, "COUNT: IS OCCLUDED", occlusionTreeNodeSymbol);
@@ -565,7 +575,7 @@ namespace visilib
                     // the processed edges count in the occlusion test: it is made again, as the recursive call did
                     {
                         HelperScopedTimer timer(VisibilitySolver<P, S>::mQuery->getStatistic(), OCCLUDER_TREATMENT);
-                        if (VisibilitySolver<P, S>::mQuery->isOccluded(aPolytope, myPolyhedron, myOccluders, polytopeLines))
+                        if (!myHasFreeLine && VisibilitySolver<P, S>::mQuery->isOccluded(aPolytope, myPolyhedron, myOccluders, polytopeLines))
                         {
                             restoreEdges();
                             VisibilitySolver<P, S>::mQuery->onCellHidden(aPolytope, myPolyhedron);
@@ -598,7 +608,7 @@ namespace visilib
 
                     if (reuseOccluders[i])
                     {
-                        result = resolveInternal(aGlobalResult, myPolytopes[i], ss.str(), myOccluders, polytopeLines, myChildRays[i], aDepth + 1);
+                        result = resolveInternal(aGlobalResult, myPolytopes[i], ss.str(), myOccluders, polytopeLines, myChildRays[i], aDepth + 1, myHasFreeLine);
                     }
                     else
                     {
