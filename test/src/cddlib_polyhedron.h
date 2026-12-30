@@ -23,6 +23,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <array>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 /** @brief The convex hull of the lines joining the vertices of two polygons, by cddlib, in rational numbers.
@@ -33,6 +34,7 @@ number is i * (size of the second) + j.*/
 struct CddlibHull
 {
     std::vector<std::vector<size_t>> mFacets;  /**< @brief The lines on each facet, sorted*/
+    std::vector<std::pair<size_t, size_t>> mEdges; /**< @brief The pairs of lines (smallest first) joined by an edge, by cddlib*/
     std::vector<size_t> mRepresentatives;      /**< @brief For each line, the first one equal to it (itself most often)*/
     size_t mRank = 0;                          /**< @brief The rank of the lines: 6, or less for a point or a segment*/
 };

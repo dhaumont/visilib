@@ -58,8 +58,9 @@ namespace
         return center;
     }
 
-    /** @brief The inequalities (b, A), b + A x >= 0, of the hull of some points (1, x), without its equalities*/
-    bool findInequalities(const std::vector<Row>& somePoints, std::vector<Row>& someInequalities, size_t& anEqualityCount, std::string& anError)
+    /** @brief The inequalities (b, A), b + A x >= 0, of the hull of some points (1, x), without its equalities, and the pairs of
+    points joined by an edge*/
+    bool findInequalities(const std::vector<Row>& somePoints, std::vector<Row>& someInequalities, size_t& anEqualityCount, std::vector<std::pair<size_t, size_t>>& someEdges, std::string& anError)
     {
         static const bool initialized = []() { dd_set_global_constants(); return true; }();
         (void)initialized;
@@ -96,6 +97,20 @@ namespace
                 someInequalities.push_back(row);
             }
             dd_FreeMatrix(inequalities);
+
+            // a point inside an edge or a face has no neighbour
+            dd_SetFamilyPtr adjacency = dd_CopyInputAdjacency(polyhedron);
+            for (size_t i = 0; i < somePoints.size(); i++)
+            {
+                for (size_t j = i + 1; j < somePoints.size(); j++)
+                {
+                    if (set_member(static_cast<long>(j + 1), adjacency->set[i]))
+                    {
+                        someEdges.push_back(std::make_pair(i, j));
+                    }
+                }
+            }
+            dd_FreeSetFamily(adjacency);
         }
         else
         {
@@ -156,6 +171,7 @@ bool computeCddlibHull(const CddlibPolygon& aSource, const CddlibPolygon& aRecei
 
     // each line once for cddlib: an edge of a polygon aligned with a vertex of the other gives one line twice
     std::vector<Row> distinct;
+    std::vector<size_t> numbers;
     for (size_t i = 0; i < lines.size(); i++)
     {
         const size_t first = static_cast<size_t>(std::find(lines.begin(), lines.end(), lines[i]) - lines.begin());
@@ -163,16 +179,22 @@ bool computeCddlibHull(const CddlibPolygon& aSource, const CddlibPolygon& aRecei
         if (first == i)
         {
             distinct.push_back(lines[i]);
+            numbers.push_back(i);
         }
     }
 
     std::vector<Row> inequalities;
     size_t equalityCount = 0;
-    if (!findInequalities(distinct, inequalities, equalityCount, anError))
+    std::vector<std::pair<size_t, size_t>> edges;
+    if (!findInequalities(distinct, inequalities, equalityCount, edges, anError))
     {
         return false;
     }
     aHull.mRank = 6 - equalityCount;
+    for (const std::pair<size_t, size_t>& edge : edges)
+    {
+        aHull.mEdges.push_back(std::make_pair(numbers[edge.first], numbers[edge.second]));
+    }
 
     for (const Row& inequality : inequalities)
     {

@@ -25,6 +25,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <bitset>
 #include <cstdint>
 #include <map>
+#include <type_traits>
+#include <utility>
 #include <vector>
 #include "math_predicates.h"
 #include "geometry_convex_polygon.h"
@@ -100,11 +102,36 @@ namespace visilib
         The facets are the extreme rays of the cone of the linear forms positive on every line, found by the double
         description method: from a simplex of independent lines, each other line cuts the rays it is negative on, and adds
         one between each two neighbours it separates. When the lines span less than the whole space (a source that is a
-        point or a segment), the forms are taken on independent coordinates. In an exact arithmetic the facets are exact.*/
-        void addHullFacets(const std::vector<size_t>& someVertices, PluckerPolyhedron<P>* aPolyhedron);
+        point or a segment), the forms are taken on independent coordinates.
+
+        The facets have to agree with each other, or edges are lost: in an exact arithmetic they are exact, and in double they
+        are found in double as long as no sign is in doubt, else on the exact lines (with GMP). They do not depend on the unit of
+        the scene, on the normalization, or on how small a source is next to the other.
+
+        The hyperplane of an edge of a source is described on the lines through its two ends (see addExtremalStabbingLines).
+        Other lines lie on it when the sources touch each other's planes: they are added, or the hyperplane would be taken
+        for a smaller face.*/
+        void addHullFacets(const std::vector<size_t>& someVertices, const GeometryConvexPolygon& a, const GeometryConvexPolygon& b, PluckerPolyhedron<P>* aPolyhedron);
+
+        /** @brief The facets found by findHullFacets: the coefficients of each form (on the direction, then the location of a line),
+        and the lines it is zero on, as bits*/
+        template<class T>
+        struct HullFacets
+        {
+            size_t mRank = 0; /**< @brief The rank of the lines*/
+            std::vector<std::pair<std::array<T, 6>, std::vector<uint64_t>>> mFacets;
+        };
+
+        /** @brief The double description of addHullFacets, in the arithmetic T, on the lines points (direction, then location).
+        A strict run ends, and returns false, on the first sign the rounding of a double could have changed.*/
+        template<class T>
+        static bool findHullFacets(std::vector<std::array<T, 6>> points, const T& aTolerance, bool isStrict, HullFacets<T>& aHull);
+
+        static constexpr double cRoundingValue = 1e-13;  /**< @brief The largest value taken for a rounded zero in a strict run*/
+        static constexpr double cUncertainValue = 1e-9;  /**< @brief The smallest one whose sign is trusted*/
 
         /** @brief Create the edges from the facets representation to obtain the polytope skeleton*/
-        void addEdges(PluckerPolytope<P>* polytope, PluckerPolyhedron<P>* aPolyhedron);
+        void addEdges(PluckerPolytope<P>* polytope, const GeometryConvexPolygon& a, const GeometryConvexPolygon& b, PluckerPolyhedron<P>* aPolyhedron);
 
         MathPluckerNormalization<P, S> mNormalization;  /** < @brief How the points and the hyperplanes are normalized*/
         S mTolerance;         /** < @brief Tolerance used to compute the intersection with the Plucker quadric */
@@ -318,7 +345,7 @@ namespace visilib
         else
         {
             addExtremalStabbingLines(myPolytope, a, b, aPolyhedron);
-            addEdges(myPolytope, aPolyhedron);
+            addEdges(myPolytope, a, b, aPolyhedron);
         }
 
         myPolytope->computeEdgesIntersectingQuadric(aPolyhedron, mTolerance);
@@ -531,35 +558,37 @@ namespace visilib
     }
 
     template<class P, class S>
-    inline void PluckerPolytopeBuilder<P, S>::addHullFacets(const std::vector<size_t>& someVertices, PluckerPolyhedron<P>* aPolyhedron)
+    template<class T>
+    inline bool PluckerPolytopeBuilder<P, S>::findHullFacets(std::vector<std::array<T, 6>> points, const T& aTolerance, bool isStrict, HullFacets<T>& aHull)
     {
-        typedef std::array<S, 6> Form;
+        typedef std::array<T, 6> Form;
         struct Ray
         {
-            Form form;                   // the values of the form on the coordinates (direction, then location)
+            Form form;                   // the values of the form on the coordinates of the lines, see below
             std::vector<uint64_t> zeros; // the lines it is zero on, among those treated, as bits
             MathPlucker6d approximation; // the form as a hyperplane in double, for the sign filter of an exact arithmetic
         };
         auto approximate = [](Ray& aRay)
         {
-            if constexpr (MathHasSignFilter<S>::value)
+            if constexpr (MathHasSignFilter<T>::value)
             {
                 const Form& f = aRay.form;
-                aRay.approximation = MathSignFilter::approximate(MathPlucker6<S>{ f[3], f[4], f[5], f[0], f[1], f[2] });
+                aRay.approximation = MathSignFilter::approximate(MathPlucker6<T>{ f[3], f[4], f[5], f[0], f[1], f[2] });
             }
         };
         auto hasZero = [](const std::vector<uint64_t>& someZeros, size_t aLine) { return ((someZeros[aLine / 64] >> (aLine % 64)) & 1) != 0; };
         auto setZero = [](std::vector<uint64_t>& someZeros, size_t aLine) { someZeros[aLine / 64] |= uint64_t(1) << (aLine % 64); };
-        /* A line on a facet is on it for the splitter too, and so are the points computed between such lines: a small part
-        of its tolerance (zero in an exact arithmetic), as a facet found from two others adds up the distances to them. A line
-        left off a facet it nearly touches costs nothing: no cell is ever split by these hyperplanes.*/
-        const S tolerance = mTolerance * S(0.01);
-        const size_t n = someVertices.size();
+        /* Zero within the tolerance, on lines and forms whose largest coordinate is one. In a strict run, a value too small to be
+        told from the rounding, or a rounding too large to be taken for zero, ends it: the caller has a better arithmetic.*/
+        const T uncertain = isStrict ? T(cUncertainValue) : aTolerance;
+        const T tolerance = isStrict ? T(cRoundingValue) : aTolerance;
+        auto isUncertain = [&](const T& aMagnitude) { return isStrict && aMagnitude > tolerance && !(aMagnitude > uncertain); };
+        const size_t n = points.size();
         const size_t words = (n + 63) / 64;
-        auto absolute = [](const S& aValue) { return MathArithmetic<S>::getAbs(aValue); };
+        auto absolute = [](const T& aValue) { return MathArithmetic<T>::getAbs(aValue); };
         auto evaluate = [](const Form& aForm, const Form& aPoint)
         {
-            S sum(0.0);
+            T sum(0.0);
             for (size_t k = 0; k < 6; k++)
             {
                 sum = sum + aForm[k] * aPoint[k];
@@ -569,24 +598,45 @@ namespace visilib
         // the scale is free: the largest coordinate is brought to one
         auto normalize = [&](Form& aForm)
         {
-            S largest(0.0);
-            for (const S& c : aForm)
+            T largest(0.0);
+            for (const T& c : aForm)
             {
                 largest = absolute(c) > largest ? absolute(c) : largest;
             }
-            for (S& c : aForm)
+            for (T& c : aForm)
             {
                 c = c / largest;
             }
         };
 
-        std::vector<Form> points(n);
-        for (size_t i = 0; i < n; i++)
+        /* The location of a line is the product of two lengths, its direction one length: in another unit of the scene, the
+        first outweighs the second or the reverse. The unit is chosen to make their largest coordinates equal (the forms are
+        brought back at the end), then each line is scaled. An exact arithmetic needs neither, its tolerance is zero.*/
+        T locationScale(1.0);
+        if constexpr (!MathIsExact<T>::value)
         {
-            const P& x = aPolyhedron->get(someVertices[i]);
-            const auto d = x.getDirection();
-            const auto m = x.getLocation();
-            points[i] = { S(d.x), S(d.y), S(d.z), S(m.x), S(m.y), S(m.z) };
+            T largestDirection(0.0);
+            T largestLocation(0.0);
+            for (const Form& point : points)
+            {
+                for (size_t k = 0; k < 3; k++)
+                {
+                    largestDirection = absolute(point[k]) > largestDirection ? absolute(point[k]) : largestDirection;
+                    largestLocation = absolute(point[k + 3]) > largestLocation ? absolute(point[k + 3]) : largestLocation;
+                }
+            }
+            if (largestLocation > T(0.0) && largestDirection > T(0.0))
+            {
+                locationScale = largestDirection / largestLocation;
+            }
+            for (Form& point : points)
+            {
+                for (size_t k = 3; k < 6; k++)
+                {
+                    point[k] = point[k] * locationScale;
+                }
+                normalize(point);
+            }
         }
 
         // independent lines, and the coordinates that tell it, by elimination, the largest value left as the pivot
@@ -608,6 +658,10 @@ namespace visilib
                     }
                 }
             }
+            if (isUncertain(absolute(rows[line][column])))
+            {
+                return false;
+            }
             if (!(absolute(rows[line][column]) > tolerance))
             {
                 break;
@@ -615,33 +669,35 @@ namespace visilib
             const Form pivot = rows[line];
             for (Form& row : rows)
             {
-                const S factor = row[column] / pivot[column];
+                const T factor = row[column] / pivot[column];
                 for (size_t k = 0; k < 6; k++)
                 {
                     row[k] = row[k] - factor * pivot[k];
                 }
-                row[column] = S(0.0);
+                row[column] = T(0.0);
             }
-            rows[line].fill(S(0.0));
+            rows[line].fill(T(0.0));
             basis.push_back(line);
             columns.push_back(column);
         }
         const size_t rank = basis.size();
-        aPolyhedron->setCommonFacetsForEdge(rank > 2 ? rank - 2 : 0);
+        aHull.mRank = rank;
+        aHull.mFacets.clear();
         if (rank < 2)
         {
-            return;
+            return true;
         }
 
-        // the first rays: the form that is one on a line of the basis and zero on the others (Gauss-Jordan inversion)
-        std::vector<std::vector<S>> matrix(rank, std::vector<S>(2 * rank, S(0.0)));
+        // the first rays: the form that is one on a line of the basis and zero on the others (Gauss-Jordan inversion), here on
+        // the coordinates of space
+        std::vector<std::vector<T>> matrix(rank, std::vector<T>(2 * rank, T(0.0)));
         for (size_t r = 0; r < rank; r++)
         {
             for (size_t c = 0; c < rank; c++)
             {
                 matrix[r][c] = points[basis[r]][columns[c]];
             }
-            matrix[r][rank + r] = S(1.0);
+            matrix[r][rank + r] = T(1.0);
         }
         for (size_t c = 0; c < rank; c++)
         {
@@ -651,8 +707,8 @@ namespace visilib
                 best = absolute(matrix[r][c]) > absolute(matrix[best][c]) ? r : best;
             }
             std::swap(matrix[c], matrix[best]);
-            const S pivot = matrix[c][c];
-            for (S& value : matrix[c])
+            const T pivot = matrix[c][c];
+            for (T& value : matrix[c])
             {
                 value = value / pivot;
             }
@@ -662,22 +718,76 @@ namespace visilib
                 {
                     continue;
                 }
-                const S factor = matrix[r][c];
+                const T factor = matrix[r][c];
                 for (size_t k = 0; k < 2 * rank; k++)
                 {
                     matrix[r][k] = matrix[r][k] - factor * matrix[c][k];
                 }
             }
         }
+        std::vector<Form> dual(rank);
+        for (size_t r = 0; r < rank; r++)
+        {
+            dual[r].fill(T(0.0));
+            for (size_t c = 0; c < rank; c++)
+            {
+                dual[r][columns[c]] = matrix[c][rank + r];
+            }
+        }
+
+        /* The coordinates of the lines on the basis. A source far smaller than the other makes all the lines nearly dependent,
+        and the facets nearly parallel, in the coordinates of space; in these, the lines of the basis are the unit vectors.
+        The rounding of the inversion is taken away by reading the coordinates of what is left. An exact arithmetic keeps the
+        coordinates of space: nothing is lost there, and the numbers are shorter.*/
+        std::vector<Form> coordinates(n);
+        std::vector<MathPlucker6d> approximations(n);
+        for (size_t i = 0; i < n; i++)
+        {
+            if constexpr (MathIsExact<T>::value)
+            {
+                coordinates[i] = points[i];
+            }
+            else
+            {
+                coordinates[i].fill(T(0.0));
+                Form left = points[i];
+                for (size_t pass = 0; pass < 3; pass++)
+                {
+                    for (size_t r = 0; r < rank; r++)
+                    {
+                        coordinates[i][r] = coordinates[i][r] + evaluate(dual[r], left);
+                    }
+                    left = points[i];
+                    for (size_t r = 0; r < rank; r++)
+                    {
+                        for (size_t k = 0; k < 6; k++)
+                        {
+                            left[k] = left[k] - coordinates[i][r] * points[basis[r]][k];
+                        }
+                    }
+                }
+                normalize(coordinates[i]);
+            }
+            if constexpr (MathHasSignFilter<T>::value)
+            {
+                const Form& c = coordinates[i];
+                approximations[i] = MathSignFilter::approximate(MathPlucker6<T>{ c[0], c[1], c[2], c[3], c[4], c[5] });
+            }
+        }
+
         std::vector<Ray> rays(rank);
         for (size_t r = 0; r < rank; r++)
         {
-            rays[r].form.fill(S(0.0));
-            for (size_t c = 0; c < rank; c++)
+            if constexpr (MathIsExact<T>::value)
             {
-                rays[r].form[columns[c]] = matrix[c][rank + r];
+                rays[r].form = dual[r];
+                normalize(rays[r].form);
             }
-            normalize(rays[r].form);
+            else
+            {
+                rays[r].form.fill(T(0.0));
+                rays[r].form[r] = T(1.0);
+            }
             approximate(rays[r]);
             rays[r].zeros.assign(words, 0);
             for (size_t other = 0; other < rank; other++)
@@ -695,14 +805,14 @@ namespace visilib
             {
                 continue;
             }
-            std::vector<S> values(rays.size(), S(0.0));
+            std::vector<T> values(rays.size(), T(0.0));
             std::vector<char> hasValue(rays.size(), 0);
             std::vector<int> signs;
-            auto getValue = [&](size_t aRay) -> const S&
+            auto getValue = [&](size_t aRay) -> const T&
             {
                 if (hasValue[aRay] == 0)
                 {
-                    values[aRay] = evaluate(rays[aRay].form, points[i]);
+                    values[aRay] = evaluate(rays[aRay].form, coordinates[i]);
                     hasValue[aRay] = 1;
                 }
                 return values[aRay];
@@ -711,14 +821,18 @@ namespace visilib
             {
                 Ray& ray = rays[r];
                 int sign = 0;
-                if constexpr (MathHasSignFilter<S>::value)
+                if constexpr (MathHasSignFilter<T>::value)
                 {
                     // the exact value is asked only when the double one cannot tell its sign, or below to combine two rays
-                    sign = MathSignFilter::sign(ray.approximation, aPolyhedron->getApproximation(someVertices[i]));
+                    sign = MathSignFilter::sign(ray.approximation, approximations[i]);
                 }
                 if (sign == 0)
                 {
-                    const S& value = getValue(r);
+                    const T& value = getValue(r);
+                    if (isUncertain(absolute(value)))
+                    {
+                        return false;
+                    }
                     sign = value > tolerance ? 1 : (value < -tolerance ? -1 : 0);
                 }
                 signs.push_back(sign);
@@ -781,8 +895,8 @@ namespace visilib
                     {
                         continue;
                     }
-                    const S& positiveValue = getValue(a);
-                    const S& negativeValue = getValue(b);
+                    const T& positiveValue = getValue(a);
+                    const T& negativeValue = getValue(b);
                     Ray ray;
                     for (size_t k = 0; k < 6; k++)
                     {
@@ -805,6 +919,91 @@ namespace visilib
             rays.swap(next);
         }
 
+        // back to the coordinates and the unit of space
+        for (const Ray& ray : rays)
+        {
+            Form form = ray.form;
+            if constexpr (!MathIsExact<T>::value)
+            {
+                for (size_t k = 0; k < 6; k++)
+                {
+                    form[k] = T(0.0);
+                    for (size_t r = 0; r < rank; r++)
+                    {
+                        form[k] = form[k] + ray.form[r] * dual[r][k];
+                    }
+                    form[k] = k < 3 ? form[k] : form[k] * locationScale;
+                }
+                normalize(form);
+            }
+            aHull.mFacets.push_back(std::make_pair(form, ray.zeros));
+        }
+        return true;
+    }
+
+    template<class P, class S>
+    inline void PluckerPolytopeBuilder<P, S>::addHullFacets(const std::vector<size_t>& someVertices, const GeometryConvexPolygon& a, const GeometryConvexPolygon& b, PluckerPolyhedron<P>* aPolyhedron)
+    {
+        typedef std::array<S, 6> Form;
+        const size_t n = someVertices.size();
+        const size_t words = (n + 63) / 64;
+        auto hasZero = [](const std::vector<uint64_t>& someZeros, size_t aLine) { return ((someZeros[aLine / 64] >> (aLine % 64)) & 1) != 0; };
+        auto setZero = [](std::vector<uint64_t>& someZeros, size_t aLine) { someZeros[aLine / 64] |= uint64_t(1) << (aLine % 64); };
+        auto getCoordinates = [](const auto& aLine)
+        {
+            const auto d = aLine.getDirection();
+            const auto m = aLine.getLocation();
+            return std::array<typename std::decay<decltype(d.x)>::type, 6>{ d.x, d.y, d.z, m.x, m.y, m.z };
+        };
+
+        std::vector<Form> points;
+        for (size_t vertex : someVertices)
+        {
+            points.push_back(getCoordinates(aPolyhedron->get(vertex)));
+        }
+
+        HullFacets<S> hull;
+        bool isDone = false;
+#ifdef ENABLE_GMP
+        if constexpr (std::is_same<S, double>::value)
+        {
+            isDone = findHullFacets<double>(points, mTolerance, true, hull);
+            if (!isDone)
+            {
+                /* The rounding hides the side of a line: sides parallel but for the last bits of their coordinates, a light far
+                smaller than the receiver. A hull whose facets do not agree loses edges, whatever the tolerance: it is computed
+                on the exact lines through the vertices, rarely (it is ten times slower or more).*/
+                std::vector<std::array<MathGmpRational, 6>> exactPoints;
+                for (const MathVector3d& v1 : a.getVertices())
+                {
+                    for (const MathVector3d& v2 : b.getVertices())
+                    {
+                        exactPoints.push_back(getCoordinates(MathPlucker6<MathGmpRational>(v1, v2)));
+                    }
+                }
+                V_ASSERT(exactPoints.size() == n);
+                HullFacets<MathGmpRational> exactHull;
+                findHullFacets<MathGmpRational>(exactPoints, MathGmpRational(0.0), false, exactHull);
+                hull.mRank = exactHull.mRank;
+                for (const std::pair<std::array<MathGmpRational, 6>, std::vector<uint64_t>>& facet : exactHull.mFacets)
+                {
+                    Form form;
+                    for (size_t k = 0; k < 6; k++)
+                    {
+                        form[k] = facet.first[k].to_double();
+                    }
+                    hull.mFacets.push_back(std::make_pair(form, facet.second));
+                }
+                isDone = true;
+            }
+        }
+#endif
+        if (!isDone)
+        {
+            findHullFacets<S>(points, mTolerance, false, hull);
+        }
+        aPolyhedron->setCommonFacetsForEdge(hull.mRank > 2 ? hull.mRank - 2 : 0);
+
         // the facets the edges of the sources already give keep their hyperplanes
         std::map<size_t, std::vector<uint64_t>> known;
         for (size_t i = 0; i < n; i++)
@@ -816,19 +1015,70 @@ namespace visilib
                 setZero(zeros, i);
             }
         }
-        for (const Ray& ray : rays)
+        for (std::pair<const size_t, std::vector<uint64_t>>& facet : known)
         {
-            if (std::any_of(known.begin(), known.end(), [&](const std::pair<const size_t, std::vector<uint64_t>>& aFacet) { return aFacet.second == ray.zeros; }))
+            // the smallest face the lines described are on: the hyperplane holds all its lines, unless it crosses the hull
+            std::vector<uint64_t> face(words, ~uint64_t(0));
+            bool isInFacet = false;
+            for (const std::pair<Form, std::vector<uint64_t>>& hullFacet : hull.mFacets)
+            {
+                bool isIncluded = true;
+                for (size_t w = 0; w < words; w++)
+                {
+                    isIncluded = isIncluded && (facet.second[w] & ~hullFacet.second[w]) == 0;
+                }
+                for (size_t w = 0; isIncluded && w < words; w++)
+                {
+                    face[w] &= hullFacet.second[w];
+                }
+                isInFacet = isInFacet || isIncluded;
+            }
+            if (!isInFacet || face == facet.second)
             {
                 continue;
             }
-            // the hyperplane whose Klein form is the form of the ray: its location goes with the directions
-            const Form& f = ray.form;
+            // the lines left out lie on it: compared to the products they are made of, whatever the scale of the scene
+            const Form plane = getCoordinates(aPolyhedron->get(facet.first));
+            const Form form = { plane[3], plane[4], plane[5], plane[0], plane[1], plane[2] };
+            std::vector<size_t> added;
+            bool isOnAll = true;
+            for (size_t i = 0; i < n && isOnAll; i++)
+            {
+                if (hasZero(face, i) && !hasZero(facet.second, i))
+                {
+                    added.push_back(i);
+                    S value(0.0);
+                    S magnitude(0.0);
+                    for (size_t k = 0; k < 6; k++)
+                    {
+                        value = value + form[k] * points[i][k];
+                        magnitude = magnitude + MathArithmetic<S>::getAbs(form[k] * points[i][k]);
+                    }
+                    isOnAll = !(MathArithmetic<S>::getAbs(value) > mTolerance * magnitude);
+                }
+            }
+            if (isOnAll)
+            {
+                for (size_t i : added)
+                {
+                    aPolyhedron->addToFacetsDescription(someVertices[i], facet.first);
+                }
+                facet.second = face;
+            }
+        }
+        for (const std::pair<Form, std::vector<uint64_t>>& hullFacet : hull.mFacets)
+        {
+            if (std::any_of(known.begin(), known.end(), [&](const std::pair<const size_t, std::vector<uint64_t>>& aFacet) { return aFacet.second == hullFacet.second; }))
+            {
+                continue;
+            }
+            // the hyperplane whose Klein form is the form of the facet: its location goes with the directions
+            const Form& f = hullFacet.first;
             const P plane = mNormalization.normalizeHyperplane(P{ S(f[3]), S(f[4]), S(f[5]), S(f[0]), S(f[1]), S(f[2]) });
             const size_t index = aPolyhedron->add(plane, ON_BOUNDARY, mNormalization.isUnitNorm(), mTolerance);
             for (size_t i = 0; i < n; i++)
             {
-                if (hasZero(ray.zeros, i))
+                if (hasZero(hullFacet.second, i))
                 {
                     aPolyhedron->addToFacetsDescription(someVertices[i], index);
                 }
@@ -837,7 +1087,7 @@ namespace visilib
     }
 
     template<class P, class S>
-    inline void PluckerPolytopeBuilder<P, S>::addEdges(PluckerPolytope<P> * polytope, PluckerPolyhedron<P> * aPolyhedron)
+    inline void PluckerPolytopeBuilder<P, S>::addEdges(PluckerPolytope<P> * polytope, const GeometryConvexPolygon& a, const GeometryConvexPolygon& b, PluckerPolyhedron<P> * aPolyhedron)
     {
         // the vertices are the points with a description, the hyperplanes have none
         std::vector<size_t> vertices;
@@ -848,13 +1098,35 @@ namespace visilib
                 vertices.push_back(i);
             }
         }
-        addHullFacets(vertices, aPolyhedron);
+        addHullFacets(vertices, a, b, aPolyhedron);
+
+        /* The corners of the hull, each once. A line is no corner when another one lies on all its facets, and more: it goes
+        through a vertex in the middle of a side of its source, and lies inside an edge. On the same facets, the two are one line:
+        an edge of a source running through a vertex of the other. Left in, such a line would hide the edges it is on.*/
+        std::vector<size_t> corners;
+        for (size_t i = 0; i < vertices.size(); i++)
+        {
+            const std::vector<size_t>& facets = aPolyhedron->getFacetsDescription(vertices[i]);
+            bool isCorner = true;
+            for (size_t j = 0; j < vertices.size() && isCorner; j++)
+            {
+                const std::vector<size_t>& others = aPolyhedron->getFacetsDescription(vertices[j]);
+                if (i != j && others.size() >= facets.size() && std::includes(others.begin(), others.end(), facets.begin(), facets.end()))
+                {
+                    isCorner = others.size() == facets.size() && i < j;
+                }
+            }
+            if (isCorner)
+            {
+                corners.push_back(vertices[i]);
+            }
+        }
 
         std::vector<std::pair<size_t, size_t>> edges;
-        PluckerPolytopeSplitter<P, S>::findHullEdges(aPolyhedron, vertices, edges);
+        PluckerPolytopeSplitter<P, S>::findHullEdges(aPolyhedron, corners, edges);
         for (const std::pair<size_t, size_t>& edge : edges)
         {
-            polytope->addEdge(vertices[edge.first], vertices[edge.second], aPolyhedron);
+            polytope->addEdge(corners[edge.first], corners[edge.second], aPolyhedron);
         }
     }
 }

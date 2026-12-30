@@ -154,7 +154,7 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
 - `plucker_polytope_builder.h`: the **minimal initial polytope** of all lines through the two sources (Charneau,
   Aveneau, Fuchs 2007). Registers the source edges in the event registry (light = polygon 0, receiver = polygon 1).
   - `addHullFacets`: the source edges give some of the facets of the hull only. The others are found by the double
-    description method, in the arithmetic of the solver, and added to the polyhedron and to the descriptions. They stand
+    description method, in the arithmetic of the solver (in double, on the exact lines when a sign is in doubt), and added to the polyhedron and to the descriptions. They stand
     for no edge of the scene: the registry does not know them, and the shadow discontinuities skip them.
   - Two triangles: 9 vertices and 36 edges. The four lines joining the ends of two skew edges are a tetrahedron, six
     edges; when the two edges are in one plane it is flat, and its two diagonals are no edges.
@@ -792,8 +792,9 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
   visits and on each cell the sequential solver keeps after a split. The first invalid one is described on the error
   output and the program aborts. Off by default (unset, empty or 0), in debug too; read once per process.
 - **Checking the initial cell**: `cmake -DUSE_CDDLIB=ON` (off by default; Linux: `libcdd-dev`), then
-  `./visilibTest SolverHullCddlibTest` (3 s) compares the facets and the edges of the initial cell with the exact hull of the same
-  lines by cddlib, for 161 pairs of polygons (`test/src/cddlib_polyhedron.h`). It fails today, on the findings of section 10.
+  `./visilibTest SolverHullCddlibTest` (8 s) compares the facets and the edges of the initial cell with the exact hull of the same
+  lines by cddlib, for 313 pairs of polygons (`test/src/cddlib_polyhedron.h`), in double (three normalizations, two scales) and
+  in `GMP_RATIONAL`. No difference is accepted.
 - **Measuring the skeletons**: with `VISILIB_CHECK_LATTICE=1`, in release as in debug, every split is checked against
   the face lattice (section 2.3); `VISILIB_CHECK_LATTICE=10` checks one split in ten. Off by default (unset, empty or
   0), read once per process. It never stops the program: the counts are in the statistics of the query, and the totals
@@ -892,17 +893,16 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
     enough (`exactEdgeCrossesQuadric`).
   - A thin cell on the inner side of every edge of a patch could be called outside it, because its representative line,
     no line of the cell, missed the patch: the outline is asked then too (`classifyRelativeToSilhouette`).
-- **What cddlib found on the initial cell** (`SolverHullCddlibTest`, 2026-12-30; not fixed). In `GMP_RATIONAL` every facet of the
-  161 cells is right, and every edge but on two degenerate pairs:
-  - **Spurious edges when an edge of a source lies in the plane of the other, or its line crosses an edge of the other** (9 and 10 edges
-    too many). `addExtremalStabbingLines` describes on the hyperplane of a source edge only the lines through its two ends, not the
-    others that meet its line. `addHullFacets` finds the complete facet and adds it as another hyperplane, but the first one
-    stays with its incomplete description, and `findHullEdges` reads it as a smaller face. These edges are segments inside the cell: they
-    lose no line. Same in double.
-  - **Without normalization (the default), in double, the facets depend on the scale of the scene.** The threshold of `addHullFacets`,
-    1e-13, is absolute, while the coordinates of the lines grow as the square of those of the scene. On the 149 random pairs: 6 wrong cells for
-    coordinates of a few units (up to 9), 101 for coordinates up to 1100, with edges missing in some. On the hypersphere: none at both scales. In
-    the chart: none, and 1.
+- **What cddlib found on the initial cell** (`SolverHullCddlibTest`, 2026-12-30; fixed):
+  - Spurious edges when an edge of a source lies in the plane of the other, or its line crosses an edge of the other: the
+    hyperplane of a source edge was described on the lines through its two ends only, and read as a smaller face.
+    `addHullFacets` now completes its description. A line inside an edge of the hull (through a vertex in the middle of a side)
+    is then no corner, and `addEdges` leaves it out: kept, it hid edges, and 20 of the 32 arcs of the glasses scene were lost.
+  - Without normalization, in double, the facets depended on the scale of the scene (threshold 1e-13 on coordinates that
+    grow as the square of the scene). The lines are now scaled, and written on six of them.
+  - **Cost of the exact fallback**: in double, a hull with a sign in doubt (a value between 1e-13 and 1e-9) is computed again in
+    `MathGmpRational`. Rare on random polygons (about 1%), but regular polygons rounded to float are concerned: two regular heptagons
+    take 0.12 s instead of 0.004 s, once per query.
 - **Aperture finder, `degenerate_coplanar_checkerboard`**: the light is wrong by up to 0.4 at 500 points of 3660 (light
   0.1), where the sequential solver agrees with the rays. The true hull changes little there, nor do the silhouette
   optimization and the edge rejection: the cells are not the cause. Not investigated yet.

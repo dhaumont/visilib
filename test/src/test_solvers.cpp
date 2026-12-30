@@ -2608,44 +2608,6 @@ namespace
         }
     };
 
-    /** @brief The edges of the hull: two distinct lines, when no third one lies on all the facets they share*/
-    std::set<LinePair> getReferenceEdges(const CddlibHull& aHull)
-    {
-        std::set<LinePair> edges;
-        const size_t n = aHull.mRepresentatives.size();
-        for (size_t a = 0; a < n; a++)
-        {
-            for (size_t b = a + 1; b < n; b++)
-            {
-                if (aHull.mRepresentatives[a] != a || aHull.mRepresentatives[b] != b)
-                {
-                    continue;
-                }
-                std::vector<bool> isHolder(n, true);
-                for (const std::vector<size_t>& facet : aHull.mFacets)
-                {
-                    if (std::binary_search(facet.begin(), facet.end(), a) && std::binary_search(facet.begin(), facet.end(), b))
-                    {
-                        for (size_t line = 0; line < n; line++)
-                        {
-                            isHolder[line] = isHolder[line] && std::binary_search(facet.begin(), facet.end(), line);
-                        }
-                    }
-                }
-                size_t holders = 0;
-                for (size_t line = 0; line < n; line++)
-                {
-                    holders += isHolder[line] && aHull.mRepresentatives[line] == line ? 1 : 0;
-                }
-                if (holders == 2)
-                {
-                    edges.insert(LinePair(a, b));
-                }
-            }
-        }
-        return edges;
-    }
-
     HullDifference compareHulls(const CddlibHull& aReference, const BuiltHull& aBuilt)
     {
         HullDifference difference;
@@ -2704,7 +2666,7 @@ namespace
                 built.insert(LinePair(std::min(a, b), std::max(a, b)));
             }
         }
-        const std::set<LinePair> expected = getReferenceEdges(aReference);
+        const std::set<LinePair> expected(aReference.mEdges.begin(), aReference.mEdges.end());
         std::set_difference(expected.begin(), expected.end(), built.begin(), built.end(), std::back_inserter(difference.mMissingEdges));
         std::set_difference(built.begin(), built.end(), expected.begin(), expected.end(), std::back_inserter(difference.mSpuriousEdges));
         difference.mIsRankWrong = aBuilt.mRank != aReference.mRank;
@@ -2839,9 +2801,24 @@ namespace
         add("an edge through a vertex of the other", { { 0, 0, 0 }, { 2, 0, 0 }, { 1, 3, 0 } }, { { 9, 0, 0 }, { 9, 3, 1 }, { 10, 1, 4 } });
         // ... or crosses the first edge of the receiver, which is in the plane of the source
         add("an edge pointing at an edge of the other", { { 0, 0, 0 }, { 2, 0, 0 }, { 1, 3, 0 } }, { { 9, -1, 0 }, { 9, 1, 0 }, { 10, 0, 4 } });
+        // a vertex in the middle of a side: its lines are inside the edges of the hull
+        const CddlibPolygon middle = { { 8, 0, -2 }, { 8, 2, -2 }, { 8, 1, 3 }, { 8, -2, -2 } };
+        add("a vertex in the middle of a side", placePolygon(triangle, 0, 0, 0), middle);
+        add("a point in front of a side with a vertex", { { 0, 0, 0 } }, middle);
         add("a point in front of a square", { { 0, 0, 0 } }, placePolygon(square, 8, 0, 0));
         add("a segment parallel to a side of a square", { { 0, -1, 0 }, { 0, 1, 0 } }, placePolygon(square, 8, 0, 0));
         add("two parallel segments", { { 0, -1, 0 }, { 0, 1, 0 } }, { { 8, -2, 1 }, { 8, 3, 1 } });
+
+        /* The light and the receiver of a real query (the glasses of ShadowDiscontinuityTest, an enlarged receiver): the light is 55
+        times smaller, and the sides are parallel to the rounding of the scene only.*/
+        cases.push_back(HullCase{ "a small light over an enlarged receiver",
+            { { 0.0070710675790905952, -0.0070710675790905952, 1.0996880531311035 }, { -0.0070710675790905952, -0.0070710675790905952, 1.0996880531311035 },
+              { -0.0070710661821067333, 0.0070710685104131699, 1.0996880531311035 }, { 0.0070710699073970318, 0.0070710652507841587, 1.0996880531311035 } },
+            { { 0.39248320460319519, -0.39159250259399414, -3.4234101775609815e-08 }, { 0.39248305559158325, 0.39257466793060303, 3.4319967312512745e-08 },
+              { 0.36536836624145508, 0.44682827591896057, 3.906296797140385e-08 }, { -0.36457023024559021, 0.44682827591896057, 3.906296797140385e-08 },
+              { -0.39168423414230347, 0.39257466793060303, 3.4319967312512745e-08 }, { -0.39168417453765869, -0.39159271121025085, -3.4234119539178209e-08 },
+              { -0.3645702600479126, -0.44584697484970093, -3.8977180594201855e-08 }, { -0.36266577243804932, -0.44584697484970093, -3.8977180594201855e-08 },
+              { 0.36536836624145508, -0.44584697484970093, -3.8977180594201855e-08 } }, false, CddlibHull() });
 
         struct Size { size_t mFirst, mSecond, mCount; };
         std::mt19937 generator(29);
@@ -2864,6 +2841,13 @@ namespace
                 drawn.mSource = draw(size.mFirst, 0);
                 drawn.mReceiver = draw(size.mSecond, 1000);
                 drawn.mIsGeneral = true;
+                cases.push_back(drawn);
+                // the same with a small source, as a light often is
+                drawn.mName += ", small source";
+                for (std::array<double, 3>& v : drawn.mSource)
+                {
+                    v = { v[0] / 64, v[1] / 64, v[2] / 64 };
+                }
                 cases.push_back(drawn);
             }
         }
@@ -2963,7 +2947,7 @@ namespace
         {
             LATTICE_CHECK(computeCddlibHull(known.mCase->mSource, known.mCase->mReceiver, reference, error));
             LATTICE_CHECK(reference.mFacets.size() == known.mFacets && reference.mRank == known.mRank);
-            LATTICE_CHECK(getReferenceEdges(reference).size() == known.mEdges);
+            LATTICE_CHECK(reference.mEdges.size() == known.mEdges);
         }
 
         // reference is now the hull of the two triangles
