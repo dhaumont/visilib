@@ -1036,6 +1036,7 @@ namespace
         c.areaLightVertexCount = 4;
         c.scaling0 = 0.1f;
         c.sourcePhi = 0.5f;
+        c.occluderOrdering = VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING;   // the splits in the order that lost the edges
         std::string message;
         std::unique_ptr<HelperTriangleMeshContainer> container(DemoSceneSetup::createScene(c, nullptr, message));
         SCENE_CHECK(container != nullptr);

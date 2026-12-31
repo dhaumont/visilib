@@ -357,7 +357,8 @@ the set of cells:
 
 `visibility_occluder_ordering.h`: GEOMETRY_ID, LIGHT_DISTANCE, BEAM_AXIS, APPARENT_SIZE, RANDOM (seeded),
 RAY_SAMPLING, or a caller's (`customOccluderOrdering`). They order the silhouette patches and their faces (the edges
-of a face stay together); the answer must not depend on them, only the work. The aperture finder follows them in
+of a face stay together); the answer must not depend on them, only the work. The library starts on GEOMETRY_ID, the demo
+on RANDOM (and `visilibBench`, which reads the defaults of the demo). The aperture finder follows them in
 `findNextEdge` (static `mEdgeOrder`).
 
 - RAY_SAMPLING counts the sample rays per patch (`VisibilitySampleRays`, hits mapped to patches through

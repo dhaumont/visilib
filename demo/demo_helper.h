@@ -102,7 +102,7 @@ namespace visilibDemo
         int faceBvhLeafSize = int(visilib::GeometryFaceBvh::cDefaultLeafSize); /* the largest number of faces of a leaf of the face BVH of the occluder set, a power of 2 from 4 to 1024 */
         VisibilityExactQueryConfiguration::PrecisionType precisionType = VisibilityExactQueryConfiguration::DOUBLE;
         NormalizationType normalization = NO_NORMALIZATION;
-        VisibilityExactQueryConfiguration::OccluderOrderingType occluderOrdering = VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING; // both exact solvers (the library's default)
+        VisibilityExactQueryConfiguration::OccluderOrderingType occluderOrdering = VisibilityExactQueryConfiguration::RANDOM_ORDERING; // both exact solvers (the library's default is GEOMETRY_ID_ORDERING)
         bool largeOccluders = false; // the sequential solver: the occluders hiding the most silhouette edges first
         int orderingRayCount = 200; // RAY_SAMPLING_ORDERING: the sample rays cast before the query
         int measureSamples = 256; // shadow mode: the quadrature points of the visibility measure (see VisibilityLineMeasure)
