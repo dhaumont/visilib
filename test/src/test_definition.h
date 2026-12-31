@@ -49,6 +49,7 @@ bool SoftShadowVolumeTest(std::string&);
 bool MathExactToleranceTest(std::string&);
 bool MathEdgeCrossedTwiceTest(std::string&);
 bool MathRepresentativeLineTest(std::string&);
+bool MathSingularValueTest(std::string&);
 bool SolverOrderingTest(std::string&);
 bool SolverMinimumApertureTest(std::string&);
 bool testConfiguration(bool& retflag);

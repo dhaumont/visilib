@@ -3098,3 +3098,67 @@ bool MathSplitTreeTest(std::string&)
 	return true;
 #undef TREE_CHECK
 }
+
+/* The singular value decomposition of matrices of 6 columns, of rank 1 to 6, at several scales: the decomposition holds, the
+rank is read in the singular values, and a few sweeps are enough. Without the full rank, columns become rounding noise, and
+all the sweeps used to be done (see MathArithmetic::getSingularValueDecomposition).*/
+bool MathSingularValueTest(std::string&)
+{
+#define SVD_CHECK(condition) if (!(condition)) { std::cout << "Error in line " << __LINE__ << ": " #condition << ", rank " << rank << ", rows " << rowCount << ", scale " << scale << std::endl; return false; }
+	std::mt19937 generator(7);
+	std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+	int largestSweepCount = 0;
+	for (double scale : { 1.0, 1e-8, 1e8 })
+	{
+		for (size_t rank = 1; rank <= 6; rank++)
+		{
+			for (size_t rowCount = rank; rowCount <= 12; rowCount++)
+			{
+				for (int trial = 0; trial < 100; trial++)
+				{
+					// rows that are combinations of rank random ones
+					std::vector<std::array<double, 6>> basis(rank), rows(rowCount);
+					for (auto& row : basis)
+						for (double& x : row) x = uniform(generator);
+					for (auto& row : rows)
+					{
+						row.fill(0.0);
+						for (const auto& b : basis)
+						{
+							const double c = scale * uniform(generator);
+							for (size_t i = 0; i < 6; i++) row[i] += c * b[i];
+						}
+					}
+					std::vector<std::array<double, 6>> product = rows;
+					std::array<std::array<double, 6>, 6> V;
+					std::array<double, 6> sigma;
+					const int sweepCount = MathArithmetic<double>::getSingularValueDecomposition<6>(product, V, sigma);
+					largestSweepCount = std::max(largestSweepCount, sweepCount);
+					SVD_CHECK(sweepCount <= 15);
+					for (size_t i = 0; i < 6; i++)
+					{
+						SVD_CHECK(i == 0 || sigma[i] <= sigma[i - 1]);
+						SVD_CHECK(i < rank || sigma[i] <= 1e-14 * sigma[0]);
+						for (size_t j = 0; j < 6; j++)
+						{
+							// V is orthogonal, and so are the columns of A V, of norms sigma
+							double v = 0.0, w = 0.0;
+							for (size_t r = 0; r < 6; r++) v += V[r][i] * V[r][j];
+							for (const auto& row : rows)
+							{
+								double x = 0.0, y = 0.0;
+								for (size_t k = 0; k < 6; k++) { x += row[k] * V[k][i]; y += row[k] * V[k][j]; }
+								w += x * y;
+							}
+							SVD_CHECK(std::fabs(v - (i == j ? 1.0 : 0.0)) < 1e-13);
+							SVD_CHECK(std::fabs(w - (i == j ? sigma[i] * sigma[i] : 0.0)) <= 1e-13 * sigma[0] * sigma[0]);
+						}
+					}
+				}
+			}
+		}
+	}
+	std::cout << "Singular values: " << largestSweepCount << " sweeps at most" << std::endl;
+	return true;
+#undef SVD_CHECK
+}

@@ -92,6 +92,7 @@ const TestDefinition cTests[] =
     { "MathExactToleranceTest", &MathExactToleranceTest },
     { "MathEdgeCrossedTwiceTest", &MathEdgeCrossedTwiceTest },
     { "MathRepresentativeLineTest", &MathRepresentativeLineTest },
+    { "MathSingularValueTest", &MathSingularValueTest },
     { "VisibilityTest", &VisibilityTest },
     { "DirectionalVisibilityTest", &DirectionalVisibilityTest },
     { "PointVisibilityTest", &PointVisibilityTest },

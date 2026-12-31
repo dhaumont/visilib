@@ -93,10 +93,14 @@ namespace visilib
 
         aRows is overwritten with A V = U diag(sigma). The singular values are returned in aSigma in decreasing order, and
         the columns of aV (aV[row][column]) in the same order: the last one spans the least squares null space of A.
-        A pair of columns is left alone when their dot product is below 1e-15 times the product of their norms, and at
-        most maxSweeps sweeps are done. */
+        A pair of columns is left alone when their dot product is below 1e-15 times the product of their norms, or when one
+        of them is null up to rounding: its norm is below 1e-15 times that of A. Such a column (A has not the full rank) is
+        rounding noise, never orthogonal to the others up to that relative threshold: without the second test, all the
+        sweeps would be done. A handful is enough otherwise.
+
+        Return the number of sweeps done, the last one without any rotation: maxSweeps at most.*/
         template<size_t N>
-        static void getSingularValueDecomposition(std::vector<std::array<S, N>>& aRows, std::array<std::array<S, N>, N>& aV, std::array<S, N>& aSigma, int maxSweeps = 60);
+        static int getSingularValueDecomposition(std::vector<std::array<S, N>>& aRows, std::array<std::array<S, N>, N>& aV, std::array<S, N>& aSigma, int maxSweeps = 60);
     };
     template <> inline int MathArithmetic<double>::validDecimalsCount()  { return std::numeric_limits<double>::digits10 + 1; }
     template <> inline int MathArithmetic<float>::validDecimalsCount()  { return std::numeric_limits<float>::digits10 + 1; }
@@ -552,7 +556,7 @@ namespace visilib
 
     template<class S>
     template<size_t N>
-    inline void MathArithmetic<S>::getSingularValueDecomposition(std::vector<std::array<S, N>>& aRows, std::array<std::array<S, N>, N>& aV, std::array<S, N>& aSigma, int maxSweeps)
+    inline int MathArithmetic<S>::getSingularValueDecomposition(std::vector<std::array<S, N>>& aRows, std::array<std::array<S, N>, N>& aV, std::array<S, N>& aSigma, int maxSweeps)
     {
         const size_t m = aRows.size();
         std::array<std::array<S, N>, N> V;
@@ -560,9 +564,19 @@ namespace visilib
             for (size_t b = 0; b < N; b++)
                 V[a][b] = a == b ? S(1) : S(0);
 
-        for (int sweep = 0; sweep < maxSweeps; sweep++)
+        // the squared norm under which a column is null: the rotations keep the norm of the matrix
+        S nullNorm = 0;
+        for (const std::array<S, N>& row : aRows)
+            for (const S& x : row)
+                nullNorm += x * x;
+        nullNorm = nullNorm * S(1e-30);
+
+        int sweepCount = 0;
+        bool rotated = true;
+        while (rotated && sweepCount < maxSweeps)
         {
-            bool rotated = false;
+            rotated = false;
+            sweepCount++;
             for (size_t p = 0; p + 1 < N; p++)
             {
                 for (size_t q = p + 1; q < N; q++)
@@ -574,7 +588,7 @@ namespace visilib
                         beta += aRows[r][q] * aRows[r][q];
                         gamma += aRows[r][p] * aRows[r][q];
                     }
-                    if (!(getAbs(gamma) > S(1e-15) * getSqrt(alpha * beta)))
+                    if (alpha <= nullNorm || beta <= nullNorm || !(getAbs(gamma) > S(1e-15) * getSqrt(alpha * beta)))
                     {
                         continue;
                     }
@@ -598,10 +612,6 @@ namespace visilib
                     }
                 }
             }
-            if (!rotated)
-            {
-                break;
-            }
         }
 
         // the singular values are the norms of the columns of A V
@@ -623,6 +633,7 @@ namespace visilib
                 aV[r][i] = V[r][order[i]];
             }
         }
+        return sweepCount;
     }
 
 }

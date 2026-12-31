@@ -973,6 +973,8 @@ scripts/benchmark.py methods --dry-run              what would run
     rational), 10 ms for 8-gons, 0.2 s for 12-gons: cut a source with many vertices, or simplify it.
   - What made it affordable in double: "do the hyperplanes shared by the two ends fix a point" asked for singular values on
     each edge, 83 to 96% of the time. The two ends themselves nearly always answer no (`PluckerPolyhedron::fixesPoint`).
+    The singular values themselves stop after 5 to 8 sweeps: on a matrix without the full rank, the usual case, all 60 were
+    done (`MathArithmetic::getSingularValueDecomposition`, 2026-12-31; birch bakes 1.8 to 1.9 times faster, same trees).
   - In exact arithmetic the test of an edge against the quadric reads the sign of one product, in double when that is
     enough (`exactEdgeCrossesQuadric`).
   - A thin cell on the inner side of every edge of a patch could be called outside it, because its representative line,
