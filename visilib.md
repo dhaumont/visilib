@@ -836,6 +836,23 @@ scripts/benchmark.py methods --dry-run              what would run
   (`getStatistics`), and `DemoSceneBaker::Job::onRecord` gives them for each side baked.
 - Timings compare only on the same machine, otherwise idle. The first images after a pause may be faster (the processor is cool).
 
+### 8.2 Profiling a bake or an image (`scripts/profile.sh`, Linux)
+
+`scripts/profile.sh bake SCENE` samples a bake with `perf`, `scripts/profile.sh render SCENE BAKE` the split tree images of a
+`bake.vbake`; without arguments it lists its options. The results go to `benchmark/results/profile/<name>.<mode>/`:
+`report.txt` (own and inclusive time by function, `scripts/profile_report.py`), `stat.txt` with `-S`, `perf.data`.
+
+- `perf` is locked by default: `sudo sysctl kernel.perf_event_paranoid=1`, until the next reboot. Functions are named only
+  in a build with `-DCMAKE_CXX_FLAGS="-g1 -fno-omit-frame-pointer"`.
+- **The same work twice**: on one thread (`-t 1`), `-n N` bakes always the same N sides (`visilibBench bake --max-sides`), and
+  the bakes differ only by the times stored in them. With a camera saved for the scene, the receivers it sees come first
+  (`--cameras`), as in the demo. Without a camera, the first receivers of the file may not look like the others.
+- **Compare cycles, not seconds**: the clock of the processor drifts by 20 % or more on a laptop. Pin to a fast core (`-c 0`), and
+  count the kernel too (`cycles`, not `cycles:u`) when timers or allocations are at stake.
+- The phase timers of `receivers.csv` read the processor time of the whole process: right on one thread only.
+- A few long queries make most of a bake. With a budget per query (`-x sceneRendering.maxSeconds=10`), compare the
+  `polytope_split` done in the queries that time out, not their time.
+
 ## 9. Investigation recipes that worked
 
 - **Scratch replay**: a small program in the scratchpad that includes `visilib.h` and `../demo/demo_helper.h`,

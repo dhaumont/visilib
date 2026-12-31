@@ -24,9 +24,10 @@ It writes raw data only, from which scripts/benchmark.py computes its metrics.
         the settings of the scene rendering mode, as a JSON document on the standard output; with a scene, with the size
         and the rotations its description starts it with; with a case file, as the demo reads it (the keys of the older
         files translated, or left out)
-    visilibBench bake --config C --out DIR [--max-seconds S]
-        a fresh bake of the settings C, stopped after S seconds: bake.vbake, receivers.csv (a row per side of a receiver),
-        then bake.json
+    visilibBench bake --config C --out DIR [--max-seconds S] [--max-sides N] [--cameras F]
+        a fresh bake of the settings C, stopped after S seconds or N sides: bake.vbake, receivers.csv (a row per side of
+        a receiver), then bake.json. With cameras, the receivers seen by the first one (1024 x 768) come first, front to
+        back, as in the demo. On one thread, N sides are always the same ones: the same work for a profile
     visilibBench check --config C --cameras F --images I
         read them, and measure nothing: an error says what is wrong
     visilibBench reference --config C --cameras F --images I --references DIR [--renew-before T]
@@ -624,6 +625,19 @@ namespace
             throw std::runtime_error(message);
         if (DemoBakeFile::open(job.path, job.hash, *bake, true, message) != DemoBakeFile::CREATED)
             throw std::runtime_error(message);
+        if (someOptions.has("max-sides"))
+            job.maximumRecords = std::stoul(someOptions.get("max-sides"));
+        if (someOptions.has("cameras"))
+        {
+            const DemoSceneCameras cameras = readCameras(someOptions.get("cameras"));
+            if (cameras.getCameras().empty())
+                throw std::runtime_error("no camera in " + someOptions.get("cameras"));
+            const std::vector<MathVector3d> ground = scene.configuration.hasSceneGround() ? scene.geometry.getReceiver() : std::vector<MathVector3d>();
+            const DemoCamera camera = makeCamera(cameras.getCameras().front(), scene.configuration.globalScaling, 1024, 768, scene.getBounds(ground));
+            camera.getFrustum(job.frustum);
+            job.depth = camera.getDepthPlane();
+            job.hasFrustum = true;
+        }
         ReceiversFile receivers(folder + "/receivers.csv");
         job.onRecord = [&](size_t aPatch, size_t aSide, size_t aLight, const DemoBakeEntry& anEntry, const DemoSceneBaker::Cost& aCost)
         {
@@ -868,7 +882,7 @@ int main(int argc, char** argv)
         if (command == "defaults")
             return runDefaults(Options(argc, argv, { "scene", "case" }, {}));
         if (command == "bake")
-            return runBake(Options(argc, argv, { "config", "out", "max-seconds" }, {}));
+            return runBake(Options(argc, argv, { "config", "out", "max-seconds", "max-sides", "cameras" }, {}));
         if (command == "reference")
             return runReference(Options(argc, argv, { "config", "cameras", "images", "references", "renew-before" }, {}));
         if (command == "check")
