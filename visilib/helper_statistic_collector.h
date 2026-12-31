@@ -22,18 +22,13 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <map>
 #include <vector>
 #include <iomanip>
 #include <string>
 #include "visilib_core.h"
 #include "geometry_position_type.h"
-
-#ifdef WIN32
-#include "windows.h"
-#else
-#include <time.h>
-#endif
 
 namespace visilib
 {
@@ -231,13 +226,6 @@ namespace visilib
         {
             mDisplaySplitOccurence = 10000;
             clear();
-#ifdef WIN32
-            unsigned long frequency[2];
-            QueryPerformanceFrequency((LARGE_INTEGER*)frequency);
-            mTimerFrequency = (double)frequency[0];
-#else
-            mTimerFrequency = 1000000.0;
-#endif
         }
 
         ~HelperStatisticCollector()
@@ -370,9 +358,10 @@ namespace visilib
             return mDisplaySplitOccurence;
         }
 
-        void incrementTime(TimerType counter, double time)
+        /**@brief Add a duration, in seconds, to the time of a phase*/
+        void incrementTime(TimerType aTimer, double aSeconds)
         {
-            mTimers[counter] += time / mTimerFrequency;
+            mTimers[aTimer] += aSeconds;
         }
 
         void setTimerIsRunning(TimerType timer, bool isRunning)
@@ -617,50 +606,33 @@ namespace visilib
         std::vector<double> mMeasures;            /**< @brief The smallest value seen for each MeasureType*/
         std::vector<bool> mMeasuresSet;           /**< @brief Whether anything has been seen for each MeasureType*/
 
-        double mTimerFrequency;
-
         int mDisplaySplitOccurence;                   /**< @brief The split count periodicity for which the statistics are displayed*/
     };
 
-    /** @brief A high precision timer, that measures the time ellapsed during the execution of the function inside the scope of the time.
+    /** @brief Adds the time spent in its scope to a phase of the statistics.
 
-    The timer measurement is started at the creation of the timer and stopped at desctruction of the timer.
+    The time elapsed, read from the steady clock. The processor clock of the C library (clock()) is a system call, too slow
+    for a phase entered at each edge, and it adds up the time of all the threads of the process.
     */
     class HelperScopedTimer
     {
     public:
         HelperScopedTimer(HelperStatisticCollector* aCollector, TimerType aTimer)
-            : mTimer(aTimer),
+            : mStartTime(std::chrono::steady_clock::now()),
+            mTimer(aTimer),
             mCollector(aCollector)
         {
-#ifdef WIN32
-            QueryPerformanceCounter((LARGE_INTEGER*)mStartTime);
-#else
-           mStartTime = clock();
-#endif
-           mCollector->setTimerIsRunning(mTimer, true);
+            mCollector->setTimerIsRunning(mTimer, true);
         }
 
         ~HelperScopedTimer()
         {
-#ifdef WIN32
-            unsigned long ellapsedTime[2];
-            QueryPerformanceCounter((LARGE_INTEGER*)ellapsedTime);
-            ellapsedTime[0] -= mStartTime[0];
-            mCollector->incrementTime(mTimer, ellapsedTime[0]);
-#else
-            mCollector->incrementTime(mTimer, (double) (clock()- mStartTime));
-#endif
-
+            mCollector->incrementTime(mTimer, std::chrono::duration<double>(std::chrono::steady_clock::now() - mStartTime).count());
             mCollector->setTimerIsRunning(mTimer, false);
         }
 
     private:
-#ifdef WIN32
-        unsigned long mStartTime[2];
-#else
-        clock_t mStartTime;
-#endif
+        std::chrono::steady_clock::time_point mStartTime;
         TimerType mTimer;
         HelperStatisticCollector* mCollector;
     };

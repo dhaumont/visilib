@@ -850,7 +850,8 @@ scripts/benchmark.py methods --dry-run              what would run
   (`--cameras`), as in the demo. Without a camera, the first receivers of the file may not look like the others.
 - **Compare cycles, not seconds**: the clock of the processor drifts by 20 % or more on a laptop. Pin to a fast core (`-c 0`), and
   count the kernel too (`cycles`, not `cycles:u`) when timers or allocations are at stake.
-- The phase timers of `receivers.csv` read the processor time of the whole process: right on one thread only.
+- The phase timers of `receivers.csv` (`HelperScopedTimer`) are elapsed times: right with several threads, but they include
+  the time a thread waits for a processor when there are more threads than processors.
 - A few long queries make most of a bake. With a budget per query (`-x sceneRendering.maxSeconds=10`), compare the
   `polytope_split` done in the queries that time out, not their time.
 

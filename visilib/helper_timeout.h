@@ -85,8 +85,8 @@ namespace visilib
 
     inline double HelperTimeout::currentTime()
     {
-        /* steady_clock rather than the process clock the statistics use: the budget is about
-        the time the client waits for an answer, whatever the process does meanwhile. */
+        /* steady_clock rather than the process clock: the budget is about the time the client
+        waits for an answer, whatever the process does meanwhile. */
         return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 
