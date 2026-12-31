@@ -61,8 +61,9 @@ namespace visilib
     private:
         /** @brief Search a cell. aHasFreeLine: the query needs every visible cell, and aPolytopeLines holds a line of this one
         known to meet no occluder (that of the parent, on this side of the split): the cell is then never taken for hidden by
-        the edges of its occluders.*/
-        VisibilityResult resolveInternal(VisibilityResult& aGlobalResult, PluckerPolytope<P>* aPolytope, const std::string& occlusionTreeNodeSymbol, const std::vector<Silhouette*>& anOccluders, const std::vector<P>& aPolytopeLines, const std::vector<size_t>& aCellRays, int depth, bool aHasFreeLine = false);
+        the edges of its occluders. aFirstEdge: every edge before this position of getEdgeOrder is inactive (see
+        VisibilityExactQuery_::findNextEdge); 0 in the root.*/
+        VisibilityResult resolveInternal(VisibilityResult& aGlobalResult, PluckerPolytope<P>* aPolytope, const std::string& occlusionTreeNodeSymbol, const std::vector<Silhouette*>& anOccluders, const std::vector<P>& aPolytopeLines, const std::vector<size_t>& aCellRays, size_t aFirstEdge, int aDepth, bool aHasFreeLine = false);
         void resize(size_t myInitiaLineCount, PluckerPolyhedron<P>* myPolyhedron, PluckerPolytope<P>* aPolytope);
 
         /** @brief A sample ray, for the order cell by cell: the line, as a point of the space of the cells, and the keys of
@@ -81,8 +82,9 @@ namespace visilib
 
         /** @brief The next edge to try in a cell, ordered cell by cell: the first active edge (in the order of getEdgeOrder)
         of the patch most rays of the cell hit, ties to the patch coming first in that order; without a ray on a patch
-        with an active edge, the first active edge of that order.*/
-        bool findNextCellEdge(const std::vector<size_t>& someCellRays, size_t& anEdgeIndex, Silhouette*& aSilhouette);
+        with an active edge, the first active edge of that order (see VisibilityExactQuery_::findNextEdge for
+        aFirstPosition).*/
+        bool findNextCellEdge(const std::vector<size_t>& someCellRays, size_t& aFirstPosition, size_t& anEdgeIndex, Silhouette*& aSilhouette);
 
         MathPluckerNormalization<P, S> mNormalization;
         bool mDetectApertureOnly;
@@ -109,7 +111,7 @@ namespace visilib
         std::vector<size_t> myRootRays;
         mCellOrder = prepareCellOrder(myRootRays);
 
-        resolveInternal(myGlobalResult, reinterpret_cast<PluckerPolytope<P>*>(VisibilitySolver<P, S>::mQuery->getComplex()->getRoot()), "*", std::vector<Silhouette*>(), std::vector<P>(), myRootRays, 0);
+        resolveInternal(myGlobalResult, reinterpret_cast<PluckerPolytope<P>*>(VisibilitySolver<P, S>::mQuery->getComplex()->getRoot()), "*", std::vector<Silhouette*>(), std::vector<P>(), myRootRays, 0, 0);
 
         return VisibilitySolver<P, S>::conclude(myGlobalResult);
     }
@@ -151,7 +153,7 @@ namespace visilib
     }
 
     template <class P, class S>
-    bool VisibilityApertureFinder<P, S>::findNextCellEdge(const std::vector<size_t>& someCellRays, size_t& anEdgeIndex, Silhouette*& aSilhouette)
+    bool VisibilityApertureFinder<P, S>::findNextCellEdge(const std::vector<size_t>& someCellRays, size_t& aFirstPosition, size_t& anEdgeIndex, Silhouette*& aSilhouette)
     {
         const std::vector<std::pair<Silhouette*, size_t>>& order = VisibilitySolver<P, S>::mQuery->getEdgeOrder();
         // the position of the first active edge of a patch, the size of the order when it has none (read once per patch)
@@ -205,18 +207,7 @@ namespace visilib
         if (best == order.size())
         {
             // no ray of the cell on a patch left to try: the fixed order
-            for (size_t position = 0; position < order.size(); position++)
-            {
-                if (order[position].first->getEdges()[order[position].second].mIsActive)
-                {
-                    best = position;
-                    break;
-                }
-            }
-        }
-        if (best == order.size())
-        {
-            return false;
+            return VisibilitySolver<P, S>::mQuery->findNextEdge(aFirstPosition, anEdgeIndex, aSilhouette);
         }
         aSilhouette = order[best].first;
         anEdgeIndex = order[best].second;
@@ -224,7 +215,7 @@ namespace visilib
     }
 
     template<class P, class S>
-    VisibilityResult VisibilityApertureFinder<P, S>::resolveInternal(VisibilityResult& aGlobalResult, PluckerPolytope<P>* aPolytope, const std::string& occlusionTreeNodeSymbol, const std::vector<Silhouette*>& anOccluders, const std::vector<P>& aPolytopeLines, const std::vector<size_t>& aCellRays, int aDepth, bool aHasFreeLine)
+    VisibilityResult VisibilityApertureFinder<P, S>::resolveInternal(VisibilityResult& aGlobalResult, PluckerPolytope<P>* aPolytope, const std::string& occlusionTreeNodeSymbol, const std::vector<Silhouette*>& anOccluders, const std::vector<P>& aPolytopeLines, const std::vector<size_t>& aCellRays, size_t aFirstEdge, int aDepth, bool aHasFreeLine)
     {
         PluckerPolyhedron<P>* myPolyhedron = reinterpret_cast<PluckerPolyhedron<P>*> (VisibilitySolver<P, S>::mQuery->getComplex()->getPolyhedron());
         size_t myInitiaLineCount = myPolyhedron->getLinesCount();
@@ -402,8 +393,8 @@ namespace visilib
         };
 
         // a candidate edge: the polytope is split with its hyperplane
-        while ((hasEdge = mCellOrder ? findNextCellEdge(myCellRays, mySilhouetteEdgeIndex, mySilhouette)
-                                     : VisibilitySolver<P, S>::mQuery->findNextEdge(mySilhouetteEdgeIndex, mySilhouette, aPolytope, occlusionTreeNodeSymbol)))
+        while ((hasEdge = mCellOrder ? findNextCellEdge(myCellRays, aFirstEdge, mySilhouetteEdgeIndex, mySilhouette)
+                                     : VisibilitySolver<P, S>::mQuery->findNextEdge(aFirstEdge, mySilhouetteEdgeIndex, mySilhouette)))
         {
             SilhouetteEdge& myVisibilitySilhouetteEdge = mySilhouette->getEdge(mySilhouetteEdgeIndex);
             // the first piece stands for the edge where one segment is needed: the hyperplane, the split tree, the logs
@@ -608,11 +599,11 @@ namespace visilib
 
                     if (reuseOccluders[i])
                     {
-                        result = resolveInternal(aGlobalResult, myPolytopes[i], ss.str(), myOccluders, polytopeLines, myChildRays[i], aDepth + 1, myHasFreeLine);
+                        result = resolveInternal(aGlobalResult, myPolytopes[i], ss.str(), myOccluders, polytopeLines, myChildRays[i], aFirstEdge, aDepth + 1, myHasFreeLine);
                     }
                     else
                     {
-                        result = resolveInternal(aGlobalResult, myPolytopes[i], ss.str(), std::vector<Silhouette*>(), std::vector<P>(), myChildRays[i], aDepth + 1);
+                        result = resolveInternal(aGlobalResult, myPolytopes[i], ss.str(), std::vector<Silhouette*>(), std::vector<P>(), myChildRays[i], aFirstEdge, aDepth + 1);
                     }
                     if (result == FAILURE)
                     {

@@ -359,7 +359,8 @@ the set of cells:
 RAY_SAMPLING, or a caller's (`customOccluderOrdering`). They order the silhouette patches and their faces (the edges
 of a face stay together); the answer must not depend on them, only the work. The library starts on GEOMETRY_ID, the demo
 on RANDOM (and `visilibBench`, which reads the defaults of the demo). The aperture finder follows them in
-`findNextEdge` (static `mEdgeOrder`).
+`findNextEdge` (static `mEdgeOrder`): a cell reads it from where its parent stopped, the edges before being in use (reading it
+from the start at each edge took most of the time of long queries, until 2026-12-31).
 
 - RAY_SAMPLING counts the sample rays per patch (`VisibilitySampleRays`, hits mapped to patches through
   `findSilhouette`). The sequential solver picks the patch hit by the most live rays (`nextOccluder`), and adds the

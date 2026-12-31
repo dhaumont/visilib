@@ -297,8 +297,8 @@ namespace visilib
             return mApertureOrderingStorage.samples.get();
         }
 
-        /** @brief The order the aperture finder tries the silhouette edges in (see buildEdgeOrder); empty for the default
-        ordering.*/
+        /** @brief The order the aperture finder tries the silhouette edges in (see buildEdgeOrder); that of the
+        silhouette container for the default ordering.*/
         const std::vector<std::pair<Silhouette*, size_t>>& getEdgeOrder() const
         {
             return mEdgeOrder;
@@ -483,9 +483,11 @@ namespace visilib
         */
 
 
-        /**@brief Find the next edge to be processed by the query
-        */
-        bool findNextEdge(size_t& aSilhouetteEdgeIndex, Silhouette * &aSilhouette, PluckerPolytope<P> * polytope, const std::string & occlusionTreeNodeSymbol);
+        /** @brief The next edge the aperture finder tries: the first active one of getEdgeOrder, from the position
+        aFirstPosition on, which is moved to it (to the end of the order when there is none, and false is returned). The
+        edges before aFirstPosition must be inactive: a cell starts where its parent stopped, rather than from the first
+        edge, which would read again all the edges its ancestors used.*/
+        bool findNextEdge(size_t& aFirstPosition, size_t& aSilhouetteEdgeIndex, Silhouette*& aSilhouette) const;
 
 
         const std::vector<Silhouette*>& getSilhouettes()
@@ -774,11 +776,11 @@ namespace visilib
                 mDebugger->setVisibilityMeasure(lineMeasure.getVisiblePercentage(), lineMeasure.getUndecidedPercentage());
             }
         }
-        /** @brief The order the aperture finder tries the silhouette edges in (see buildEdgeOrder): empty with the default
-        ordering, which keeps the order of the silhouette container*/
+        /** @brief The order the aperture finder tries the silhouette edges in (see buildEdgeOrder): that of the silhouette
+        container with the default ordering*/
         std::vector<std::pair<Silhouette*, size_t>> mEdgeOrder;
 
-        /**@brief Build mEdgeOrder from the occluder ordering of the configuration (nothing for the default one)*/
+        /**@brief Build mEdgeOrder from the occluder ordering of the configuration*/
         void buildApertureFinderEdgeOrder();
 
         bool mCellAdaptiveOrder = false;                                 /**< @brief See isCellAdaptiveOrder*/
@@ -1339,10 +1341,16 @@ namespace visilib
     template<class P, class S>
     void VisibilityExactQuery_<P, S>::buildApertureFinderEdgeOrder()
     {
-        /* The default ordering (by geometry id, with no ordering of the caller) is the order of the silhouette container:
-        the search runs as it always did. */
+        /* The default ordering (by geometry id, with no ordering of the caller) is the order of the silhouette container.*/
         if (mConfiguration.customOccluderOrdering == nullptr && mConfiguration.occluderOrdering == VisibilityExactQueryConfiguration::GEOMETRY_ID_ORDERING)
         {
+            for (Silhouette* silhouette : mSilhouetteContainer->getSilhouettes())
+            {
+                for (size_t edge = 0; edge < silhouette->getEdges().size(); edge++)
+                {
+                    mEdgeOrder.push_back(std::make_pair(silhouette, edge));
+                }
+            }
             return;
         }
         std::unique_ptr<VisibilityOccluderOrdering> owned;
@@ -1461,92 +1469,20 @@ namespace visilib
     }
 
     template<class P, class S>
-    bool VisibilityExactQuery_<P, S>::findNextEdge(size_t& aSilhouetteEdgeIndex, Silhouette * &aSilhouette, PluckerPolytope<P> * aPolytope, const std::string & occlusionTreeNodeSymbol)
+    bool VisibilityExactQuery_<P, S>::findNextEdge(size_t& aFirstPosition, size_t& aSilhouetteEdgeIndex, Silhouette*& aSilhouette) const
     {
-        HelperScopedTimer timer(getStatistic(), OCCLUDER_TREATMENT);
-#ifdef OUTPUT_DEBUG_FILE
-        std::ofstream& debugOutput = mDebugger->getDebugOutput();
-        V_LOG(debugOutput, "VisibilityExactQuery<P, S>::findTheBestValidEdge BEGIN", occlusionTreeNodeSymbol);
-#endif
-
-        // the order of the occluder ordering, when it is not the default one: the first edge still active
-        if (!mEdgeOrder.empty())
+        while (aFirstPosition < mEdgeOrder.size())
         {
-            for (const std::pair<Silhouette*, size_t>& edge : mEdgeOrder)
+            const std::pair<Silhouette*, size_t>& edge = mEdgeOrder[aFirstPosition];
+            if (edge.first->getEdges()[edge.second].mIsActive)
             {
-                if (edge.first->getEdges()[edge.second].mIsActive)
-                {
-                    aSilhouette = edge.first;
-                    aSilhouetteEdgeIndex = edge.second;
-                    return true;
-                }
+                aSilhouette = edge.first;
+                aSilhouetteEdgeIndex = edge.second;
+                return true;
             }
-            return false;
+            aFirstPosition++;
         }
-
-        const std::vector<Silhouette*>& mySilhouettes = mSilhouetteContainer->getSilhouettes();
-
-        double myScore = 1e32;
-        bool found = false;
-
-        Silhouette* mySilhouette = nullptr;
-
-        MathPlane3d aPlane0 = getQueryPolygon(0)->getPlane();
-
-        const MathPlane3d& myPlane = getQueryPolygon(0)->getPlane();
-        for (auto iter = mySilhouettes.begin(); iter != mySilhouettes.end(); iter++)
-        {
-            Silhouette* s = (*iter);
-
-            auto& edges = s->getEdges();
-
-            for (size_t silhouetteEdgeIndex = 0; silhouetteEdgeIndex < edges.size(); silhouetteEdgeIndex++)
-            {
-                SilhouetteEdge& edge = edges[silhouetteEdgeIndex];
-                if (edge.mIsActive)
-                {
-                    /*
-                    if (edge.mScore < 0.0)
-                    {
-                        ConnectedMeshElement* f = edge.mFace;
-                        size_t edgeIndex = edge.mEdgeIndex;
-                        MathVector2i ei = f->getEdge(edgeIndex);
-                        edge.mScore = aPlane0.dot(convert<MathVector3d>(f->getVertex(ei.x)));
-                    }
-                    if (edge.mScore < myScore)
-                    */
-                    {
-                        found = true;
-                        myScore = edge.mScore;
-                        aSilhouetteEdgeIndex = silhouetteEdgeIndex;
-                        mySilhouette = s;
-                    }
-                }
-                if (found)
-                    break;
-            }
-
-            if (found)
-                break;
-        }
-
-        if (found)
-        {
-#ifdef OUTPUT_DEBUG_FILE
-            std::stringstream ss;
-            ss << "VisibilityExactQuery<P, S>::findTheBestValidEdge END return True (Edge found)";
-            V_LOG(debugOutput, ss.str(), occlusionTreeNodeSymbol);
-#endif
-            aSilhouette = mySilhouette;
-
-        }
-        else
-        {
-#ifdef OUTPUT_DEBUG_FILE
-            V_LOG(debugOutput, "VisibilityExactQuery<P, S>::findTheBestValidEdge END return False (No edge found)", occlusionTreeNodeSymbol);
-#endif
-        }
-        return found;
+        return false;
     }
 
     template<class P, class S>

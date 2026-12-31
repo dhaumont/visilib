@@ -89,7 +89,6 @@ namespace visilib
         SilhouetteEdge()
             : mHyperPlaneIndex(0),
             mHyperPlaneSign(1),
-            mScore(-1.0),
             mIsActive(true)
         {
         }
@@ -99,7 +98,6 @@ namespace visilib
         same line the other way. A side of the edge is the side of the hyperplane times this sign.*/
         int mHyperPlaneSign;
         std::vector<size_t> mPieces;        /**< @brief The pieces of the edge, as indices in the mesh edges of its silhouette*/
-        double mScore;
         bool mIsActive;
 
         /** @brief The side of the edge, read from a side of its hyperplane*/
