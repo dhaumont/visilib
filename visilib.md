@@ -767,7 +767,8 @@ The Monte Carlo image with one shadow ray per point instead of one per light sam
     - Saved cameras (`demo/demo_scene_cameras.h`): named views of a scene, to compare the algorithms from the same place.
       The "Saved cameras" combo under "Camera" applies one, "Add..." saves the current view, "Delete" removes the
       selected one; "(free view)" shows once the view has moved. They are in `demo/data/cameras/<stem>.json`, `<stem>`
-      being that of the occluder description. This folder is ignored by git: `git add -f` a file to share it.
+      being that of the occluder description. The first one of the file opens when a scene is chosen, and when a case or
+      a configuration without a view of its own is read (`config.json` at startup too). This folder is ignored by git: `git add -f` a file to share it.
       - A camera has a `name`, a `type` (`ortho`, `perspective`, `walk`), a `position`, a `direction` and an `up` axis,
         a vertical `fov` in degrees and a `zoom` (the scale of the orbit). The position is in units of `globalScaling`:
         the real eye, or the center of the window in ortho (`DemoCamera::getPose`). The matrix is not saved: the eye of

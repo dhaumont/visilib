@@ -219,7 +219,8 @@ namespace visilibDemo
 
         /* Once per frame, the viewport of the interactive view set: the list follows the scene, and the selected camera
         the view. A view that moved, or of another mode or field of view, is no longer that of the camera. In a view of
-        another size, or a scene of another scale, the camera is applied again: its eye stays where it was saved. */
+        another size, or a scene of another scale, the camera is applied again: its eye stays where it was saved.
+        The first camera of a scene just chosen opens here, where its list and the viewport are known. */
         void trackSavedCamera()
         {
             const std::string stem = getCameraStem();
@@ -233,6 +234,16 @@ namespace visilibDemo
                     mSavedCamera.clear();
                 mSceneCamerasStem = stem;
                 mSceneCamerasListed = true;
+            }
+            // once: a camera added later, or a list read again, does not move the view
+            const bool openFirst = mOpenFirstCamera;
+            mOpenFirstCamera = false;
+            if (openFirst && !mSceneCameras.getCameras().empty())
+            {
+                applySavedCamera(mSceneCameras.getCameras().front());
+                // the clipping planes follow the modelview
+                zprSetViewport(_viewport[0], _viewport[1], _viewport[2], _viewport[3]);
+                return;
             }
             if (mSavedCamera.empty())
                 return;
@@ -346,6 +357,7 @@ namespace visilibDemo
         {
             mDemoConfiguration.occluders = aStem;
             DemoHelper::resetOccluderTransform(mDemoConfiguration);
+            mOpenFirstCamera = true;
             initScene();
             forceDisplay = true;
         }
@@ -1887,11 +1899,13 @@ namespace visilibDemo
 #endif
         }
 
-        /* The view of the configuration into the interface, after it is read. A file without a camera resets it. */
+        /* The view of the configuration into the interface, after it is read. A file without a camera resets it, and the
+        first saved camera of the scene opens, if any (see trackSavedCamera). */
         void applyView()
         {
             active_source = mDemoConfiguration.editMode;
             mSavedCamera.clear();
+            mOpenFirstCamera = !mDemoConfiguration.hasViewMatrix;
 #ifdef USE_GLUT
             setViewPortScaling(mDemoConfiguration.globalScaling);
             // the camera mode first: the matrix is read as a view of that mode
@@ -3732,6 +3746,7 @@ namespace visilibDemo
         DemoSceneCameras mSceneCameras;       // the saved cameras of mSceneCamerasStem (see trackSavedCamera)
         std::string mSceneCamerasStem;
         bool mSceneCamerasListed = false;
+        bool mOpenFirstCamera = false;        // the first of them opens at the next frame: a scene chosen, or a file without a view
         std::string mNewCameraName;           // the name typed for the camera to add
         std::string mSavedCamera;             // the name of the saved camera the view is of, empty: a free view
         MathMatrix4d mSavedCameraMatrix;      // the view when it was applied (see selectSavedCamera)
