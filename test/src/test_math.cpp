@@ -3049,7 +3049,7 @@ bool MathSplitTreeTest(std::string&)
 		}
 		for (const auto& leaf : leaves)
 		{
-			original.setStatus(leaf.first, leaf.second == blockedBits ? VisibilityCellStatus::HIDDEN : (leaf.second == 0 ? VisibilityCellStatus::UNDECIDED : VisibilityCellStatus::VISIBLE));
+			original.setStatus(leaf.first, leaf.second == blockedBits ? VisibilityCellStatus::HIDDEN : (leaf.second == (blockedBits ^ 1) ? VisibilityCellStatus::UNDECIDED : VisibilityCellStatus::VISIBLE)); // across one edge: the leaf beyond all three holds no line
 		}
 		original.finish(true);
 		std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
@@ -3059,6 +3059,7 @@ bool MathSplitTreeTest(std::string&)
 		TREE_CHECK(copy.read(stream));
 		TREE_CHECK(copy.isValid() && copy.getKind() == kind && copy.getNodes().size() == original.getNodes().size());
 		TREE_CHECK(copy.getLight().getAxis() == original.getLight().getAxis() && copy.getLight().getPoint() == original.getLight().getPoint());
+		size_t undecidedCount = 0;
 		for (int i = 0; i <= 30; i++)
 		{
 			for (int j = 0; j <= 30; j++)
@@ -3067,8 +3068,12 @@ bool MathSplitTreeTest(std::string&)
 				const Tree::Lighting a = original.light(x, up);
 				const Tree::Lighting b = copy.light(x, up);
 				TREE_CHECK(a.visible == b.visible && a.undecided == b.undecided && a.unoccluded == b.unoccluded && a.visited == b.visited);
+				// the part of the undecided leaf is told, and is not in the visible one
+				TREE_CHECK(a.visible + a.undecided <= a.unoccluded * (1.0 + 1e-9));
+				undecidedCount += a.undecided > 0.0 ? 1 : 0;
 			}
 		}
+		TREE_CHECK(undecidedCount > 0);
 		std::stringstream truncated(bytes.substr(0, bytes.size() - 5), std::ios::in | std::ios::binary);
 		Tree broken;
 		TREE_CHECK(!broken.read(truncated) && !broken.isValid() && broken.getNodes().empty());

@@ -419,7 +419,7 @@ namespace visilib
         {
             Lighting lighting;
             Fragments fragments;
-            queryFromPoint(x, fragments);
+            queryFromPoint(x, fragments, true); // all of them: the undecided ones count
             lighting.visited = fragments.visited;
             lighting.unoccluded = mLight.getUnoccluded(x, n);
             if (getKind() == VisibilityLightType::AREA)
@@ -437,6 +437,7 @@ namespace visilib
             {
                 // the single line: all or nothing
                 lighting.visible = fragments.visible.empty() ? 0.0 : lighting.unoccluded;
+                lighting.undecided = fragments.undecided.empty() ? 0.0 : lighting.unoccluded;
             }
             return lighting;
         }
