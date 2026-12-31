@@ -279,7 +279,8 @@ namespace visilibDemo
         void shadeLazyPoints(std::vector<LazyPoint>& somePoints, std::atomic<float>& aProgress, float aBegin, float anEnd, const std::atomic<bool>& aStop);
         /* Monte Carlo: the rays of the ambient occlusion from x of normal n. */
         void addAmbientSamples(const visilib::MathVector3d& x, const visilib::MathVector3d& n, size_t aView, Tile& aTile) const;
-        void traceTile(const visilib::DemoCamera& aCamera, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays);
+        /* aClipToWorld: that of the camera (see DemoCamera::getClipToWorld), the same for all the tiles. */
+        void traceTile(const visilib::DemoCamera& aCamera, const visilib::MathMatrix4d& aClipToWorld, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays);
         /* The view rays of the tile cast: the closest triangle of each in its hits (-1 for none) and its t in its ends
         (the end given, for none), checked in double; with backface culling, the first front face. */
         void castViewRays(Tile& aTile) const;

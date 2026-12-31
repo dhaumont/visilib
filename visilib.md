@@ -524,7 +524,7 @@ ranges (section 1.1).
 - Cost of recording (measure on in both): occlusion fusion AF 0.81 → 0.89 s, SEQ 0.059 → 0.065 s; hand SEQ 9.1 →
   10.4 s, hand AF 26.9 → 25.1 s (noise). Same arcs and measure with and without.
 - Demo (shadow mode, "Soft shadow image" section): `demo/demo_raytracer.h` traces the current view (matrices captured
-  in `display()`, `gluUnProject`) through a median-split BVH of the occluders plus the receiver polygon, lighting
+  in `display()`, inverted once per image) through a median-split BVH of the occluders plus the receiver polygon, lighting
   receiver hits with the tree; shadings irradiance (over the brightest unoccluded pixel) or visibility ratio. It runs
   in its own thread on copies (triangles, `shared_ptr` tree, camera). 400×400 in ~20 ms on the hand.
 - The light and the receiver (kind, polygons, normals, light point, axis, `isInBeam`, unoccluded lighting) are

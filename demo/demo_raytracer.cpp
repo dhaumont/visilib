@@ -36,11 +36,6 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <random>
 #include <thread>
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-#include <GL/glu.h>
-
 using namespace visilib;
 
 namespace visilibDemo
@@ -758,7 +753,7 @@ namespace visilibDemo
         }
     }
 
-    void DemoRayTracer::traceTile(const visilib::DemoCamera& aCamera, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays)
+    void DemoRayTracer::traceTile(const visilib::DemoCamera& aCamera, const visilib::MathMatrix4d& aClipToWorld, int x0, int y0, int x1, int y1, Tile& aTile, size_t& aVisited, size_t& aRays)
     {
         aTile.viewRays.clear();
         aTile.groundEnds.clear();
@@ -791,15 +786,13 @@ namespace visilibDemo
                         aTile.pixels.push_back(y * mWidth + x);
                         aTile.samples.push_back(Sample());
                         aTile.estimates.push_back(LightEstimate());
-                        double nx, ny, nz, fx, fy, fz;
-                        if (gluUnProject(wx, wy, 0.0, aCamera.modelview.data(), aCamera.projection.data(), aCamera.viewport, &nx, &ny, &nz) != GL_TRUE
-                            || gluUnProject(wx, wy, 1.0, aCamera.modelview.data(), aCamera.projection.data(), aCamera.viewport, &fx, &fy, &fz) != GL_TRUE)
+                        MathVector3d origin, end;
+                        if (!aCamera.unproject(aClipToWorld, wx, wy, 0.0, origin) || !aCamera.unproject(aClipToWorld, wx, wy, 1.0, end))
                         {
                             rays.push_back(-1);
                             continue;
                         }
-                        const MathVector3d origin(nx, ny, nz);
-                        const MathVector3d direction(fx - nx, fy - ny, fz - nz);
+                        const MathVector3d direction = end - origin;
                         const double ground = hitReceiver(origin, direction);
                         rays.push_back(int(aTile.viewRays.size()));
                         // a triangle hides the receiver only when it is in front of it
@@ -1149,6 +1142,10 @@ namespace visilibDemo
         mStatistics = Statistics();
         aProgress = 0.0f;
 
+        // without an inverse, the zero matrix: no pixel has a view ray
+        MathMatrix4d clipToWorld;
+        aCamera.getClipToWorld(clipToWorld);
+
         // the tiles are handed out to the threads one at a time
         const int tilesX = (mWidth + cTileSide - 1) / cTileSide, tilesY = (mHeight + cTileSide - 1) / cTileSide;
         const int tileCount = tilesX * tilesY;
@@ -1197,7 +1194,7 @@ namespace visilibDemo
                     for (int t = nextTile++; t < endTile && !aStop; t = nextTile++)
                     {
                         const int x0 = (t % tilesX) * cTileSide, y0 = (t / tilesX) * cTileSide;
-                        traceTile(aCamera, x0, y0, std::min(mWidth, x0 + cTileSide), std::min(mHeight, y0 + cTileSide), tile, visited[w], rays[w]);
+                        traceTile(aCamera, clipToWorld, x0, y0, std::min(mWidth, x0 + cTileSide), std::min(mHeight, y0 + cTileSide), tile, visited[w], rays[w]);
                         aProgress = begin + (end - begin) * share * float(++tilesDone) / float(endTile - row * tilesX);
                     }
                     points[size_t(w)].swap(tile.lazyPoints);

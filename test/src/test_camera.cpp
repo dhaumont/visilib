@@ -23,7 +23,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 orthographic projection does (switching keeps the framing), for the view and for the ray-traced image's rectangle; the
 walk modelview puts the eye at the origin, looking down -z; the orbit and walk conversions keep the eye, the view
 direction and the picture; a saved camera gives its view back, in a window of another shape too, and its file is read as
-it was written; a fit holds its points. */
+it was written; a fit holds its points; a point of the window gives back the point of the world drawn there. */
 
 #include <cmath>
 #include <filesystem>
@@ -536,6 +536,55 @@ namespace
         return true;
     }
 
+    /* DemoCamera::unproject against the projection, in the three modes and a viewport that does not start at 0. */
+    bool checkUnproject(std::string& aReason)
+    {
+        const double eye[3] = { 2.0, -3.0, 1.5 }, center[3] = { 0.1, 0.2, 0.3 };
+        for (int mode = 0; mode < DemoCamera::MODE_COUNT; mode++)
+        {
+            DemoCamera camera;
+            lookAt(eye, center, camera.modelview);
+            const int viewport[4] = { 30, 20, 800, 600 };
+            std::copy(viewport, viewport + 4, camera.viewport);
+            DemoCamera::getProjection(DemoCamera::Mode(mode), 45.0, 1.7, 800, 600, 800, 600, camera.projection);
+            MathMatrix4d clipToWorld;
+            if (!camera.getClipToWorld(clipToWorld))
+            {
+                aReason = "unproject: no inverse in mode " + std::to_string(mode);
+                return false;
+            }
+            for (double x = 30.0; x <= 830.0; x += 160.0)
+                for (double y = 20.0; y <= 620.0; y += 120.0)
+                    for (double depth = 0.0; depth <= 1.0; depth += 0.5)
+                    {
+                        MathVector3d p;
+                        double nx = 0.0, ny = 0.0;
+                        const bool found = camera.unproject(clipToWorld, x, y, depth, p);
+                        const double point[3] = { p.x, p.y, p.z };
+                        project(camera.projection, camera.modelview, point, nx, ny);
+                        if (!found || !near(30.0 + (nx + 1.0) * 400.0, x, 1e-8) || !near(20.0 + (ny + 1.0) * 300.0, y, 1e-8))
+                        {
+                            std::ostringstream s;
+                            s << "unproject, mode " << mode << ": (" << x << ", " << y << ") at the depth " << depth << " is drawn at ("
+                              << 30.0 + (nx + 1.0) * 400.0 << ", " << 20.0 + (ny + 1.0) * 300.0 << ")";
+                            aReason = s.str();
+                            return false;
+                        }
+                    }
+        }
+        // a camera without an inverse sees no point
+        DemoCamera flat;
+        flat.viewport[2] = flat.viewport[3] = 100;
+        MathMatrix4d clipToWorld;
+        MathVector3d p;
+        if (flat.getClipToWorld(clipToWorld) || flat.unproject(clipToWorld, 50.0, 50.0, 0.0, p))
+        {
+            aReason = "unproject: a singular camera gives a point";
+            return false;
+        }
+        return true;
+    }
+
     bool checkCameraFiles(std::string& aReason)
     {
         const std::filesystem::path folder = std::filesystem::temp_directory_path() / "visilib_camera_test";
@@ -550,5 +599,5 @@ namespace
 bool DemoCameraTest(std::string& aReason)
 {
     return checkFraming(aReason) && checkWalkModelview(aReason) && checkConversions(aReason) && checkDepthRange(aReason) && checkPose(aReason) && checkFit(aReason)
-        && checkCameraFiles(aReason);
+        && checkUnproject(aReason) && checkCameraFiles(aReason);
 }

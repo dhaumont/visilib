@@ -17,7 +17,7 @@
 # along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 # The benchmark program (see scripts/benchmark.py): the bakes and the images of the scene rendering mode of the demo, without
-# its window. GLU stays, for the view rays of the ray tracer.
+# its window.
 set(Src
    bench_main.cpp
    ../demo/demo_helper.cpp

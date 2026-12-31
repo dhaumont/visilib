@@ -93,6 +93,32 @@ namespace visilib
             }
         }
 
+        /** @brief From clip space back to the world, for unproject(): the inverse of projection x modelview. False, and the
+        zero matrix, when there is none. */
+        bool getClipToWorld(MathMatrix4d& anOut) const
+        {
+            anOut = MathMatrix4d();
+            return (projection * modelview).invert(anOut);
+        }
+
+        /** @brief The point of the world seen at (aWindowX, aWindowY), in pixels of the viewport from its bottom left, at
+        aDepth: 0 on the near plane, 1 on the far one. What gluUnProject gives, which inverts the camera at each call:
+        here the caller keeps aClipToWorld (see getClipToWorld) from one point to the next. False when there is none. */
+        bool unproject(const MathMatrix4d& aClipToWorld, double aWindowX, double aWindowY, double aDepth, MathVector3d& anOut) const
+        {
+            const double clip[4] = {
+                (aWindowX - viewport[0]) / viewport[2] * 2.0 - 1.0,
+                (aWindowY - viewport[1]) / viewport[3] * 2.0 - 1.0,
+                aDepth * 2.0 - 1.0,
+                1.0 };
+            double world[4];
+            aClipToWorld.transform(clip, world);
+            if (world[3] == 0.0)
+                return false;
+            anOut = MathVector3d(world[0] / world[3], world[1] / world[3], world[2] / world[3]);
+            return true;
+        }
+
         /** @brief The depth along the view, the plane's dot with a point: minus its z in eye space (growing away from the
         camera, perspective or orthographic). */
         MathPlane3d getDepthPlane() const

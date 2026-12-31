@@ -75,7 +75,7 @@ namespace visilib
             }
         }
 
-        /** @brief The 16 values, column major (for glLoadMatrix, glGetDoublev, gluUnProject). */
+        /** @brief The 16 values, column major (for glLoadMatrix, glGetDoublev). */
         S* data() { return &f[0]; }
         const S* data() const { return &f[0]; }
 
