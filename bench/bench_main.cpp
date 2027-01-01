@@ -28,6 +28,11 @@ It writes raw data only, from which scripts/benchmark.py computes its metrics.
         a fresh bake of the settings C, stopped after S seconds or N sides: bake.vbake, receivers.csv (a row per side of
         a receiver), then bake.json. With cameras, the receivers seen by the first one (1024 x 768) come first, front to
         back, as in the demo. On one thread, N sides are always the same ones: the same work for a profile
+    visilibBench simplify --config C --bake B --out FILE [--points N] [--empty 1]
+        the bake B with its split trees simplified (VisibilitySplitTree::simplify), written to FILE, which may be B; and what it
+        gains, as a JSON document on the standard output: the nodes, the bytes, the time, and at N points of each receiver
+        (16) the nodes visited, the time and the largest difference before and after, of the light and of the areas of the
+        light seen, hidden and undecided. With --empty 1, the cells the solver found without real lines go too
     visilibBench check --config C --cameras F --images I
         read them, and measure nothing: an error says what is wrong
     visilibBench reference --config C --cameras F --images I --references DIR [--renew-before T]
@@ -725,6 +730,144 @@ namespace
         return DONE;
     }
 
+    /* Points inside a convex polygon, the same ones on every run: on the segments from its center to its border. */
+    std::vector<MathVector3d> getPointsInside(const std::vector<MathVector3d>& aPolygon, size_t aCount)
+    {
+        std::vector<MathVector3d> points;
+        const MathVector3d center = VisibilityLightGeometry::getCenter(aPolygon);
+        for (size_t i = 0; i < aCount && aPolygon.size() >= 3; i++)
+        {
+            // the multiples of two irrational numbers, spread evenly
+            const double along = std::fmod((double(i) + 0.5) * 0.7548776662466927, 1.0) * double(aPolygon.size());
+            const double out = std::sqrt(std::fmod((double(i) + 0.5) * 0.5698402909980532, 1.0)) * 0.999;
+            const size_t edge = std::min(aPolygon.size() - 1, size_t(along));
+            const MathVector3d border = aPolygon[edge] + (aPolygon[(edge + 1) % aPolygon.size()] - aPolygon[edge]) * (along - double(edge));
+            points.push_back(center + (border - center) * out);
+        }
+        return points;
+    }
+
+    int runSimplify(const Options& someOptions)
+    {
+        Scene scene;
+        scene.read(someOptions.get("config"));
+        scene.build();
+        const size_t pointCount = someOptions.has("points") ? std::stoul(someOptions.get("points")) : 16;
+        const bool removesEmpty = someOptions.has("empty") && someOptions.get("empty") != "0";
+        std::shared_ptr<DemoBakedScene> bake;
+        DemoSceneBaker::Job job;
+        std::string message;
+        if (!DemoSceneSetup::makeJob(scene.configuration, DemoSceneSetup::makeQueryConfiguration(scene.configuration), *scene.container, scene.light, scene.ground,
+            someOptions.get("bake"), scene.enlargedGround, bake, job, message))
+            throw std::runtime_error(message);
+        job.occluders = nullptr;
+        if (!std::filesystem::exists(job.path) || DemoBakeFile::open(job.path, job.hash, *bake, false, message) != DemoBakeFile::RESUMED)
+            throw std::runtime_error("the bake " + job.path + " is not one of these settings: " + (message.empty() ? "no file" : message));
+        const double bytesBefore = double(std::filesystem::file_size(job.path));
+
+        VisibilitySplitTree::Simplification total;
+        size_t trees = 0, points = 0, different = 0, emptyPoints = 0, depthBefore = 0, depthAfter = 0;
+        double simplifySeconds = 0.0, querySeconds = 0.0, largest = 0.0, visitedBefore = 0.0, visitedAfter = 0.0, secondsBefore = 0.0, secondsAfter = 0.0, emptyShare = 0.0, largestArea = 0.0;
+        for (size_t p = 0; p < bake->getPatches().size(); p++)
+        {
+            for (size_t light = 0; light < bake->getLightCount(p); light++)
+            {
+                for (size_t side = 0; side < DemoBakedScene::SIDE_COUNT; side++)
+                {
+                    if (bake->getEntryStatus(light, p, side) != DemoBakeStatus::TREE)
+                        continue;
+                    DemoBakeEntry entry = bake->getEntry(light, p, side);
+                    if (entry.tree == nullptr)
+                        continue;
+                    const std::shared_ptr<const VisibilitySplitTree> before = entry.tree;
+                    const Clock::time_point start = Clock::now();
+                    const std::shared_ptr<VisibilitySplitTree> after = std::make_shared<VisibilitySplitTree>(*before);
+                    total.add(after->simplify(removesEmpty));
+                    simplifySeconds += getSeconds(start);
+                    querySeconds += entry.seconds;
+                    trees++;
+                    depthBefore += size_t(before->getStatistics().depth);
+                    depthAfter += size_t(after->getStatistics().depth);
+
+                    const MathVector3d normal = before->getReceiverNormal();
+                    const std::vector<MathVector3d> samples = getPointsInside(before->getReceiver(), pointCount);
+                    std::vector<VisibilitySplitTree::Lighting> lights[2];
+                    for (int k = 0; k < 2; k++)
+                    {
+                        const VisibilitySplitTree& tree = k == 0 ? *before : *after;
+                        const Clock::time_point lightStart = Clock::now();
+                        for (const MathVector3d& x : samples)
+                            lights[k].push_back(tree.light(x, normal));
+                        (k == 0 ? secondsBefore : secondsAfter) += getSeconds(lightStart);
+                    }
+                    for (size_t i = 0; i < samples.size(); i++)
+                    {
+                        points++;
+                        visitedBefore += double(lights[0][i].visited);
+                        visitedAfter += double(lights[1][i].visited);
+                        // as a share of the whole light
+                        const double whole = std::fabs(lights[0][i].unoccluded) > 0.0 ? std::fabs(lights[0][i].unoccluded) : 1.0;
+                        const double difference = std::max(std::fabs(lights[0][i].visible - lights[1][i].visible), std::fabs(lights[0][i].undecided - lights[1][i].undecided)) / whole;
+                        largest = std::max(largest, difference);
+                        different += difference > 1e-9 ? 1 : 0;
+                        // the light by verdict, as areas: no angle of thin fragments to round
+                        VisibilitySplitTree::Fragments fragments, simplified;
+                        before->queryFromPoint(samples[i], fragments, true);
+                        after->queryFromPoint(samples[i], simplified, true);
+                        if (before->getKind() == VisibilityLightType::AREA)
+                        {
+                            auto getArea = [](const std::vector<std::vector<MathVector3d>>& someFragments)
+                            {
+                                double area = 0.0;
+                                for (const std::vector<MathVector3d>& fragment : someFragments)
+                                    area += MathLineForms::getArea(fragment);
+                                return area;
+                            };
+                            const double area = std::max(1e-300, MathLineForms::getArea(before->getSource()));
+                            for (auto list : { &VisibilitySplitTree::Fragments::visible, &VisibilitySplitTree::Fragments::hidden, &VisibilitySplitTree::Fragments::undecided })
+                                largestArea = std::max(largestArea, std::fabs(getArea(fragments.*list) - getArea(simplified.*list)) / area);
+                        }
+                        // the light that goes to cells said without real lines
+                        double share = 0.0;
+                        for (const std::vector<MathVector3d>& fragment : fragments.empty)
+                            share += before->getKind() == VisibilityLightType::AREA ? std::fabs(MathLineForms::getIrradiance(samples[i], normal, fragment)) / whole : 1.0;
+                        emptyPoints += share > 1e-9 ? 1 : 0;
+                        emptyShare = std::max(emptyShare, share);
+                    }
+                    entry.tree = after;
+                    bake->setEntry(light, p, side, entry);
+                }
+            }
+        }
+        const Clock::time_point start = Clock::now();
+        if (!DemoBakeFile::rewrite(someOptions.get("out"), job.hash, *bake))
+            throw std::runtime_error("cannot write " + someOptions.get("out"));
+        const double writeSeconds = getSeconds(start);
+
+        const double treeCount = double(std::max<size_t>(1, trees)), count = double(std::max<size_t>(1, points));
+        Json info;
+        info["trees"] = trees;
+        info["nodes"] = { total.nodesBefore, total.nodesAfter };
+        info["removed_splits"] = { { "empty", total.emptySplits }, { "same", total.sameSplits }, { "redundant", total.redundantSplits } };
+        info["programs"] = total.programs;
+        info["failures"] = total.failures;
+        info["mean_depth"] = { double(depthBefore) / treeCount, double(depthAfter) / treeCount };
+        info["bytes"] = { bytesBefore, double(std::filesystem::file_size(someOptions.get("out"))) };
+        info["simplify_seconds"] = simplifySeconds;
+        info["query_seconds"] = querySeconds;
+        info["write_seconds"] = writeSeconds;
+        info["points"] = points;
+        info["visited_per_point"] = { visitedBefore / count, visitedAfter / count };
+        info["microseconds_per_point"] = { 1e6 * secondsBefore / count, 1e6 * secondsAfter / count };
+        info["largest_difference"] = largest;
+        info["different_points"] = different;
+        info["largest_area_difference"] = largestArea;
+        info["points_lit_through_empty_cells"] = emptyPoints;
+        info["largest_empty_share"] = emptyShare;
+        std::cout << info.dump(2) << std::endl;
+        return DONE;
+    }
+
     Json toJson(const DemoRayTracer::PixelCost& aCost)
     {
         Json cost;
@@ -884,13 +1027,15 @@ int main(int argc, char** argv)
             return runDefaults(Options(argc, argv, { "scene", "case" }, {}));
         if (command == "bake")
             return runBake(Options(argc, argv, { "config", "out", "max-seconds", "max-sides", "cameras" }, {}));
+        if (command == "simplify")
+            return runSimplify(Options(argc, argv, { "config", "bake", "out", "points", "empty" }, {}));
         if (command == "reference")
             return runReference(Options(argc, argv, { "config", "cameras", "images", "references", "renew-before" }, {}));
         if (command == "check")
             return runCheck(Options(argc, argv, { "config", "cameras", "images" }, {}));
         if (command == "render")
             return runRender(Options(argc, argv, { "config", "bake", "cameras", "images", "references", "out", "pictures" }, {}));
-        std::cerr << "usage: visilibBench defaults | check | bake | reference | render (see bench/bench_main.cpp)" << std::endl;
+        std::cerr << "usage: visilibBench defaults | check | bake | simplify | reference | render (see bench/bench_main.cpp)" << std::endl;
     }
     catch (const std::exception& error)
     {

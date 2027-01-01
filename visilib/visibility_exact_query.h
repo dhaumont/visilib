@@ -403,6 +403,16 @@ namespace visilib
             setHistoryStatus(polytope, VisibilityCellStatus::HIDDEN);
         }
 
+        /**@brief A cell dropped because it holds no real line: its leaf of the split tree is marked (see
+        VisibilitySplitTree::simplify).*/
+        void onCellEmpty(PluckerPolytope<P>* polytope)
+        {
+            if (mRecording && polytope != nullptr)
+            {
+                mSplitTree->setEmpty(polytope->getHistoryNode());
+            }
+        }
+
         /**@brief A split of aParent by the hyperplane aPlane that gave aResult: with VISILIB_CHECK_LATTICE, its cells are
         checked (see PluckerPolytopeLatticeChecker). It only reads them; nothing otherwise.*/
         void onSplitDone(PluckerPolytope<P>* aParent, PluckerPolytope<P>* aLeft, PluckerPolytope<P>* aRight, PluckerPolyhedron<P>* aPolyhedron, size_t aPlane, GeometryPositionType aResult)

@@ -916,6 +916,10 @@ namespace visilib
                         earlyBlocked = true;
                         query->onCellHidden(piece, polyhedron);
                     }
+                    else
+                    {
+                        query->onCellEmpty(piece);
+                    }
                     delete piece;
                     continue;
                 }
@@ -1115,6 +1119,10 @@ namespace visilib
                         {
                             VisibilitySolver<P, S>::mQuery->onCellHidden(myPolytopeLeft, myPolyhedron);
                         }
+                        else
+                        {
+                            VisibilitySolver<P, S>::mQuery->onCellEmpty(myPolytopeLeft);
+                        }
                         delete myPolytopeLeft;
                         myPolytopeLeft = nullptr;
                     }
@@ -1137,6 +1145,10 @@ namespace visilib
                         if (smallRight)
                         {
                             VisibilitySolver<P, S>::mQuery->onCellHidden(myPolytopeRight, myPolyhedron);
+                        }
+                        else
+                        {
+                            VisibilitySolver<P, S>::mQuery->onCellEmpty(myPolytopeRight);
                         }
                         delete myPolytopeRight;
                         myPolytopeRight = nullptr;

@@ -407,7 +407,7 @@ namespace visilibDemo
         return RESUMED;
     }
 
-    bool DemoBakeFile::append(const std::string& aPath, size_t aPatch, size_t aLight, size_t aSide, const DemoBakeEntry& anEntry)
+    void DemoBakeFile::writeRecord(std::ostream& anOutput, size_t aPatch, size_t aLight, size_t aSide, const DemoBakeEntry& anEntry)
     {
         std::ostringstream record(std::ios::binary);
         HelperBinaryStream::write(record, uint32_t(aPatch));
@@ -435,10 +435,47 @@ namespace visilibDemo
             }
         }
         const std::string bytes = record.str();
+        HelperBinaryStream::write(anOutput, uint32_t(bytes.size()));
+        anOutput.write(bytes.data(), std::streamsize(bytes.size()));
+    }
+
+    bool DemoBakeFile::append(const std::string& aPath, size_t aPatch, size_t aLight, size_t aSide, const DemoBakeEntry& anEntry)
+    {
         std::ofstream output(aPath, std::ios::binary | std::ios::app);
-        HelperBinaryStream::write(output, uint32_t(bytes.size()));
-        output.write(bytes.data(), std::streamsize(bytes.size()));
+        writeRecord(output, aPatch, aLight, aSide, anEntry);
         output.flush();
         return bool(output);
+    }
+
+    bool DemoBakeFile::rewrite(const std::string& aPath, uint64_t aHash, const DemoBakedScene& aScene)
+    {
+        const std::string path = aPath + ".tmp";
+        std::error_code error;
+        bool written = false;
+        {
+            std::ofstream output(path, std::ios::binary | std::ios::trunc);
+            writeHeader(output, aHash, aScene);
+            for (size_t p = 0; p < aScene.getPatches().size() && output; p++)
+            {
+                for (size_t light = 0; light < aScene.getLightCount(p); light++)
+                {
+                    for (size_t side = 0; side < DemoBakedScene::SIDE_COUNT; side++)
+                    {
+                        if (aScene.getEntryStatus(light, p, side) != DemoBakeStatus::PENDING)
+                            writeRecord(output, p, light, side, aScene.getEntry(light, p, side));
+                    }
+                }
+            }
+            output.flush();
+            written = bool(output);
+        }
+        if (written)
+            std::filesystem::rename(path, aPath, error);
+        if (!written || error)
+        {
+            std::filesystem::remove(path, error);
+            return false;
+        }
+        return true;
     }
 }

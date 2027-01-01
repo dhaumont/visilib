@@ -514,6 +514,17 @@ ranges (section 1.1).
   `onSplitReverted` → `prune`: the subtree is removed and the node is a leaf again.
 - Recorded only by the exact solvers without `detectApertureOnly`; `isOccluded` is strict while recording (as for
   the measure). The tree is invalid when the query failed or timed out.
+- **Simplification** (`VisibilitySplitTree::simplify`, a pass on a finished tree): bottom up, a split goes when both sides
+  hold one verdict, or when one side is a leaf and its hyperplane is redundant for the lines of the cell that reach the
+  other verdicts below the sibling (the leaf's side is then found by the splits kept). The redundancy test is the value of
+  a matrix game on the lines joining the vertices (`MathLinearProgram::maximizeMinimum`), which ignores the quadric: it
+  may keep a useless split, never remove a useful one. The verdict of every line is kept, to 1e-9. An option,
+  `removesEmptyLeaves`, also removes the cells the solver found without real lines (`onCellEmpty`, one bit in the file); off
+  by default, see section 10. `visilibBench simplify --config C --bake B --out FILE` does it on a whole bake and measures it
+  (2026-12-31): nodes / 1.1 to 3.5 (/ 11.7 on four trees of the dandelion), nodes visited per point / 1.1 to 4.7, under 1% of
+  the query time on the large cases, same images bit for bit. Checked against cddlib in `MathSplitTreeTest`. The light
+  of a tree before and after may differ in the last digits of thin fragments (up to 6e-5 of an undecided share on the
+  glasses): their areas agree to 5e-11, but the angles of `getFormFactor` round.
 - From-point query (`queryFromPoint`): for a receiver point x the line s→x is affine in s
   (`MathLineForms::throughReceiverPoint`), so each node cuts the source polygon by a half-plane; the fragments that
   reach VISIBLE leaves are the part of the light seen from x. Iterative stack; ε = 1e-12·scale goes to the side the
@@ -937,6 +948,11 @@ scripts/benchmark.py methods --dry-run              what would run
   the products alone prove 99.9% of these cells empty in double: the pair loop reads them first (0 to 8% of a query).
   Tried and left out: a cone of tangent hyperplanes, `e.(d + m) > |d - m|` for all vertices, linear in them, proved
   only 55 to 74% of these cells empty, and had nothing left to save.
+- **Cells called empty that hold real lines** (2026-12-31, open). Points lit through the leaves marked empty of whole bakes: a
+  few thin cells are reached by real lines, clearly inside (1e-4 to 1e-3 of the size of the cell), which the count
+  above did not show. They end as HIDDEN, and the next cell is UNDECIDED in every case traced, never VISIBLE. Shares of the
+  light: up to 3.3e-5 on birch01, 6.7e-6 on the bunny, 1.3e-3 on the glasses (queries stopped at 1 s). Found by
+  `visilibBench simplify` (`points_lit_through_empty_cells`); the cause is not known.
 - **Sequential solver, visible leaves with blocked lines** (2026-12-27). The main cause is fixed: a child holding blocked
   lines was dropped for want of a crossing edge (see above), the other child was outside the patch, so the pass found
   nothing blocked and was reverted, blocked lines included. On `degenerate_occlusion_fusion` (light 0.3) 13 such leaves

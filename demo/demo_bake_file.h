@@ -164,6 +164,10 @@ namespace visilibDemo
         /* Append the record of a side of a patch and flush it. */
         static bool append(const std::string& aPath, size_t aPatch, size_t aLight, size_t aSide, const DemoBakeEntry& anEntry);
 
+        /* Write the bake of aScene anew, with a record per side done: to a file beside aPath, which then takes its place, so that
+        aPath is always a whole bake. */
+        static bool rewrite(const std::string& aPath, uint64_t aHash, const DemoBakedScene& aScene);
+
         /* FNV-1a, 64 bits. */
         static uint64_t hash(const std::string& someBytes);
 
@@ -191,6 +195,7 @@ namespace visilibDemo
     private:
         /* The result of a TREE record: its tree and its arcs. */
         static bool readResult(std::istream& aRecord, DemoBakeEntry& anEntry);
+        static void writeRecord(std::ostream& anOutput, size_t aPatch, size_t aLight, size_t aSide, const DemoBakeEntry& anEntry);
         static void writeHeader(std::ostream& anOutput, uint64_t aHash, const DemoBakedScene& aScene);
         static bool readHeader(std::istream& aStream, uint64_t& aHash, std::vector<DemoReceiverPatch>& somePatches, size_t& aTriangleCount, size_t& aLightCount);
     };

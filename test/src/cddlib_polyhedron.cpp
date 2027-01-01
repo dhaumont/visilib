@@ -470,3 +470,50 @@ bool computeCddlibCell(const CddlibHalfSpaces& someHalfSpaces, CddlibCell& aCell
     dd_FreeMatrix(matrix);
     return isDone;
 }
+
+bool computeCddlibLargestMinimum(const std::vector<std::vector<double>>& someRows, mpq_class& aValue)
+{
+    initializeCddlib();
+    const size_t columns = someRows.empty() ? 0 : someRows[0].size();
+    if (columns == 0)
+    {
+        return false;
+    }
+    // the unknowns: x, then t. Each row is a constant, then the coefficients, positive or zero
+    const size_t rows = someRows.size();
+    dd_MatrixPtr matrix = dd_CreateMatrix(static_cast<dd_rowrange>(rows + columns + 1), static_cast<dd_colrange>(columns + 2));
+    matrix->representation = dd_Inequality;
+    matrix->numbtype = dd_Rational;
+    for (size_t r = 0; r < rows; r++)
+    {
+        for (size_t c = 0; c < columns; c++)
+        {
+            mpq_set_d(matrix->matrix[r][c + 1], someRows[r][c]);
+        }
+        mpq_set_si(matrix->matrix[r][columns + 1], -1, 1);
+    }
+    for (size_t c = 0; c < columns; c++)
+    {
+        mpq_set_si(matrix->matrix[rows + c][c + 1], 1, 1);
+        mpq_set_si(matrix->matrix[rows + columns][c + 1], -1, 1);
+    }
+    mpq_set_si(matrix->matrix[rows + columns][0], 1, 1);
+    set_addelem(matrix->linset, static_cast<long>(rows + columns + 1));
+    matrix->objective = dd_LPmax;
+    mpq_set_si(matrix->rowvec[columns + 1], 1, 1);
+
+    dd_ErrorType error = dd_NoError;
+    dd_LPPtr program = dd_Matrix2LP(matrix, &error);
+    bool isSolved = false;
+    if (program != nullptr && error == dd_NoError && dd_LPSolve(program, dd_DualSimplex, &error) && error == dd_NoError && program->LPS == dd_Optimal)
+    {
+        aValue = mpq_class(program->optvalue);
+        isSolved = true;
+    }
+    if (program != nullptr)
+    {
+        dd_FreeLPData(program);
+    }
+    dd_FreeMatrix(matrix);
+    return isSolved;
+}

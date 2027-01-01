@@ -59,6 +59,9 @@ space are caught in a circle of includes otherwise. */
 #endif
 #ifdef ENABLE_MPFR
 #include "math_mpfr.h"
+#ifdef ENABLE_CDDLIB
+#include "cddlib_polyhedron.h"
+#endif
 #endif
 
 using namespace visilib;
@@ -3110,6 +3113,239 @@ bool MathSplitTreeTest(std::string&)
 		std::stringstream versioned(otherVersion, std::ios::in | std::ios::binary);
 		TREE_CHECK(!broken.read(versioned));
 	}
+
+	// simplify: the tree of the triangle becomes a chain of three splits, with the same light, for every kind of light
+	for (VisibilityLightType kind : { VisibilityLightType::AREA, VisibilityLightType::POINT, VisibilityLightType::DIRECTIONAL })
+	{
+		for (int withUndecided = 0; withUndecided < 2; withUndecided++)
+		{
+			Tree original;
+			original.reset(kind, source, receiver, MathVector3d(0.1, 0.2, -1));
+			std::vector<std::pair<int, int>> leaves{ std::make_pair(0, 0) };
+			for (int e = 0; e < 3; e++)
+			{
+				std::vector<std::pair<int, int>> next;
+				for (const auto& node : leaves)
+				{
+					const std::pair<int, int> children = original.split(node.first, D[e], L[e], triangle[e], triangle[(e + 1) % 3], size_t(e + 1));
+					next.push_back(std::make_pair(children.first, node.second));
+					next.push_back(std::make_pair(children.second, node.second | (1 << e)));
+				}
+				leaves = next;
+			}
+			for (const auto& leaf : leaves)
+			{
+				original.setStatus(leaf.first, leaf.second == blockedBits ? VisibilityCellStatus::HIDDEN
+					: (withUndecided == 1 && leaf.second == (blockedBits ^ 1) ? VisibilityCellStatus::UNDECIDED : VisibilityCellStatus::VISIBLE));
+			}
+			original.finish(true);
+			Tree simplified = original;
+			const Tree::Simplification done = simplified.simplify();
+			TREE_CHECK(simplified.isValid() && done.nodesBefore == 15 && done.nodesAfter == simplified.getNodes().size() && done.failures == 0);
+			if (withUndecided == 0 && kind == VisibilityLightType::AREA)
+			{
+				TREE_CHECK(done.nodesAfter == 7 && simplified.getStatistics().depth == 3 && simplified.getStatistics().hidden == 1 && simplified.getStatistics().visible == 3);
+			}
+			TREE_CHECK(done.nodesAfter < 15);
+			Tree again = simplified;
+			TREE_CHECK(again.simplify().nodesAfter == simplified.getNodes().size());
+			std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
+			simplified.write(stream);
+			Tree copy;
+			TREE_CHECK(copy.read(stream) && copy.getNodes().size() == simplified.getNodes().size());
+			for (size_t n = 0; n < simplified.getNodes().size(); n++)
+			{
+				const Tree::Node& node = simplified.getNodes()[n];
+				TREE_CHECK(node.left < 0 || (node.left > int(n) && node.right > int(n) && simplified.getNodes()[node.left].parent == int(n) && simplified.getNodes()[node.right].parent == int(n)
+					&& simplified.getNodes()[node.left].depth == node.depth + 1));
+			}
+			for (int i = 0; i <= 30; i++)
+			{
+				for (int j = 0; j <= 30; j++)
+				{
+					const MathVector3d x(-1.9 + 0.126 * i, -1.9 + 0.126 * j, 0.0);
+					const Tree::Lighting a = original.light(x, up), b = simplified.light(x, up), c = copy.light(x, up);
+					TREE_CHECK(std::fabs(a.visible - b.visible) < 1e-12 && std::fabs(a.undecided - b.undecided) < 1e-12 && b.visited <= a.visited);
+					TREE_CHECK(b.visible == c.visible && b.undecided == c.undecided);
+				}
+			}
+		}
+	}
+
+	{//simplify, rule by rule
+		// an empty side: the split goes; the mark is kept by the file
+		Tree tree1;
+		tree1.reset(VisibilityLightType::AREA, source, receiver, MathVector3d(0, 0, -1));
+		const std::pair<int, int> top = tree1.split(0, D[0], L[0], triangle[0], triangle[1], 1);
+		const std::pair<int, int> below = tree1.split(top.first, D[1], L[1], triangle[1], triangle[2], 2);
+		tree1.setEmpty(top.second);
+		tree1.setStatus(below.first, VisibilityCellStatus::HIDDEN);
+		tree1.setStatus(below.second, VisibilityCellStatus::VISIBLE);
+		tree1.finish(true);
+		std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
+		tree1.write(stream);
+		Tree read1;
+		TREE_CHECK(read1.read(stream) && read1.getNodes()[top.second].empty && !read1.getNodes()[top.second].removed);
+		Tree kept1 = read1;   // without the option, an empty leaf is a hidden one
+		const Tree::Simplification zero = kept1.simplify();
+		TREE_CHECK(zero.emptySplits == 0 && kept1.getStatistics().hidden >= 1 && zero.nodesAfter == 5);
+		const Tree::Simplification one = read1.simplify(true);
+		TREE_CHECK(one.emptySplits == 1 && one.sameSplits == 0 && one.redundantSplits == 0 && one.nodesAfter == 3 && read1.getNodes()[0].hyperplane == 2);
+
+		// one verdict on both sides, twice; an undecided leaf is not merged with a hidden one
+		for (int k = 0; k < 2; k++)
+		{
+			Tree tree2;
+			tree2.reset(VisibilityLightType::AREA, source, receiver, MathVector3d(0, 0, -1));
+			const std::pair<int, int> a = tree2.split(0, D[0], L[0], triangle[0], triangle[1], 1);
+			const std::pair<int, int> b = tree2.split(a.first, D[1], L[1], triangle[1], triangle[2], 2);
+			tree2.setStatus(a.second, VisibilityCellStatus::HIDDEN);
+			tree2.setStatus(b.first, VisibilityCellStatus::HIDDEN);
+			tree2.setStatus(b.second, k == 0 ? VisibilityCellStatus::HIDDEN : VisibilityCellStatus::UNDECIDED);
+			tree2.finish(true);
+			const Tree::Simplification two = tree2.simplify();
+			TREE_CHECK(k == 0 ? two.sameSplits == 2 && two.nodesAfter == 1 : two.sameSplits == 0 && tree2.getStatistics().undecided == 1);
+		}
+
+		// a tree that is not valid is left as it is
+		Tree tree3;
+		tree3.reset(VisibilityLightType::AREA, source, receiver, MathVector3d(0, 0, -1));
+		tree3.split(0, D[0], L[0], triangle[0], triangle[1], 1);
+		tree3.finish(false);
+		TREE_CHECK(tree3.simplify().nodesAfter == 3 && tree3.getNodes().size() == 3);
+	}
+
+	{//random trees of the edges of random triangles: every line keeps its verdict, and the light is the same
+		std::mt19937 random(5);
+		std::uniform_real_distribution<double> unit(-1.0, 1.0);
+		size_t before = 0, after = 0, redundant = 0, failures = 0;
+		double worst = 0.0;
+		for (int trial = 0; trial < 200; trial++)
+		{
+			Tree original;
+			original.reset(VisibilityLightType::AREA, source, receiver, MathVector3d(0, 0, -1));
+			std::vector<int> leaves{ 0 };
+			for (int k = 0; k < 25; k++)
+			{
+				const size_t at = size_t(random()) % leaves.size();
+				const MathVector3d a(unit(random), unit(random), 0.5 + 0.2 * unit(random)), b(unit(random), unit(random), 0.5 + 0.2 * unit(random));
+				MathVector3d direction = b - a, location = MathVector3d::cross(a, b);
+				const double norm = std::sqrt(direction.dot(direction) + location.dot(location));
+				const std::pair<int, int> children = original.split(leaves[at], direction * (1.0 / norm), location * (1.0 / norm), a, b, size_t(k + 1));
+				leaves[at] = children.first;
+				leaves.push_back(children.second);
+			}
+			for (int leaf : leaves)
+			{
+				const unsigned int r = random() % 10;
+				original.setStatus(leaf, r < 7 ? VisibilityCellStatus::HIDDEN : r < 9 ? VisibilityCellStatus::VISIBLE : VisibilityCellStatus::UNDECIDED);
+			}
+			original.finish(true);
+			Tree simplified = original;
+			const Tree::Simplification done = simplified.simplify();
+			before += done.nodesBefore;
+			after += done.nodesAfter;
+			redundant += done.redundantSplits;
+			failures += done.failures;
+			for (int i = 0; i < 100; i++)
+			{
+				const MathVector3d x(1.9 * unit(random), 1.9 * unit(random), 0.0);
+				const Tree::Lighting a = original.light(x, up), b = simplified.light(x, up);
+				worst = std::max(worst, std::max(std::fabs(a.visible - b.visible), std::fabs(a.undecided - b.undecided)));
+			}
+		}
+		std::cout << "  simplify, 200 random trees: " << before << " -> " << after << " nodes, " << redundant << " redundant splits, largest difference of the light " << worst << std::endl;
+		TREE_CHECK(redundant > 100 && failures == 0 && worst < 1e-9);
+	}
+
+#ifdef ENABLE_CDDLIB
+	{//cddlib as the referee, in rationals: no line is strictly inside a leaf before and a leaf of another verdict after
+		std::mt19937 random(11);
+		std::uniform_real_distribution<double> unit(-1.0, 1.0);
+		// the forms of the nodes above a leaf on the lines joining the vertices, positive on its side, the largest value one
+		auto getCell = [&](const Tree& aTree, int aLeaf)
+		{
+			std::vector<std::vector<double>> rows;
+			for (int child = aLeaf, n = aTree.getNodes()[aLeaf].parent; n >= 0; child = n, n = aTree.getNodes()[n].parent)
+			{
+				const Tree::Node& node = aTree.getNodes()[n];
+				std::vector<double> row;
+				double largest = 0.0;
+				for (const MathVector3d& s : source)
+				{
+					for (const MathVector3d& r : receiver)
+					{
+						const MathVector3d direction = r - s, moment = MathVector3d::cross(s, r);
+						row.push_back((node.direction.dot(moment) + node.location.dot(direction)) / std::sqrt(direction.dot(direction) + moment.dot(moment)));
+						largest = std::max(largest, std::fabs(row.back()));
+					}
+				}
+				for (double& value : row)
+				{
+					value *= (node.left == child ? -1.0 : 1.0) / largest;
+				}
+				rows.push_back(row);
+			}
+			return rows;
+		};
+		size_t pairs = 0, same = 0, sameInside = 0, redundant = 0;
+		double widest = -1.0;
+		for (int trial = 0; trial < 12; trial++)
+		{
+			Tree original;
+			original.reset(VisibilityLightType::AREA, source, receiver, MathVector3d(0, 0, -1));
+			std::vector<int> leaves{ 0 };
+			for (int k = 0; k < 14; k++)
+			{
+				const size_t at = size_t(random()) % leaves.size();
+				const MathVector3d a(unit(random), unit(random), 0.5 + 0.2 * unit(random)), b(unit(random), unit(random), 0.5 + 0.2 * unit(random));
+				MathVector3d direction = b - a, location = MathVector3d::cross(a, b);
+				const double norm = std::sqrt(direction.dot(direction) + location.dot(location));
+				const std::pair<int, int> children = original.split(leaves[at], direction * (1.0 / norm), location * (1.0 / norm), a, b, size_t(k + 1));
+				leaves[at] = children.first;
+				leaves.push_back(children.second);
+			}
+			for (int leaf : leaves)
+			{
+				original.setStatus(leaf, random() % 10 < 7 ? VisibilityCellStatus::HIDDEN : VisibilityCellStatus::VISIBLE);
+			}
+			original.finish(true);
+			Tree simplified = original;
+			redundant += simplified.simplify().redundantSplits;
+			for (int before : leaves)
+			{
+				const std::vector<std::vector<double>> cell = getCell(original, before);
+				for (size_t after = 0; after < simplified.getNodes().size(); after++)
+				{
+					const Tree::Node& leaf = simplified.getNodes()[after];
+					if (leaf.left >= 0)
+					{
+						continue;
+					}
+					std::vector<std::vector<double>> both = getCell(simplified, int(after));
+					both.insert(both.end(), cell.begin(), cell.end());
+					mpq_class value;
+					if (both.empty())
+					{
+						continue;
+					}
+					TREE_CHECK(computeCddlibLargestMinimum(both, value));
+					if (leaf.status == original.getNodes()[before].status)
+					{
+						same++;
+						sameInside += value > 0 ? 1 : 0;
+						continue;
+					}
+					pairs++;
+					widest = std::max(widest, value.get_d());
+				}
+			}
+		}
+		std::cout << "  simplify against cddlib: " << redundant << " redundant splits, " << pairs << " pairs of leaves of other verdicts, the widest common cell "
+			<< widest << "; of the same verdict, " << sameInside << " of " << same << " share lines" << std::endl;
+		TREE_CHECK(redundant > 10 && pairs > 100 && sameInside > 50 && widest < 1e-8);
+	}
+#endif
 
 	// a pruned split makes a leaf again
 	Tree small;

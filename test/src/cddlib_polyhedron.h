@@ -87,3 +87,8 @@ bool toCddlibChart(const CddlibChart& aChart, CddlibVector& aLine);
 
 /** @brief The rank of some vectors*/
 size_t getCddlibRank(std::vector<CddlibVector> someVectors);
+
+/** @brief The largest t such that a combination x of the columns (positive numbers, of sum one) has every row of it at t or more:
+strictly positive when the half-spaces of the rows share a line strictly inside. The numbers are taken as they are, exactly.
+False when cddlib fails.*/
+bool computeCddlibLargestMinimum(const std::vector<std::vector<double>>& someRows, mpq_class& aValue);

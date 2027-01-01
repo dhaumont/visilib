@@ -257,6 +257,7 @@ namespace visilib
             V_LOG(debugOutput, "RESULT HIDDEN: polytope does not contains real line", occlusionTreeNodeSymbol);
 #endif
             VisibilitySolver<P, S>::mQuery->onCellHidden(aPolytope, myPolyhedron);
+            VisibilitySolver<P, S>::mQuery->onCellEmpty(aPolytope);
             return HIDDEN;
         }
 

@@ -20,6 +20,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <vector>
@@ -143,6 +144,132 @@ namespace visilib
                     }
                 }
                 basis[leaving] = entering;
+            }
+            return false;
+        }
+
+        /** @brief The largest value of min_k sum_j x_j A[k][j] over the x >= 0 of sum 1: the value of a matrix game
+
+        Tells whether some combination of points (the columns) lies on the positive side of every row at once. Solved in its
+        dual (the other player), whose tableau has a row per column of A and starts at a feasible vertex: for a dozen points
+        and some tens of rows it takes microseconds.
+        @param A: the rows one after the other, of aColumnCount coefficients each, between -1 and 1
+        @param x: the combination reached
+        @param aTolerance: the search ends, with a value not above it, once the value is known to be at most this
+        @return false when the pivots run out*/
+        static bool maximizeMinimum(const std::vector<double>& A, size_t aColumnCount, double aTolerance, std::vector<double>& x, double& aValue, size_t aMaximumPivots = 500)
+        {
+            const size_t m = aColumnCount;                     // the constraints of the dual
+            const size_t n = m == 0 ? 0 : A.size() / m;        // its variables
+            x.assign(m, 0.0);
+            aValue = 0.0;
+            if (n == 0)
+            {
+                return false;
+            }
+            /* The coefficients are shifted by 2, all positive: maximize sum y_k subject to sum_k (A[k][j] + 2) y_k <= 1,
+            y >= 0, whose optimum is 1 / (value + 2). The tableau is the condensed one: only the columns out of the basis.*/
+            const double shift = 2.0;
+            const size_t width = n + 1;
+            std::vector<double> t((m + 1) * width, 0.0);
+            for (size_t j = 0; j < m; j++)
+            {
+                for (size_t k = 0; k < n; k++)
+                {
+                    t[j * width + k] = A[k * m + j] + shift;
+                }
+                t[j * width + n] = 1.0;
+            }
+            for (size_t k = 0; k < n; k++)
+            {
+                t[m * width + k] = -1.0;
+            }
+            // the variables of the rows and of the columns: y_k is k, the slack of the constraint j is n + j
+            std::vector<size_t> rows(m), columns(n);
+            for (size_t j = 0; j < m; j++)
+            {
+                rows[j] = n + j;
+            }
+            for (size_t k = 0; k < n; k++)
+            {
+                columns[k] = k;
+            }
+            const double epsilon = 1e-13;
+            for (size_t pivot = 0; pivot < aMaximumPivots; pivot++)
+            {
+                const double* const objective = &t[m * width];
+                if (objective[n] > 0.0 && 1.0 / objective[n] - shift <= aTolerance)
+                {
+                    aValue = 1.0 / objective[n] - shift;   // an upper bound of the value already
+                    return true;
+                }
+                // the steepest column first; the first one (Bland) when it lasts, which cannot cycle
+                size_t entering = n;
+                for (size_t k = 0; k < n; k++)
+                {
+                    if (objective[k] < -epsilon && (entering == n || (pivot < 100 ? objective[k] < objective[entering] : columns[k] < columns[entering])))
+                    {
+                        entering = k;
+                    }
+                }
+                if (entering == n)
+                {
+                    const double total = objective[n];
+                    if (!(total > 0.0))
+                    {
+                        return false;
+                    }
+                    for (size_t k = 0; k < n; k++)
+                    {
+                        if (columns[k] >= n)
+                        {
+                            x[columns[k] - n] = std::max(0.0, objective[k]) / total;
+                        }
+                    }
+                    aValue = 1.0 / total - shift;
+                    return true;
+                }
+                size_t leaving = m;
+                double best = 0.0;
+                for (size_t j = 0; j < m; j++)
+                {
+                    const double a = t[j * width + entering];
+                    if (a > epsilon)
+                    {
+                        const double ratio = t[j * width + n] / a;
+                        if (leaving == m || ratio < best || (ratio == best && rows[j] < rows[leaving]))
+                        {
+                            leaving = j;
+                            best = ratio;
+                        }
+                    }
+                }
+                if (leaving == m)
+                {
+                    return false;
+                }
+                double* const pivotRow = &t[leaving * width];
+                const double inverse = 1.0 / pivotRow[entering];
+                pivotRow[entering] = 1.0;
+                for (size_t k = 0; k < width; k++)
+                {
+                    pivotRow[k] *= inverse;
+                }
+                for (size_t j = 0; j <= m; j++)
+                {
+                    if (j == leaving)
+                    {
+                        continue;
+                    }
+                    double* const row = &t[j * width];
+                    const double factor = row[entering];
+                    row[entering] = 0.0;
+                    for (size_t k = 0; k < width; k++)
+                    {
+                        row[k] -= factor * pivotRow[k];
+                    }
+                }
+                std::swap(rows[leaving], columns[entering]);
             }
             return false;
         }
