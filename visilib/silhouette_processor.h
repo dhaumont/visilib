@@ -20,9 +20,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
-#include <map>
-#include <unordered_map>
-#include <utility>
+#include <algorithm>
+#include <cstdint>
 #include <vector>
 #include <math.h>
 #include <stack>
@@ -36,6 +35,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include "geometry_convex_polygon.h"
 #include "silhouette_mesh_face.h"
 #include "geometry_convex_hull_builder.h"
+#include "helper_index_table.h"
 #include "helper_statistic_collector.h"
 #include "silhouette.h"
 #include "visilib_core.h"
@@ -80,9 +80,9 @@ namespace visilib
         */
         Silhouette* findSilhouette(SilhouetteMeshFace* face)
         {
-            auto iter = mSilhouetteCache.find(face);
+            const uint32_t record = mFaceTable.find(getKey(face));
 
-            return iter == mSilhouetteCache.end() ? nullptr : iter->second;
+            return record == HelperIndexTable::cNone ? nullptr : mFaces[record].mSilhouette;
         }
 
     private:
@@ -93,6 +93,9 @@ namespace visilib
         /** @brief  Actual implementation of the Test if the edge joining two faces is potentially a silhouette edge with respect to the two source polygons */
         bool isPotentialSilhouetteEdgeInternal(SilhouetteMeshFace* face0, SilhouetteMeshFace* face1);
 
+        /** @brief The key of the edge between two faces, given by their positions in mFaces*/
+        static uint64_t getEdgeKey(uint32_t aRecord0, uint32_t aRecord1);
+
         /** @brief Test if the provided face lies between the two source polygons */
         bool isPolygonBetweenSourcePlanes(SilhouetteMeshFace* face);
 
@@ -102,13 +105,37 @@ namespace visilib
         /** @brief Add a silhouette to a face*/
         void addSilhouette(SilhouetteMeshFace* face, Silhouette* silhouette)
         {
-            mSilhouetteCache.insert(std::pair<SilhouetteMeshFace*, Silhouette*>(face, silhouette));
+            mFaces[getFaceRecord(face)].mSilhouette = silhouette;
+        }
+
+        /** @brief What is known of a face of an occluder met by the extraction*/
+        struct FaceRecord
+        {
+            Silhouette* mSilhouette = nullptr;   /**< @brief The silhouette the face belongs to, null when none*/
+            bool mIsTested = false;              /**< @brief Whether mIsBetweenSources is known*/
+            bool mIsBetweenSources = false;      /**< @brief Whether the face is between the source polygons (see isPolygonBetweenSourcePlanes)*/
+        };
+
+        static uint64_t getKey(const SilhouetteMeshFace* aFace)
+        {
+            return uint64_t(reinterpret_cast<uintptr_t>(aFace));
+        }
+
+        /** @brief The record of a face in mFaces, made when it has none*/
+        uint32_t getFaceRecord(const SilhouetteMeshFace* aFace)
+        {
+            const uint32_t record = mFaceTable.insert(getKey(aFace), uint32_t(mFaces.size()));
+            if (record == mFaces.size())
+            {
+                mFaces.push_back(FaceRecord());
+            }
+            return record;
         }
 
         const GeometryConvexPolygon* mSource[2];                                       /**< @brief The two source polygons*/
-        std::unordered_map<SilhouetteMeshFace*, Silhouette*>mSilhouetteCache;  /**< @brief A silhouette cache associating a silhouette to a face of an occluder*/
-        std::unordered_map<SilhouetteMeshFace*, bool> mPolygonBetweenSourcePlanesCache;  /**< @brief A cache storing if a polygon is between the source polygons*/
-        std::map<std::pair<const SilhouetteMeshFace*, const SilhouetteMeshFace*>, bool> mPotentialSilhouetteEdgeCache; /**< @brief A cache storing if an edge is a potential silhouette edge, by its two faces*/
+        std::vector<FaceRecord> mFaces;                                                /**< @brief What is known of the faces met*/
+        HelperIndexTable mFaceTable;                                                   /**< @brief The position in mFaces, by the address of the face*/
+        HelperIndexTable mPotentialSilhouetteEdgeCache;                                /**< @brief Whether an edge is a potential silhouette edge (1, else 0), by the positions in mFaces of its two faces*/
 
         GeometryConvexHull* mConvexHull;                                               /**< @brief The convex hull of the source polygons*/
         HelperVisualDebugger* mDebugger;                                                     /**< @brief A debugger collecting debugging information during silhouette extraction*/
@@ -145,9 +172,9 @@ namespace visilib
 
     inline bool SilhouetteProcessor::isPolygonBetweenSourcePlanes(SilhouetteMeshFace * face)
     {
-        auto iter = mPolygonBetweenSourcePlanesCache.find(face);
-        if (iter != mPolygonBetweenSourcePlanesCache.end())
-            return iter->second;
+        FaceRecord& record = mFaces[getFaceRecord(face)];
+        if (record.mIsTested)
+            return record.mIsBetweenSources;
 
         bool inside = true;
 
@@ -160,27 +187,29 @@ namespace visilib
                 inside = false;
             }
         }
-        mPolygonBetweenSourcePlanesCache.insert(std::pair<SilhouetteMeshFace*, bool>(face, inside));
+        record.mIsTested = true;
+        record.mIsBetweenSources = inside;
         return inside;
     }
 
-    /* The edge, by its two faces in a fixed order. (The sum of their addresses was used: faces stored in one array, at the
+    /* The edge, by the positions in mFaces of its two faces, in a fixed order. (The sum of their addresses was used: faces stored in one array, at the
     indices i and j, then share their key with every other pair of the same sum i + j, and an edge read the answer of
     another one.)*/
-    static inline std::pair<const SilhouetteMeshFace*, const SilhouetteMeshFace*> getKey(const SilhouetteMeshFace * face0, const SilhouetteMeshFace * face1)
+    inline uint64_t SilhouetteProcessor::getEdgeKey(uint32_t aRecord0, uint32_t aRecord1)
     {
-        return face0 < face1 ? std::make_pair(face0, face1) : std::make_pair(face1, face0);
+        return (uint64_t(std::min(aRecord0, aRecord1)) << 32) | uint64_t(std::max(aRecord0, aRecord1));
     }
 
     inline bool SilhouetteProcessor::isPotentialSilhouetteEdge(SilhouetteMeshFace * face0, SilhouetteMeshFace * face1)
     {
-        const auto key = getKey(face0, face1);
-        auto iter = mPotentialSilhouetteEdgeCache.find(key);
-        if (iter != mPotentialSilhouetteEdgeCache.end())
-            return iter->second;
+        const uint32_t record0 = getFaceRecord(face0);
+        const uint64_t key = getEdgeKey(record0, getFaceRecord(face1));
+        const uint32_t known = mPotentialSilhouetteEdgeCache.find(key);
+        if (known != HelperIndexTable::cNone)
+            return known != 0;
 
         bool result = isPotentialSilhouetteEdgeInternal(face0, face1);
-        mPotentialSilhouetteEdgeCache.insert(std::make_pair(key, result));
+        mPotentialSilhouetteEdgeCache.insert(key, result ? 1 : 0);
         return result;
     }
 
@@ -229,10 +258,13 @@ namespace visilib
 
     inline void SilhouetteProcessor::extractSilhouette(size_t geometryId, const SilhouetteFaceTable & meshFaces, bool silhouetteOptimization, std::vector<Silhouette*> & silhouettes, const std::vector<uint32_t>* someCandidates)
     {
+        const size_t seedCount = someCandidates != nullptr ? someCandidates->size() : meshFaces.size();
+        if (seedCount == 0)
+        {
+            return;
+        }
         std::vector<bool> processed;
         processed.resize(meshFaces.size());
-
-        const size_t seedCount = someCandidates != nullptr ? someCandidates->size() : meshFaces.size();
         for (size_t seed = 0; seed < seedCount; seed++)
         {
             const size_t faceIndex = someCandidates != nullptr ? (*someCandidates)[seed] : seed;

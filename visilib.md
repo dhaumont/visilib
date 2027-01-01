@@ -199,6 +199,9 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
   convexity): a heuristic from the original code, worth suspecting.
 - a cache of that answer per edge (`mPotentialSilhouetteEdgeCache`), keyed by the **pair of faces**. (It used to be
   keyed by the sum of the two face addresses: edges with the same index sum collided. Fixed in 47c36e4.)
+- a query of a large scene meets tens of thousands of faces and silhouettes (San Miguel: 60 000 faces, 20 000 lines), so
+  what is looked up per face or per edge is in a `HelperIndexTable` (`helper_index_table.h`, one flat array): what is
+  known of a face, that cache, the clipped faces, the cells of the line table, the vertices of the chains.
 - `silhouette.h`: a `Silhouette` is a connected patch of faces with its edges, on two levels. The **pieces**
   (`SilhouetteMeshEdge`, `getMeshEdges`) are the edges of the mesh faces: face, edge index, the faces of the occluder
   (`mFaces`), their line and orientation, and the edge they belong to. The **edges** (`SilhouetteEdge`, `getEdges`)

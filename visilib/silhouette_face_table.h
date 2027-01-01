@@ -22,9 +22,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include <deque>
 #include <memory>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
+#include "helper_index_table.h"
 #include "silhouette_mesh_face.h"
 
 namespace visilib
@@ -79,10 +78,10 @@ namespace visilib
             }
             if (!mReplaced.empty())
             {
-                const auto replaced = mReplaced.find(i);
-                if (replaced != mReplaced.end())
+                const uint32_t replaced = mReplaced.find(i);
+                if (replaced != HelperIndexTable::cNone)
                 {
-                    return mOwned[replaced->second];
+                    return mOwned[replaced];
                 }
             }
             return (*mShared)[i];
@@ -91,20 +90,20 @@ namespace visilib
         /** @brief Whether the face i of the occluder is replaced by its clipped part (or is one of its extra triangles)*/
         bool isClipped(size_t i) const
         {
-            return i >= mShared->size() || mReplaced.find(i) != mReplaced.end();
+            return i >= mShared->size() || mReplaced.contains(i);
         }
 
         /** @brief Leave the face aFace out: it lies behind the plane of a query polygon, or on it. A link of a neighbour
         to it reads as no neighbour (see isSkipped).*/
         void skip(size_t aFace)
         {
-            mSkipped.insert(aFace);
+            mSkipped.insert(aFace, 0);
         }
 
         /** @brief Whether the face i is left out (see skip)*/
         bool isSkipped(size_t i) const
         {
-            return !mSkipped.empty() && mSkipped.find(i) != mSkipped.end();
+            return mSkipped.contains(i);
         }
 
         /** @brief The neighbour of the face i along its edge anEdge, -1 if it has none or if it is left out*/
@@ -155,7 +154,7 @@ namespace visilib
                 mOwned.push_back(triangle);
                 if (t == 0)
                 {
-                    mReplaced[aFace] = mOwned.size() - 1;
+                    mReplaced.insert(aFace, 0) = uint32_t(mOwned.size() - 1);
                 }
                 else
                 {
@@ -167,8 +166,8 @@ namespace visilib
 
     private:
         const std::vector<SilhouetteMeshFace>* mShared = nullptr;   /**< @brief The faces of the occluder set*/
-        std::unordered_set<size_t> mSkipped;                        /**< @brief The faces left out*/
-        std::unordered_map<size_t, size_t> mReplaced;               /**< @brief A clipped face: its index, its first triangle in mOwned*/
+        HelperIndexTable mSkipped;                                  /**< @brief The faces left out*/
+        HelperIndexTable mReplaced;                                 /**< @brief A clipped face: its index, its first triangle in mOwned*/
         std::vector<size_t> mExtras;                                /**< @brief The extra triangles, by index after the shared faces, in mOwned*/
         std::vector<size_t> mOrigins;                               /**< @brief The extra triangles, by index after the shared faces: the face they were clipped from*/
         std::deque<SilhouetteMeshFace> mOwned;                      /**< @brief The triangles of the clipped faces*/

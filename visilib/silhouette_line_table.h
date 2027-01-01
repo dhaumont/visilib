@@ -23,9 +23,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <unordered_map>
 #include <vector>
 
+#include "helper_index_table.h"
 #include "math_arithmetic.h"
 #include "math_predicates.h"
 #include "math_vector_3.h"
@@ -67,6 +67,8 @@ namespace visilib
         void reset(double aRadius, double aTolerance)
         {
             mLines.clear();
+            mNext.clear();
+            mLast.clear();
             mBuckets.clear();
             const double radius = std::max(1.0, aRadius);
             const double tolerance = std::fabs(aTolerance);
@@ -102,38 +104,25 @@ namespace visilib
                                                 nearest.x / mPositionCell, nearest.y / mPositionCell, nearest.z / mPositionCell };
                 int64_t cells[6];
                 int neighbours[6];
+                int shiftable = 0;   // the coordinates near a boundary of the cell, as bits
                 for (int i = 0; i < 6; i++)
                 {
                     const double cell = std::floor(coordinates[i]);
                     const double fraction = coordinates[i] - cell;
                     cells[i] = static_cast<int64_t>(cell);
                     neighbours[i] = fraction < mMargin ? -1 : (fraction > 1.0 - mMargin ? 1 : 0);
+                    shiftable |= neighbours[i] != 0 ? 1 << i : 0;
                 }
                 // the cell of the key, and its neighbours along the coordinates near a boundary of the cell
-                for (int combination = 0; combination < 64; combination++)
+                int combination = 0;
+                do
                 {
-                    bool valid = true;
                     int64_t probe[6];
                     for (int i = 0; i < 6; i++)
                     {
-                        const bool shifted = (combination >> i) & 1;
-                        if (shifted && neighbours[i] == 0)
-                        {
-                            valid = false;
-                            break;
-                        }
-                        probe[i] = cells[i] + (shifted ? neighbours[i] : 0);
+                        probe[i] = cells[i] + ((combination >> i) & 1 ? neighbours[i] : 0);
                     }
-                    if (!valid)
-                    {
-                        continue;
-                    }
-                    auto bucket = mBuckets.find(getHash(probe));
-                    if (bucket == mBuckets.end())
-                    {
-                        continue;
-                    }
-                    for (size_t line : bucket->second)
+                    for (uint32_t line = mBuckets.find(getHash(probe)); line != HelperIndexTable::cNone; line = mNext[line])
                     {
                         const int orientation = MathPredicates::getProportionality(mLines[line].mPlucker, aPlucker, aTolerance);
                         if (orientation != 0)
@@ -143,7 +132,9 @@ namespace visilib
                             return line;
                         }
                     }
+                    combination = (combination - shiftable) & shiftable;   // the next subset of these bits, 0 after the last
                 }
+                while (combination != 0);
             }
 
             const double coordinates[6] = { direction.x / mDirectionCell, direction.y / mDirectionCell, direction.z / mDirectionCell,
@@ -155,7 +146,13 @@ namespace visilib
             }
             anOrientation = 1;
             const size_t line = addLine(aPlucker, a, b);
-            mBuckets[getHash(cells)].push_back(line);
+            // after the other lines of the cell
+            const uint32_t first = mBuckets.insert(getHash(cells), uint32_t(line));
+            if (first != line)
+            {
+                mNext[mLast[first]] = uint32_t(line);
+            }
+            mLast[first] = uint32_t(line);
             return line;
         }
 
@@ -171,6 +168,8 @@ namespace visilib
         size_t addLine(const P& aPlucker, const MathVector3d& a, const MathVector3d& b)
         {
             mLines.push_back(Line{ aPlucker, a, b, 0, 1, 1 });
+            mNext.push_back(HelperIndexTable::cNone);
+            mLast.push_back(HelperIndexTable::cNone);
             return mLines.size() - 1;
         }
 
@@ -185,7 +184,9 @@ namespace visilib
         }
 
         std::vector<Line> mLines;                                   /**< @brief The lines*/
-        std::unordered_map<uint64_t, std::vector<size_t>> mBuckets; /**< @brief The lines of a cell of the hash*/
+        HelperIndexTable mBuckets;                                  /**< @brief The first line of a cell of the hash*/
+        std::vector<uint32_t> mNext;                                /**< @brief By line, the next one of its cell, cNone after the last*/
+        std::vector<uint32_t> mLast;                                /**< @brief By line, for the first of a cell: the last one of the cell*/
         double mDirectionCell;                                      /**< @brief The size of a cell along a coordinate of the unit direction*/
         double mPositionCell;                                       /**< @brief The size of a cell along a coordinate of the nearest point*/
         const double mMargin;                                       /**< @brief The part of a cell, at each of its ends, whose keys probe the neighbour cell too*/

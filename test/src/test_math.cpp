@@ -24,6 +24,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <cmath>
 #include <algorithm>
 #include <limits>
+#include <map>
 #include <random>
 
 /* The umbrella first, as every consumer of the library takes it: the headers of the
@@ -48,6 +49,7 @@ space are caught in a circle of includes otherwise. */
 #include "math_plucker_parallel_6.h"
 #include "plucker_polytope_builder.h"
 #include "plucker_polytope_splitter.h"
+#include "helper_index_table.h"
 #include "silhouette_line_table.h"
 #include "silhouette_edge_chains.h"
 
@@ -1090,6 +1092,32 @@ bool MathIncidenceTest(std::string&)
 		MathPlucker6d apart = a;
 		apart += MathPlucker6d(0.0, 1e-6, 0.0, 0.0, 0.0, 0.0);
 		INCIDENCE_CHECK(MathPredicates::getProportionality(a, apart, tolerance) == 0);
+	}
+
+	{//HelperIndexTable: what a map finds, for keys close to each other, far apart, and aligned as addresses are
+		HelperIndexTable table;
+		INCIDENCE_CHECK(table.empty() && table.find(0) == HelperIndexTable::cNone);
+		for (int pass = 0; pass < 2; pass++) // the second one after clear
+		{
+			std::map<uint64_t, uint32_t> reference;
+			std::mt19937_64 random(7 + pass);
+			for (uint32_t i = 0; i < 3000; i++)
+			{
+				const uint64_t key = i % 3 == 0 ? random() % 2000 : (i % 3 == 1 ? random() : 0x7f0000000000ull + 64 * (random() % 2000));
+				const uint32_t expected = reference.emplace(key, i).first->second;
+				INCIDENCE_CHECK(table.insert(key, i) == expected && table.size() == reference.size());
+			}
+			for (const auto& entry : reference)
+			{
+				INCIDENCE_CHECK(table.find(entry.first) == entry.second);
+				INCIDENCE_CHECK(table.contains(entry.first + 1) == (reference.count(entry.first + 1) == 1));
+			}
+			table.insert(reference.begin()->first, 0) = 12345;
+			INCIDENCE_CHECK(table.find(reference.begin()->first) == 12345);
+			table.clear();
+			INCIDENCE_CHECK(table.empty() && !table.contains(reference.begin()->first));
+			table.reserve(10000);
+		}
 	}
 
 	{//SilhouetteLineTable: the same line, either way, is one line; another line is not

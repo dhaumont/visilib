@@ -24,9 +24,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <unordered_map>
 #include <vector>
 #include "geometry_occluder_set.h"
+#include "helper_index_table.h"
 #include "visilib.h"
 #include "math_vector_2.h"
 #include "math_vector_3.h"
@@ -55,10 +55,10 @@ public:
         return mSilhouettes;
     }
 
+    /** @brief Add a silhouette, which the container then owns: once each (no search for it here, a query may have many).*/
     void addSilhouette(Silhouette* aSilhouette)
     {
-        if (std::find(mSilhouettes.begin(), mSilhouettes.end(), aSilhouette) == mSilhouettes.end())
-            mSilhouettes.push_back(aSilhouette);
+        mSilhouettes.push_back(aSilhouette);
     }
 
     /** @brief Cast the rays in the faces of a prepared occluder set (its BVH, and its Embree scene for the thin rays when
@@ -207,9 +207,10 @@ public:
                 }
                 // the face of the occluder set the face is, or was clipped from: the one the BVH and Embree know
                 const uint64_t key = getKey(s->getGeometryId(), myMeshFaces.getOrigin(faces[position]));
-                auto inserted = mFirstSlot.emplace(key, uint32_t(mSlots.size()));
-                const uint32_t next = inserted.second ? cNoSlot : inserted.first->second;
-                inserted.first->second = uint32_t(mSlots.size());
+                const uint32_t slot = uint32_t(mSlots.size());
+                uint32_t& first = mFirstSlot.insert(key, slot);
+                const uint32_t next = first == slot ? cNoSlot : first;
+                first = slot;
                 mSlots.push_back(Slot{ uint32_t(rank), uint32_t(position), next });
             }
         }
@@ -225,7 +226,7 @@ private:
         uint32_t next;
     };
 
-    static constexpr uint32_t cNoSlot = 0xffffffffu;
+    static constexpr uint32_t cNoSlot = HelperIndexTable::cNone;
 
     static uint64_t getKey(size_t aGeometryId, size_t aFace)
     {
@@ -277,12 +278,8 @@ private:
         std::vector<std::pair<uint32_t, uint32_t>> found; // (rank, position) of the faces hit
         auto visit = [&](const GeometryFaceBvh::Face& aFace)
         {
-            auto iter = mFirstSlot.find(getKey(aFace.geometryId, aFace.face));
-            if (iter == mFirstSlot.end())
-            {
-                return; // no face of a silhouette of this query
-            }
-            for (uint32_t slot = iter->second; slot != cNoSlot; slot = mSlots[slot].next)
+            // none for a face that is in no silhouette of this query
+            for (uint32_t slot = mFirstSlot.find(getKey(aFace.geometryId, aFace.face)); slot != cNoSlot; slot = mSlots[slot].next)
             {
                 const Slot& place = mSlots[slot];
                 const Silhouette* s = mSilhouettes[place.rank];
@@ -343,7 +340,7 @@ private:
     bool mEmbree = false;                                       /**< @brief Thin rays in its Embree scene*/
     bool mShared = false;                                       /**< @brief The cast in the shared faces, set by prepare*/
     std::vector<Slot> mSlots;                                   /**< @brief The faces of the silhouettes*/
-    std::unordered_map<uint64_t, uint32_t> mFirstSlot;          /**< @brief Per face of the occluder set, its last slot*/
+    HelperIndexTable mFirstSlot;                                /**< @brief Per face of the occluder set, its last slot*/
     GeometryFaceBvh::Box mBox;                                  /**< @brief The box of the faces of the silhouettes*/
 };
 }

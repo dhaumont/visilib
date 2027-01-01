@@ -21,8 +21,9 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #pragma once
 
 #include <deque>
-#include <unordered_map>
+#include <cstdint>
 #include <vector>
+#include "helper_index_table.h"
 #include "math_vector_3.h"
 
 namespace visilib
@@ -65,18 +66,31 @@ namespace visilib
         static void build(const std::vector<Segment>& someSegments, double aDelta, std::vector<Chain>& someChains)
         {
             someChains.clear();
-            std::unordered_map<const void*, std::vector<size_t>> segmentsAt;
+            someChains.reserve(someSegments.size());
+            /* The ends at each vertex: the end 2 i is the start of the segment i, 2 i + 1 its other end; the table has the
+            last end at the vertex, and nextEnd the one before it.*/
+            HelperIndexTable endsAt;
+            std::vector<uint32_t> nextEnd;
             if (aDelta > 0.0)
             {
+                endsAt.reserve(2 * someSegments.size());
+                nextEnd.assign(2 * someSegments.size(), HelperIndexTable::cNone);
                 for (size_t i = 0; i < someSegments.size(); i++)
                 {
-                    segmentsAt[someSegments[i].mStartKey].push_back(i);
-                    if (someSegments[i].mEndKey != someSegments[i].mStartKey)
+                    for (size_t end = 0; end < (someSegments[i].mEndKey != someSegments[i].mStartKey ? 2 : 1); end++)
                     {
-                        segmentsAt[someSegments[i].mEndKey].push_back(i);
+                        const uint32_t added = uint32_t(2 * i + end);
+                        uint32_t& last = endsAt.insert(getKey(end == 0 ? someSegments[i].mStartKey : someSegments[i].mEndKey), added);
+                        nextEnd[added] = last == added ? HelperIndexTable::cNone : last;
+                        last = added;
                     }
                 }
             }
+            // the vertices of the chain, in order, and the segments between them
+            std::deque<const void*> keys;
+            std::deque<MathVector3d> points;
+            std::deque<size_t> segments;
+            std::deque<int> orientations;
             std::vector<bool> assigned(someSegments.size(), false);
             for (size_t first = 0; first < someSegments.size(); first++)
             {
@@ -86,11 +100,10 @@ namespace visilib
                 }
                 assigned[first] = true;
                 const Segment& segment = someSegments[first];
-                // the vertices of the chain, in order, and the segments between them
-                std::deque<const void*> keys = { segment.mStartKey, segment.mEndKey };
-                std::deque<MathVector3d> points = { segment.mStart, segment.mEnd };
-                std::deque<size_t> segments = { first };
-                std::deque<int> orientations = { 1 };
+                keys.assign({ segment.mStartKey, segment.mEndKey });
+                points.assign({ segment.mStart, segment.mEnd });
+                segments.assign(1, first);
+                orientations.assign(1, 1);
                 if (aDelta > 0.0 && segment.mStartKey != segment.mEndKey)
                 {
                     for (int side = 0; side < 2; side++)
@@ -103,13 +116,10 @@ namespace visilib
                             const MathVector3d& farPoint = atEnd ? points.front() : points.back();
                             size_t found = someSegments.size();
                             int foundCount = 0;
-                            auto candidates = segmentsAt.find(joint);
-                            if (candidates == segmentsAt.end())
+                            // the chain grows only where a single segment can join: their order does not count
+                            for (uint32_t end = endsAt.find(getKey(joint)); end != HelperIndexTable::cNone; end = nextEnd[end])
                             {
-                                break;
-                            }
-                            for (size_t candidate : candidates->second)
-                            {
+                                const size_t candidate = end / 2;
                                 if (assigned[candidate])
                                 {
                                     continue;
@@ -154,16 +164,22 @@ namespace visilib
                         }
                     }
                 }
-                Chain chain;
+                someChains.push_back(Chain());
+                Chain& chain = someChains.back();
                 chain.mStart = points.front();
                 chain.mEnd = points.back();
                 chain.mSegments.assign(segments.begin(), segments.end());
                 chain.mOrientations.assign(orientations.begin(), orientations.end());
-                someChains.push_back(chain);
             }
         }
 
     private:
+        /** @brief The key of a vertex in a table: its address*/
+        static uint64_t getKey(const void* aVertex)
+        {
+            return uint64_t(reinterpret_cast<uintptr_t>(aVertex));
+        }
+
         /** @brief Whether the chain of vertices somePoints (named someKeys), of far end aFar and joint aJoint, can be
         extended at aJoint to anOther (named anOtherKey)*/
         static bool isAccepted(const std::deque<const void*>& someKeys, const std::deque<MathVector3d>& somePoints, const MathVector3d& aFar,
