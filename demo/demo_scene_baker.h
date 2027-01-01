@@ -111,6 +111,7 @@ namespace visilibDemo
             double hemisphereEdge = 0.0;                        /* the longest edge of the tiles of the box (0: its five faces) */
             bool retryFailed = false;                           /* query again the patches TIMED_OUT or FAILED */
             bool frontOnly = false;                             /* backface culling: the FRONT sides alone, the BACK ones left PENDING */
+            bool simplifyTrees = false;                         /* remove the useless splits of each tree before it is written (VisibilitySplitTree::simplify). Not in the hash: the verdicts are the same, a file may mix both */
             bool groundSplit = false;                           /* the ground patches are tiles, enlarged before the split when asked: no query enlarges its own */
             size_t maximumRecords = 0;                          /* stop once this many records are written (0: all), as a stop would */
             size_t threads = 0;                                 /* the worker threads (0: one per core) */

@@ -1043,6 +1043,13 @@ namespace visilibDemo
             ImGui::SameLine();
             ImGui::TextDisabled("(0: none)");
             ImGui::Checkbox("Retry the receivers timed out or failed", &mBakeRetryFailed);
+            // not for the discontinuities alone: no tree is kept
+            ImGui::BeginDisabled(!c.extractsShadow());
+            ImGui::Checkbox("Simplify the split trees", &c.sceneSimplifyTrees);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Remove the splits that change no verdict from each tree, before it is written: the same image,\n"
+                                  "with about half of the nodes. The receivers baked already keep their trees.");
             const int cores = int(std::max(1u, std::thread::hardware_concurrency()));
             int threads = c.sceneThreads > 0 ? c.sceneThreads : cores;
             if (ImGui::SliderInt("Threads", &threads, 1, cores))

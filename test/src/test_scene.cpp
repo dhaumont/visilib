@@ -796,6 +796,35 @@ namespace
         SCENE_CHECK(opened == DemoBakeFile::CREATED);
         b.bake(sceneBoth, 0);
         SCENE_CHECK(sampleLighting(*scene, a.triangles) == sampleLighting(*sceneBoth, b.triangles));
+
+        // the trees simplified: the same file to resume, the same light read again from it, fewer nodes
+        const std::string simple = folder + "/simple.vbake";
+        std::filesystem::remove(simple);
+        BakeScene s(simple, true);
+        std::shared_ptr<DemoBakedScene> sceneSimple = s.open(opened);
+        SCENE_CHECK(opened == DemoBakeFile::CREATED && s.job.hash == b.job.hash);
+        s.job.simplifyTrees = true;
+        s.bake(sceneSimple, 0);
+        sceneSimple = s.open(opened);
+        SCENE_CHECK(opened == DemoBakeFile::RESUMED && sceneSimple->getCounts(0).getDone() == 2 * patches);
+        const std::vector<double> expected = sampleLighting(*sceneBoth, b.triangles), simplified = sampleLighting(*sceneSimple, s.triangles);
+        SCENE_CHECK(expected.size() == simplified.size());
+        for (size_t i = 0; i < expected.size(); i++)
+            SCENE_CHECK(std::fabs(expected[i] - simplified[i]) < 1e-9);
+        size_t nodes[2] = { 0, 0 };
+        for (size_t p = 0; p < patches; p++)
+        {
+            for (size_t side = 0; side < DemoBakedScene::SIDE_COUNT; side++)
+            {
+                const DemoBakeEntry entries[2] = { sceneBoth->getEntry(0, p, side), sceneSimple->getEntry(0, p, side) };
+                SCENE_CHECK(entries[0].status == entries[1].status);
+                for (int k = 0; k < 2; k++)
+                    nodes[k] += entries[k].tree != nullptr ? entries[k].tree->getNodes().size() : 0;
+            }
+        }
+        std::cout << "    simplified trees: " << nodes[0] << " -> " << nodes[1] << " nodes" << std::endl;
+        SCENE_CHECK(nodes[1] > 0 && nodes[1] < nodes[0]);
+        std::filesystem::remove(simple);
         std::filesystem::remove(front);
         std::filesystem::remove(both);
         return true;
@@ -1290,6 +1319,8 @@ namespace
         c.occluders = "simple_cube";
         c.sceneSplitSize = 0.25;
         c.sourcePhi = 0.37f;
+        SCENE_CHECK(c.sceneSimplifyTrees);   // on by default
+        c.sceneSimplifyTrees = false;
         uint64_t hashes[2] = { 0, 0 };
         std::unique_ptr<HelperTriangleMeshContainer> container;
         std::vector<float> light, ground;
@@ -1310,6 +1341,7 @@ namespace
             DemoSceneSetup::EnlargedGround enlarged;
             SCENE_CHECK(DemoSceneSetup::makeJob(c, DemoSceneSetup::makeQueryConfiguration(c), *container, light, ground, folder + "/setup.vbake", enlarged, bake, job, message));
             hashes[k] = job.hash;
+            SCENE_CHECK(!job.simplifyTrees);   // read again from the file
         }
         SCENE_CHECK(hashes[0] == hashes[1] && hashes[0] != 0);
         SCENE_CHECK(job.occluders != nullptr);   // made to enlarge the split ground, and given to the bake

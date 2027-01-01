@@ -743,6 +743,12 @@ namespace visilibDemo
                 Cost cost;
                 if (!bakeSide(p, side, light, tolerance, aSlot, entry, cost))
                     break;
+                if (mJob.simplifyTrees && entry.tree != nullptr)
+                {
+                    std::shared_ptr<VisibilitySplitTree> simplified = std::make_shared<VisibilitySplitTree>(*entry.tree);
+                    simplified->simplify();
+                    entry.tree = simplified;
+                }
                 std::lock_guard<std::mutex> lock(mFileMutex);
                 if (mStop)
                     break;   // stopped (or the record count reached) while this query ended: dropped

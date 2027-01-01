@@ -255,6 +255,7 @@ namespace visilibDemo
         aJob.hash = DemoSceneBaker::computeHash(triangles, *bake, aJob);
         aJob.path = aPath;
         aJob.maximumSeconds = c.sceneMaxSeconds;
+        aJob.simplifyTrees = c.sceneSimplifyTrees;
         aJob.frontOnly = c.sceneBackfaceCulling;
         aJob.bvhLeafSize = size_t(c.faceBvhLeafSize);
         aJob.threads = size_t(std::max(0, c.sceneThreads));

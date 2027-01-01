@@ -635,6 +635,7 @@ void DemoConfiguration::resetSection(Section section)
         sceneBackfaceCulling = d.sceneBackfaceCulling;
         sceneSplit = d.sceneSplit;
         sceneSplitSize = d.sceneSplitSize;
+        sceneSimplifyTrees = d.sceneSimplifyTrees;
         sceneHemisphereSize = d.sceneHemisphereSize;
         sceneMaxSeconds = d.sceneMaxSeconds;
         sceneThreads = d.sceneThreads;
@@ -1003,7 +1004,7 @@ std::string DemoConfiguration::jsonString() const
     root["enlargedReceiver"] = enlargedReceiver;
     root["shadowArcs"] = shadowArcs;
     root["formFactor"] = formFactor;
-    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "receivers", sceneReceivers }, { "extract", sceneExtract }, { "backfaceCulling", sceneBackfaceCulling }, { "split", sceneSplit }, { "splitSize", sceneSplitSize }, { "hemisphereSize", sceneHemisphereSize }, { "ambientRadius", ambientRadius }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
+    root["sceneRendering"] = { { "grouping", sceneGrouping }, { "receivers", sceneReceivers }, { "extract", sceneExtract }, { "backfaceCulling", sceneBackfaceCulling }, { "simplifyTrees", sceneSimplifyTrees }, { "split", sceneSplit }, { "splitSize", sceneSplitSize }, { "hemisphereSize", sceneHemisphereSize }, { "ambientRadius", ambientRadius }, { "maxSeconds", sceneMaxSeconds }, { "threads", sceneThreads } };
 
     root["monteCarlo"] = monteCarlo;
     root["minimumApertureEnabled"] = minimumApertureEnabled;
@@ -1359,6 +1360,8 @@ void DemoConfiguration::readConfig(const std::string& filename)
         sceneExtract = std::max(0, std::min(int(SCENE_EXTRACT_COUNT) - 1, sceneExtract));
         sceneBackfaceCulling = true;
         readBool(scene, "backfaceCulling", sceneBackfaceCulling);
+        sceneSimplifyTrees = true;
+        readBool(scene, "simplifyTrees", sceneSimplifyTrees);
         sceneSplit = SPLIT_NONE;
         readNumber(scene, "split", sceneSplit);
         sceneSplit = std::max(0, std::min(int(SCENE_SPLIT_COUNT) - 1, sceneSplit));

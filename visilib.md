@@ -520,7 +520,8 @@ ranges (section 1.1).
   a matrix game on the lines joining the vertices (`MathLinearProgram::maximizeMinimum`), which ignores the quadric: it
   may keep a useless split, never remove a useful one. The verdict of every line is kept, to 1e-9. An option,
   `removesEmptyLeaves`, also removes the cells the solver found without real lines (`onCellEmpty`, one bit in the file); off
-  by default, see section 10. `visilibBench simplify --config C --bake B --out FILE` does it on a whole bake and measures it
+  by default, see section 10. The scene bake does it on each tree before it is written ("Simplify the split trees", on by
+  default, `sceneRendering.simplifyTrees`; not in the hash: a file may hold both kinds). `visilibBench simplify --config C --bake B --out FILE` does it on a whole bake and measures it
   (2026-12-31): nodes / 1.1 to 3.5 (/ 11.7 on four trees of the dandelion), nodes visited per point / 1.1 to 4.7, under 1% of
   the query time on the large cases, same images bit for bit. Checked against cddlib in `MathSplitTreeTest`. The light
   of a tree before and after may differ in the last digits of thin fragments (up to 6e-5 of an undecided share on the
@@ -657,7 +658,7 @@ disk, then ray traced. The demo's third mode ("Scene rendering"); buttons Bake /
   current settings have a bake file and no bake runs (stop it first). While the file exists, every setting of its name
   and hash is frozen (`isBakeLocked`): the scene and occluders, the light and receiver, the aperture and Monte Carlo, the
   receivers, split and extract, the solver and its arithmetic in Advanced, and step/animate. Threads, the budget,
-  retry, backface culling, the display, the ray tracing and the mode stay free. Clear bake deletes the file and
+  retry, the simplification of the trees, backface culling, the display, the ray tracing and the mode stay free. Clear bake deletes the file and
   frees them. No discard: a STALE file is cleared, then baked again.
 - **Render** (`DemoRayTracer::setScene`): every triangle and the ground; the side the view ray meets picks the tree;
   the light is clipped to the front of that side (the polygon form factor has no horizon). Pending: flat shading;
