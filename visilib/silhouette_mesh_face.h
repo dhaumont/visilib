@@ -28,31 +28,14 @@ namespace visilib
 {
     /** < @brief Storage of the connectivity between mesh faces of the occluder geometry. Each occluder is stored as a set of SilhouetteMeshFace.
     Each SilhouetteMeshFace contains the definition of the vertices of the face as well as a pointer to the neigbour faces.
+
+    A face is a triangle: its vertices and neighbours are in it, without an allocation, millions of them being made and read.
     */
 
     class SilhouetteMeshFace
     {
     public:
-        SilhouetteMeshFace(size_t n = 3)
-        {
-            mVertices.resize(n,nullptr);
-            mNeighbours.resize(n,-1);
-
-            mFaceIndex = 0;
-        }
-
-        SilhouetteMeshFace(const SilhouetteMeshFace& other)
-        {
-            mVertices = other.mVertices;
-            mNeighbours = other.mNeighbours;
-
-            mFaceIndex = other.mFaceIndex;
-            mExcluded = other.mExcluded;
-        }
-
-        ~SilhouetteMeshFace()
-        {
-        }
+        static constexpr size_t cVertexCount = 3;   /**< @brief The number of vertices of a face*/
 
         /** @brief Initialize a face from a triangle mesh*/
         void setGeometry(GeometryDiscreteMeshDescription* aMesh, size_t aFace)
@@ -67,7 +50,8 @@ namespace visilib
             const MathVector3f* myVertices = (MathVector3f*)aVertexArray;
             std::vector<int> myIndices = aMesh->getIndices(aFace);
 
-            for (size_t i = 0; i < myIndices.size(); i++)
+            V_ASSERT(myIndices.size() == cVertexCount);
+            for (size_t i = 0; i < cVertexCount; i++)
             {
                 mVertices[i] = (MathVector3f*)& myVertices[myIndices[i]];
             }
@@ -104,7 +88,7 @@ namespace visilib
 
         size_t getVertexCount() const
         {
-            return mVertices.size();
+            return cVertexCount;
         }
 
         size_t getFaceIndex() const
@@ -139,9 +123,9 @@ namespace visilib
         }
 
     private:
-        std::vector<MathVector3f*> mVertices;
-        std::vector<int> mNeighbours;
-        size_t mFaceIndex;
+        MathVector3f* mVertices[cVertexCount] = { nullptr, nullptr, nullptr };
+        int mNeighbours[cVertexCount] = { -1, -1, -1 };   /**< @brief The index of the face sharing each edge, -1 for none*/
+        size_t mFaceIndex = 0;
         bool mExcluded = false;     /**< @brief Left out of the occluders: a receiver face of the query*/
     };
 }

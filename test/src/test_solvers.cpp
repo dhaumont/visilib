@@ -1762,7 +1762,7 @@ namespace
         std::vector<size_t> faceIndices;
         for (size_t i = 0; i < someIndices.size(); i += 3)
         {
-            SilhouetteMeshFace face(3);
+            SilhouetteMeshFace face;
             for (size_t k = 0; k < 3; k++)
             {
                 face.setVertex(k, std::addressof(someVertices[someIndices[i + k]]));

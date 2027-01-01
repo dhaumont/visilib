@@ -140,7 +140,7 @@ namespace visilib
             }
             for (size_t t = 0; t < count; t++)
             {
-                SilhouetteMeshFace triangle(3);
+                SilhouetteMeshFace triangle;
                 triangle.setVertex(0, std::addressof(mVertices[first]));
                 triangle.setVertex(1, std::addressof(mVertices[first + t + 1]));
                 triangle.setVertex(2, std::addressof(mVertices[first + t + 2]));

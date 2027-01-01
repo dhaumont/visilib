@@ -2212,7 +2212,7 @@ bool MathOccluderOrderingTest(std::string&)
 		const std::vector<MathVector3f> vertices = {
 			MathVector3f(0.0f, 0.0f, 0.0f), MathVector3f(1.0f, 0.0f, 0.0f), MathVector3f(0.0f, 1.0f, 0.0f),
 			MathVector3f(10.0f, 0.0f, 0.0f), MathVector3f(12.0f, 0.0f, 0.0f), MathVector3f(10.0f, 2.0f, 0.0f) };
-		std::vector<SilhouetteMeshFace> faces(2, SilhouetteMeshFace(3));
+		std::vector<SilhouetteMeshFace> faces(2, SilhouetteMeshFace());
 		for (int f = 0; f < 2; f++)
 		{
 			faces[f].setFaceIndex(f);
@@ -2244,7 +2244,7 @@ bool MathOccluderOrderingTest(std::string&)
 	vanishes in projection. */
 	{
 		const std::vector<MathVector3f> vertices = { MathVector3f(0.0f, 0.0f, 0.0f), MathVector3f(1.0f, 0.0f, 0.0f), MathVector3f(1.0f, 0.3f, 0.0f) };
-		SilhouetteMeshFace face(3);
+		SilhouetteMeshFace face;
 		for (int k = 0; k < 3; k++)
 		{
 			face.setVertex(k, vertices.data() + k);
@@ -2269,7 +2269,7 @@ bool MathLargeOccluderTest(std::string&)
 	// faces over a vertex array, with the neighbours given by the shared edges
 	auto makeFaces = [](const std::vector<MathVector3f>& vertices, const std::vector<std::array<int, 3>>& triangles)
 	{
-		std::vector<SilhouetteMeshFace> faces(triangles.size(), SilhouetteMeshFace(3));
+		std::vector<SilhouetteMeshFace> faces(triangles.size(), SilhouetteMeshFace());
 		for (size_t t = 0; t < triangles.size(); t++)
 		{
 			for (int k = 0; k < 3; k++)
