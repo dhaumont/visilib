@@ -24,6 +24,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <system_error>
+#include <thread>
 #include <vector>
 #include "geometry_aabbox.h"
 #include "geometry_convex_hull.h"
@@ -50,10 +52,15 @@ namespace visilib
         };
 
         static constexpr size_t cDefaultLeafSize = 64;   /**< @brief The largest number of faces of a leaf, by default*/
+        static constexpr size_t cParallelFaceCount = size_t(1) << 17;   /**< @brief The number of faces from which two halves are built at once, by default*/
 
         /** @brief Build the hierarchy over the faces of the occluders, someOccluders[g] the faces of the occluder g, with at
-        most aLeafSize faces per leaf (at least 1)*/
-        void build(const std::vector<const std::vector<SilhouetteMeshFace>*>& someOccluders, size_t aLeafSize = cDefaultLeafSize)
+        most aLeafSize faces per leaf (at least 1)
+
+        The two halves of aParallelCount faces or more are built at once, by up to 8 threads that end with the build: the
+        hierarchy is the same.*/
+        void build(const std::vector<const std::vector<SilhouetteMeshFace>*>& someOccluders, size_t aLeafSize = cDefaultLeafSize,
+                   size_t aParallelCount = cParallelFaceCount)
         {
             mLeafSize = std::max<size_t>(1, aLeafSize);
             mFaces.clear();
@@ -88,8 +95,8 @@ namespace visilib
             {
                 order[i] = uint32_t(i);
             }
-            mNodes.reserve(2 * mFaces.size());
-            buildNode(order, boxes, 0, order.size());
+            mNodes.assign(countNodes(order.size()), Node());
+            buildNode(order, boxes, 0, order.size(), 0, aParallelCount, 3);
             // the faces in the order of the leaves, and their boxes
             std::vector<Face> faces(order.size());
             mBoxes.resize(order.size());
@@ -241,10 +248,20 @@ namespace visilib
         };
 
 
-        uint32_t buildNode(std::vector<uint32_t>& order, const std::vector<Box>& boxes, size_t begin, size_t end)
+        /** @brief The number of nodes of the hierarchy of aCount faces*/
+        size_t countNodes(size_t aCount) const
         {
-            const uint32_t index = uint32_t(mNodes.size());
-            mNodes.push_back(Node());
+            return aCount <= mLeafSize ? 1 : 1 + countNodes(aCount / 2) + countNodes(aCount - aCount / 2);
+        }
+
+        /** @brief Build the node index over the faces [begin, end) of order, and its subtree in the nodes that follow
+
+        The halves of aParallelCount faces or more are built by two threads, down to aParallelDepth levels: they write other
+        nodes and another part of order.
+        @return one past the last node of the subtree*/
+        uint32_t buildNode(std::vector<uint32_t>& order, const std::vector<Box>& boxes, size_t begin, size_t end, uint32_t index,
+                           size_t aParallelCount, int aParallelDepth)
+        {
             Box box, centers;
             for (size_t i = begin; i < end; i++)
             {
@@ -257,7 +274,7 @@ namespace visilib
             {
                 mNodes[index].first = uint32_t(begin);
                 mNodes[index].count = uint32_t(end - begin);
-                return index;
+                return index + 1;
             }
             int axis = 0;
             for (int c = 1; c < 3; c++)
@@ -272,11 +289,29 @@ namespace visilib
             {
                 return boxes[a].bounds.getMin()[axis] + boxes[a].bounds.getMax()[axis] < boxes[b].bounds.getMin()[axis] + boxes[b].bounds.getMax()[axis];
             });
-            const uint32_t left = buildNode(order, boxes, begin, middle);
-            const uint32_t right = buildNode(order, boxes, middle, end);
+            const uint32_t left = index + 1;
             mNodes[index].first = left;
+            std::thread thread;
+            if (aParallelDepth > 0 && end - begin >= aParallelCount)
+            {
+                try
+                {
+                    thread = std::thread([&, left]() { buildNode(order, boxes, begin, middle, left, aParallelCount, aParallelDepth - 1); });
+                }
+                catch (const std::system_error&)
+                {
+                    // no thread to be had: one half after the other
+                }
+            }
+            const uint32_t right = thread.joinable() ? uint32_t(left + countNodes(middle - begin))
+                                                     : buildNode(order, boxes, begin, middle, left, aParallelCount, aParallelDepth - 1);
             mNodes[index].right = right;
-            return index;
+            const uint32_t last = buildNode(order, boxes, middle, end, right, aParallelCount, aParallelDepth - 1);
+            if (thread.joinable())
+            {
+                thread.join();
+            }
+            return last;
         }
 
         template <class Test, class Visitor>

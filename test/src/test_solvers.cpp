@@ -1480,6 +1480,46 @@ bool MathFaceBvhTest(std::string& errorMessage)
             errorMessage = "face hierarchy: it must hold every face";
             return false;
         }
+        // built by several threads, it is the same: the leaves, and the faces a box meets in the order they are visited
+        std::vector<const std::vector<SilhouetteMeshFace>*> occluderFaces;
+        for (size_t g = 0; g < set->getOccluderCount(); g++)
+        {
+            occluderFaces.push_back(set->getOccluderConnectedFaces(g));
+        }
+        for (size_t leafSize : { size_t(1), size_t(7), GeometryFaceBvh::cDefaultLeafSize })
+        {
+            std::vector<uint32_t> visits[2];
+            for (int parallel = 0; parallel < 2; parallel++)
+            {
+                GeometryFaceBvh built;
+                built.build(occluderFaces, leafSize, parallel == 1 ? 2 : std::numeric_limits<size_t>::max());
+                built.forEachLeaf([&](const GeometryFaceBvh::Face* someFaces, size_t aCount)
+                {
+                    visits[parallel].push_back(uint32_t(aCount));
+                    for (size_t i = 0; i < aCount; i++)
+                    {
+                        visits[parallel].insert(visits[parallel].end(), { someFaces[i].geometryId, someFaces[i].face });
+                    }
+                });
+                const MathVector3f low = convert<MathVector3f>(box.getMin()), middle = convert<MathVector3f>((box.getMin() + box.getMax()) * 0.5);
+                size_t met = 0;
+                built.collect(low, middle, [&](const GeometryFaceBvh::Face& aFace)
+                {
+                    met++;
+                    visits[parallel].insert(visits[parallel].end(), { aFace.geometryId, aFace.face });
+                });
+                if (met == 0 || visits[parallel].size() != built.getLeafCount() + 2 * (faceCount + met))
+                {
+                    errorMessage = "face hierarchy: a face is missing from its leaves";
+                    return false;
+                }
+            }
+            if (visits[0] != visits[1])
+            {
+                errorMessage = "face hierarchy: not the same when built by several threads";
+                return false;
+            }
+        }
         const MathVector3d& lower = box.getMin();
         const MathVector3d& upper = box.getMax();
         std::mt19937 random(7);

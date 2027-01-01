@@ -37,6 +37,7 @@ bake of their split trees, its file, and the resume of an interrupted bake. */
 #include <iostream>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include "../demo/demo_helper.h"
@@ -249,6 +250,7 @@ namespace
 
     bool checkGroupings(std::string& errorMessage)
     {
+        static_assert(std::is_nothrow_move_constructible<DemoReceiverPatch>::value, "a vector of patches that grows must move them, not copy them");
         /* The noise of the noisy scenes is the one of their file (see DemoAssetGenerator): the same on every run. */
         for (const std::string scene : { "simple_cube", "noisy_cube", "cubes_and_grid", "noisy_sphere" })
         {

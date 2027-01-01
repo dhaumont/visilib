@@ -22,6 +22,7 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #include "math_arithmetic.h"
 #include <iostream>
+#include <type_traits>
 
 namespace visilib
 {
@@ -45,12 +46,14 @@ namespace visilib
     {
     public:
         MathVector3_() : x(0), y(0), z(0) {}
-        MathVector3_(const MathVector3_& aV) : x(aV.x), y(aV.y), z(aV.z) {}
+        /* noexcept: a std::vector that grows then moves the objects that hold vectors, rather than copy them. Written, not
+        defaulted: the copies of the compiler (two words at once) make the queries slower.*/
+        MathVector3_(const MathVector3_& aV) noexcept(std::is_nothrow_copy_constructible<S>::value) : x(aV.x), y(aV.y), z(aV.z) {}
         MathVector3_(const MathVector3_& aV1, const MathVector3_& aV2) : x(aV1.x - aV2.x), y(aV1.y - aV2.y), z(aV1.z - aV2.z) {}
         MathVector3_(S aX, S aY, S aZ) : x(aX), y(aY), z(aZ) {}
         MathVector3_(const S* a) : x(a[0]), y(a[1]), z(a[2]) {}
 
-        MathVector3_& operator =  (const MathVector3_& v) { x = v.x;  y = v.y;  z = v.z;  return *this; }
+        MathVector3_& operator =  (const MathVector3_& v) noexcept(std::is_nothrow_copy_assignable<S>::value) { x = v.x;  y = v.y;  z = v.z;  return *this; }
         MathVector3_& operator += (const MathVector3_& v) { x += v.x; y += v.y; z += v.z; return *this; }
         MathVector3_& operator -= (const MathVector3_& v) { x -= v.x; y -= v.y; z -= v.z; return *this; }
         MathVector3_& operator *= (const MathVector3_& v) { x *= v.x; y *= v.y; z *= v.z; return *this; }

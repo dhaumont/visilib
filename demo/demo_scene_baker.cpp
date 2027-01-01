@@ -23,7 +23,6 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <map>
 #include <tuple>
 
 #include "demo_helper.h"
@@ -272,22 +271,27 @@ namespace visilibDemo
         {
             // the vertices of the mesh, by their index in it: the faces sharing one are connected
             std::vector<float> vertices;
-            std::map<int, int> ids;   // mesh index -> new id
+            int last = -1;
+            for (size_t t = first[mesh]; t < first[mesh + 1]; t++)
+                for (int k = 0; k < 3; k++)
+                    last = std::max(last, someTriangles[t].indices[k]);
+            std::vector<int> ids(size_t(last + 1), -1);   // mesh index -> new id
             std::vector<int> indices;
+            indices.reserve(3 * (first[mesh + 1] - first[mesh]));
             for (size_t t = first[mesh]; t < first[mesh + 1]; t++)
             {
                 const DemoSceneTriangle& triangle = someTriangles[t];
                 for (int k = 0; k < 3; k++)
                 {
-                    auto found = ids.find(triangle.indices[k]);
-                    if (found == ids.end())
+                    int& id = ids[size_t(triangle.indices[k])];
+                    if (id < 0)
                     {
-                        found = ids.emplace(triangle.indices[k], int(vertices.size() / 3)).first;
+                        id = int(vertices.size() / 3);
                         vertices.push_back(float(triangle.vertices[k].x));
                         vertices.push_back(float(triangle.vertices[k].y));
                         vertices.push_back(float(triangle.vertices[k].z));
                     }
-                    indices.push_back(found->second);
+                    indices.push_back(id);
                 }
             }
             if (!indices.empty())

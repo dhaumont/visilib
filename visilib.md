@@ -262,7 +262,7 @@ needed. The wrappers `areVisible` and `computeShadowDiscontinuities` run on a lo
 - **The prepared scene** (`GeometryOccluderSet::prepare`, built once and then only read, so queries of several
   threads share one set): the connected faces of every occluder (eager), the extent, a face BVH
   (`geometry_face_bvh.h`, `GeometryFaceBvh`: median split, float boxes, each box with the largest edge half-length of
-  its faces) and, with `EMBREE`, one Embree 4 scene of all the faces (`geometry_face_embree.h`, one geometry per
+  its faces; from 131072 faces its halves are built by up to 8 threads, the same tree) and, with `EMBREE`, one Embree 4 scene of all the faces (`geometry_face_embree.h`, one geometry per
   occluder, a filter that rejects every hit to collect them all). The integer predicates snap the set per query
   (`setGrid`): with a valid grid the BVH is not used (its boxes are of the unsnapped faces), and such queries must not
   share a set.
