@@ -21,9 +21,11 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 /* The scene rendering mode of the demo (see complete_scene.md): the grouping of the scene triangles into receivers, the
 bake of their split trees, its file, and the resume of an interrupted bake. */
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <cmath>
 #include <cstdlib>
@@ -164,6 +166,84 @@ namespace
         return true;
     }
 
+    /* Whether the edges of a mesh are met once each way, and its volume positive, the plain way: the reference of
+    DemoSceneTriangles::isClosedOutward. */
+    bool isClosedOutwardReference(const HelperTriangleMesh& aMesh)
+    {
+        const std::vector<int>& indices = aMesh.getIndices();
+        const std::vector<MathVector3f>& vertices = aMesh.getVertices();
+        std::map<std::pair<int, int>, int> edges;
+        double volume = 0.0;
+        for (size_t f = 0; 3 * f + 2 < indices.size(); f++)
+        {
+            MathVector3d p[3];
+            for (size_t k = 0; k < 3; k++)
+            {
+                const MathVector3f& v = vertices[size_t(indices[3 * f + k])];
+                p[k] = MathVector3d(v.x, v.y, v.z);
+                edges[std::make_pair(indices[3 * f + k], indices[3 * f + (k + 1) % 3])]++;
+            }
+            volume += p[0].dot(MathVector3d::cross(p[1], p[2]));
+        }
+        for (const auto& edge : edges)
+        {
+            const auto reverse = edges.find(std::make_pair(edge.first.second, edge.first.first));
+            if (edge.second != 1 || reverse == edges.end() || reverse->second != 1)
+                return false;
+        }
+        return !edges.empty() && volume > 0.0;
+    }
+
+    /* The closed meshes told from the others, by the edges alone: a box, and the box with a defect. A bipyramid of many
+    sides too, whose two apexes have all the edges: its patches are its triangles, found without a search of them all. */
+    bool checkClosedMeshes(std::string& errorMessage)
+    {
+        const std::vector<float> corners = { 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1 };
+        const std::vector<int> box = { 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7 };
+        std::vector<std::vector<int>> cases(7, box);
+        cases[1].resize(33);                                      // a hole
+        std::swap(cases[2][0], cases[2][1]);                      // a triangle turned over
+        cases[3].insert(cases[3].end(), { 0, 2, 1 });             // a triangle twice
+        for (size_t f = 0; f < 12; f++)
+            std::swap(cases[4][3 * f], cases[4][3 * f + 1]);      // wound inward
+        cases[5].insert(cases[5].end(), { 0, 0, 6 });             // a degenerate triangle, its edge 0 6 met once each way
+        cases[6].insert(cases[6].end(), { 0, 0, 1 });             // the same on an edge of the box
+        const bool expected[7] = { true, false, false, false, false, true, false };
+        for (size_t i = 0; i < cases.size(); i++)
+        {
+            HelperTriangleMeshContainer container;
+            container.add(new HelperTriangleMesh(corners, cases[i]));
+            DemoSceneTriangles triangles;
+            triangles.build(container);
+            SCENE_CHECK(isClosedOutwardReference(*container.getMeshArray()[0]) == expected[i]);
+            SCENE_CHECK(triangles.isClosedOutward(0) == expected[i]);
+        }
+
+        const int sides = 50000;
+        std::vector<float> vertices = { 0, 0, -1, 0, 0, 1 };
+        std::vector<int> indices;
+        for (int i = 0; i < sides; i++)
+        {
+            const double angle = 2.0 * 3.14159265358979323846 * i / sides;
+            vertices.insert(vertices.end(), { float(100.0 * std::cos(angle)), float(100.0 * std::sin(angle)), 0.0f });
+            const int a = 2 + i, b = 2 + (i + 1) % sides;
+            indices.insert(indices.end(), { 1, a, b, 0, b, a });
+        }
+        HelperTriangleMeshContainer container;
+        container.add(new HelperTriangleMesh(vertices, indices));
+        DemoSceneTriangles triangles;
+        triangles.build(container);
+        SCENE_CHECK(triangles.isClosedOutward(0));
+        std::vector<DemoReceiverPatch> patches;
+        DemoPlanarPatchGrouping().build(triangles, patches);
+        std::vector<int> taken(triangles.size(), 0);
+        for (const DemoReceiverPatch& patch : patches)
+            for (size_t t : patch.triangles)
+                taken[t]++;
+        SCENE_CHECK(std::count(taken.begin(), taken.end(), 1) == std::ptrdiff_t(taken.size()));
+        return true;
+    }
+
     bool checkGroupings(std::string& errorMessage)
     {
         /* The noise of the noisy scenes is the one of their file (see DemoAssetGenerator): the same on every run. */
@@ -179,6 +259,15 @@ namespace
             }
             DemoSceneTriangles triangles;
             triangles.build(*container);
+            for (size_t mesh = 0; mesh < container->getMeshArray().size(); mesh++)
+            {
+                if (triangles.isClosedOutward(mesh) != isClosedOutwardReference(*container->getMeshArray()[mesh]))
+                {
+                    errorMessage = scene + ": a closed mesh taken for an open one, or the reverse";
+                    delete container;
+                    return false;
+                }
+            }
             size_t counts[2] = { 0, 0 };
             for (int type = 0; type < 2; type++)
             {
@@ -1382,6 +1471,6 @@ namespace
 
 bool SceneBakeTest(std::string& errorMessage)
 {
-    return checkOccluderPreview(errorMessage) && checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage) && checkBakeSegment(errorMessage)
+    return checkOccluderPreview(errorMessage) && checkClosedMeshes(errorMessage) && checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage) && checkBakeSegment(errorMessage)
         && checkBakeCosts(errorMessage) && checkReceiverPolygons(errorMessage) && checkCheckerboard(errorMessage) && checkSetup(errorMessage);
 }

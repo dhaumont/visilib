@@ -23,8 +23,8 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <map>
 #include <utility>
+#include <vector>
 
 using namespace visilib;
 
@@ -44,17 +44,110 @@ namespace visilibDemo
             return (a.u - o.u) * (b.v - o.v) - (a.v - o.v) * (b.u - o.u);
         }
 
+        /* The edges of the triangles of a mesh, with the corners they start from: corner k of triangle f, 3 f + k, starts
+        the edge to corner k + 1. In one array, by the lowest vertex of the edge, then by the other one, then by corner:
+        a few millions of edges cost a sort of some entries per vertex, and no allocation each. */
+        class EdgeTable
+        {
+        public:
+            struct Entry
+            {
+                int vertex;        /* the highest vertex of the edge */
+                uint32_t corner;
+
+                bool operator<(const Entry& anOther) const
+                {
+                    return vertex < anOther.vertex || (vertex == anOther.vertex && corner < anOther.corner);
+                }
+            };
+
+            EdgeTable(const DemoSceneTriangle* someTriangles, size_t aCount)
+            {
+                int last = -1;
+                for (size_t f = 0; f < aCount; f++)
+                    for (int k = 0; k < 3; k++)
+                        last = std::max(last, someTriangles[f].indices[k]);
+                mFirst.assign(size_t(last + 1) + 1, 0);
+                for (size_t f = 0; f < aCount; f++)
+                    for (int k = 0; k < 3; k++)
+                        mFirst[size_t(getLowest(someTriangles[f], k)) + 1]++;
+                for (size_t v = 1; v < mFirst.size(); v++)
+                    mFirst[v] += mFirst[v - 1];
+                mEntries.resize(3 * aCount);
+                std::vector<uint32_t> next(mFirst.begin(), mFirst.end() - 1);
+                for (size_t f = 0; f < aCount; f++)
+                    for (int k = 0; k < 3; k++)
+                    {
+                        const DemoSceneTriangle& triangle = someTriangles[f];
+                        mEntries[next[size_t(getLowest(triangle, k))]++] = { std::max(triangle.indices[k], triangle.indices[(k + 1) % 3]), uint32_t(3 * f + size_t(k)) };
+                    }
+                for (size_t v = 0; v + 1 < mFirst.size(); v++)
+                    std::sort(mEntries.begin() + mFirst[v], mEntries.begin() + mFirst[v + 1]);
+            }
+
+            /* The corners that start the edge of a and b, either way: [first, second). */
+            std::pair<const Entry*, const Entry*> find(int a, int b) const
+            {
+                const size_t lowest = size_t(std::min(a, b));
+                const int highest = std::max(a, b);
+                const Entry* const end = mEntries.data() + mFirst[lowest + 1];
+                const Entry* const begin = std::lower_bound(mEntries.data() + mFirst[lowest], end, Entry{ highest, 0 });
+                const Entry* last = begin;
+                while (last != end && last->vertex == highest)
+                    last++;
+                return { begin, last };
+            }
+
+            /* Whether each directed edge is met once, and its reverse once: closed and consistently wound. someTriangles
+            are those of the constructor. */
+            bool isClosed(const DemoSceneTriangle* someTriangles) const
+            {
+                for (size_t v = 0; v + 1 < mFirst.size(); v++)
+                {
+                    for (size_t i = mFirst[v]; i < mFirst[v + 1];)
+                    {
+                        // an edge from a vertex to itself is its own reverse
+                        const size_t count = mEntries[i].vertex == int(v) ? 1 : 2;
+                        size_t end = i + 1;
+                        while (end < mFirst[v + 1] && mEntries[end].vertex == mEntries[i].vertex)
+                            end++;
+                        if (end - i != count || (count == 2 && getStart(someTriangles, mEntries[i]) == getStart(someTriangles, mEntries[i + 1])))
+                            return false;
+                        i = end;
+                    }
+                }
+                return !mEntries.empty();
+            }
+
+        private:
+            static int getLowest(const DemoSceneTriangle& aTriangle, int k)
+            {
+                return std::min(aTriangle.indices[k], aTriangle.indices[(k + 1) % 3]);
+            }
+
+            static int getStart(const DemoSceneTriangle* someTriangles, const Entry& anEntry)
+            {
+                return someTriangles[anEntry.corner / 3].indices[anEntry.corner % 3];
+            }
+
+            std::vector<uint32_t> mFirst;    /* the first entry of each lowest vertex, and one past the last */
+            std::vector<Entry> mEntries;
+        };
+
         /* The convex hull of the points, counterclockwise (Andrew's monotone chain), without the vertices whose turn
-        is below aCollinear (collinear ones). */
-        std::vector<PlanePoint> getConvexHull(std::vector<PlanePoint> somePoints, double aCollinear)
+        is below aCollinear (collinear ones). The points are sorted; the hull is written to hull, whose memory is reused. */
+        void getConvexHull(std::vector<PlanePoint>& somePoints, double aCollinear, std::vector<PlanePoint>& hull)
         {
             std::sort(somePoints.begin(), somePoints.end(), [](const PlanePoint& a, const PlanePoint& b)
             {
                 return a.u < b.u || (a.u == b.u && a.v < b.v);
             });
             if (somePoints.size() < 3)
-                return somePoints;
-            std::vector<PlanePoint> hull(2 * somePoints.size());
+            {
+                hull = somePoints;
+                return;
+            }
+            hull.resize(2 * somePoints.size());
             size_t k = 0;
             for (size_t i = 0; i < somePoints.size(); i++)
             {
@@ -69,7 +162,6 @@ namespace visilibDemo
                 hull[k++] = somePoints[i - 1];
             }
             hull.resize(k - 1);
-            return hull;
         }
 
         double getArea(const std::vector<PlanePoint>& aPolygon)
@@ -129,8 +221,10 @@ namespace visilibDemo
             points.push_back(point);
             extent = std::max(extent, std::max(std::fabs(point.u), std::fabs(point.v)));
         }
+        std::vector<PlanePoint> planeHull;
+        getConvexHull(points, 1e-12 * extent * extent, planeHull);
         std::vector<MathVector3d> hull;
-        for (const PlanePoint& p : getConvexHull(points, 1e-12 * extent * extent))
+        for (const PlanePoint& p : planeHull)
             hull.push_back(p.vertex);
         return hull;
     }
@@ -225,13 +319,15 @@ namespace visilibDemo
         mFirst.clear();
         mClosedOutward.clear();
         const std::vector<HelperTriangleMesh*>& meshes = aContainer.getMeshArray();
+        size_t count = 0;
+        for (const HelperTriangleMesh* mesh : meshes)
+            count += mesh->getIndices().size() / 3;
+        mTriangles.reserve(count);
         for (size_t id = 0; id < meshes.size(); id++)
         {
             mFirst.push_back(mTriangles.size());
             const std::vector<MathVector3f>& vertices = meshes[id]->getVertices();
             const std::vector<int>& indices = meshes[id]->getIndices();
-            // the directed edges: closed and consistently wound when each one is met once, its reverse once
-            std::map<std::pair<int, int>, int> edges;
             double volume = 0.0;
             for (size_t f = 0; 3 * f + 2 < indices.size(); f++)
             {
@@ -242,22 +338,17 @@ namespace visilibDemo
                 {
                     triangle.indices[k] = indices[3 * f + k];
                     { const MathVector3f& p = vertices[size_t(triangle.indices[k])]; triangle.vertices[k] = MathVector3d(p.x, p.y, p.z); }
-                    edges[std::make_pair(indices[3 * f + k], indices[3 * f + (k + 1) % 3])]++;
                 }
                 volume += triangle.vertices[0].dot(MathVector3d::cross(triangle.vertices[1], triangle.vertices[2]));
                 mTriangles.push_back(triangle);
             }
-            bool closed = !edges.empty();
-            for (const auto& edge : edges)
+            bool closedOutward = false;
+            if (volume > 0.0)
             {
-                const auto reverse = edges.find(std::make_pair(edge.first.second, edge.first.first));
-                if (edge.second != 1 || reverse == edges.end() || reverse->second != 1)
-                {
-                    closed = false;
-                    break;
-                }
+                const DemoSceneTriangle* const first = mTriangles.data() + mFirst.back();
+                closedOutward = EdgeTable(first, mTriangles.size() - mFirst.back()).isClosed(first);
             }
-            mClosedOutward.push_back(closed && volume > 0.0 ? 1 : 0);
+            mClosedOutward.push_back(closedOutward ? 1 : 0);
         }
         mFirst.push_back(mTriangles.size());
     }
@@ -311,23 +402,21 @@ namespace visilibDemo
     void DemoPlanarPatchGrouping::build(const DemoSceneTriangles& someTriangles, std::vector<DemoReceiverPatch>& somePatches) const
     {
         const std::vector<size_t>& first = someTriangles.getFirst();
+        // of a patch, kept from one to the next for their memory
+        std::vector<PlanePoint> points, hull, grown;
+        std::vector<size_t> members, front;
         for (size_t mesh = 0; mesh + 1 < first.size(); mesh++)
         {
             const size_t begin = first[mesh], end = first[mesh + 1];
             if (begin == end)
                 continue;
             // the size of the mesh, for the tolerances; the triangles sharing each edge
+            const EdgeTable edges(&someTriangles[begin], end - begin);
             GeometryAABBd box(someTriangles[begin].vertices[0]);
-            std::map<std::pair<int, int>, std::vector<size_t>> edges;
             for (size_t t = begin; t < end; t++)
             {
                 for (int k = 0; k < 3; k++)
-                {
-                    const MathVector3d& p = someTriangles[t].vertices[k];
-                    box.grow(p);
-                    const int a = someTriangles[t].indices[k], b = someTriangles[t].indices[(k + 1) % 3];
-                    edges[std::make_pair(std::min(a, b), std::max(a, b))].push_back(t);
-                }
+                    box.grow(someTriangles[t].vertices[k]);
             }
             const double scale = std::max(1e-30, box.getDiagonal());
             const bool oneSided = someTriangles.isClosedOutward(mesh);
@@ -359,19 +448,21 @@ namespace visilibDemo
                     return point;
                 };
                 const double collinear = 1e-9 * scale * scale;
-                std::vector<PlanePoint> hull = getConvexHull({ project(seedTriangle.vertices[0]), project(seedTriangle.vertices[1]), project(seedTriangle.vertices[2]) }, collinear);
+                points.assign({ project(seedTriangle.vertices[0]), project(seedTriangle.vertices[1]), project(seedTriangle.vertices[2]) });
+                getConvexHull(points, collinear, hull);
                 double area = seedArea;
-                std::vector<size_t> members = { seed };
-                std::vector<size_t> front = { seed };
+                members.assign(1, seed);
+                front.assign(1, seed);
                 while (!front.empty())
                 {
                     const size_t current = front.back();
                     front.pop_back();
                     for (int k = 0; k < 3; k++)
                     {
-                        const int a = someTriangles[current].indices[k], b = someTriangles[current].indices[(k + 1) % 3];
-                        for (size_t next : edges[std::make_pair(std::min(a, b), std::max(a, b))])
+                        const auto shared = edges.find(someTriangles[current].indices[k], someTriangles[current].indices[(k + 1) % 3]);
+                        for (const EdgeTable::Entry* entry = shared.first; entry != shared.second; entry++)
                         {
+                            const size_t next = begin + entry->corner / 3;
                             if (taken[next - begin])
                                 continue;
                             const DemoSceneTriangle& candidate = someTriangles[next];
@@ -385,16 +476,16 @@ namespace visilibDemo
                             if (!coplanar)
                                 continue;
                             // convex: the hull of the union has the area of the triangles
-                            std::vector<PlanePoint> points = hull;
+                            points = hull;
                             for (int j = 0; j < 3; j++)
                                 points.push_back(project(candidate.vertices[j]));
-                            std::vector<PlanePoint> grown = getConvexHull(points, collinear);
+                            getConvexHull(points, collinear, grown);
                             if (std::fabs(getArea(grown) - (area + candidateArea)) > cTolerance * (area + candidateArea))
                                 continue;
                             // the split scene: no receiver longer than the split
                             if (hasLongEdge(grown, mMaximumEdge))
                                 continue;
-                            hull = grown;
+                            hull.swap(grown);
                             area += candidateArea;
                             taken[next - begin] = 1;
                             members.push_back(next);
@@ -403,6 +494,7 @@ namespace visilibDemo
                     }
                 }
                 std::vector<MathVector3d> polygon;
+                polygon.reserve(hull.size());
                 for (const PlanePoint& p : hull)
                     polygon.push_back(p.vertex);
                 DemoReceiverPatch patch;
@@ -411,7 +503,7 @@ namespace visilibDemo
                 std::sort(members.begin(), members.end());
                 patch.triangles = members;
                 patch.oneSided = oneSided;
-                somePatches.push_back(patch);
+                somePatches.push_back(std::move(patch));
             }
         }
     }
