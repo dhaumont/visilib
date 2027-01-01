@@ -87,6 +87,72 @@ namespace visilib
     private:
         static constexpr size_t cNoVertex = static_cast<size_t>(-1); /**< @brief No vertex (see split)*/
 
+        /** @brief The vertices of the cell to split, each with its side of the hyperplane, in the order the edges give them.
+
+        Every split fills one, and most splits cut nothing: two allocations, whatever the number of vertices. A vertex is
+        found by a table of the positions, at least half empty: the slot is the low bits of its index (the indices of a cell
+        are close to each other), or the next free one.*/
+        class ClassifiedVertices
+        {
+        public:
+            struct Vertex
+            {
+                size_t mIndex;  /**< @brief The index of the vertex in the polyhedron*/
+                int mSide;      /**< @brief -1 on the negative side of the hyperplane, 1 on the positive one, 0 on it*/
+                S mValue;       /**< @brief The product with the hyperplane, for the interpolation*/
+            };
+
+            /** @brief aMaximumCount: the number of vertices it can hold*/
+            explicit ClassifiedVertices(size_t aMaximumCount)
+            {
+                size_t size = 16;
+                while (size < 2 * aMaximumCount)
+                {
+                    size *= 2;
+                }
+                mSlots.assign(size, cFree);
+                mVertices.reserve(aMaximumCount);
+            }
+
+            /** @brief Add the vertex anIndex, its side still to be set; null when it is there already.*/
+            Vertex* add(size_t anIndex)
+            {
+                const size_t slot = findSlot(anIndex);
+                if (mSlots[slot] != cFree)
+                {
+                    return nullptr;
+                }
+                V_ASSERT(2 * mVertices.size() < mSlots.size());
+                mSlots[slot] = uint32_t(mVertices.size());
+                mVertices.push_back(Vertex{ anIndex, 0, S(0) });
+                return &mVertices.back();
+            }
+
+            /** @brief The vertex anIndex, that was added.*/
+            const Vertex& get(size_t anIndex) const
+            {
+                const size_t slot = findSlot(anIndex);
+                V_ASSERT(mSlots[slot] != cFree);
+                return mVertices[mSlots[slot]];
+            }
+
+        private:
+            static constexpr uint32_t cFree = static_cast<uint32_t>(-1); /**< @brief A slot without a vertex*/
+
+            size_t findSlot(size_t anIndex) const
+            {
+                size_t slot = anIndex & (mSlots.size() - 1);
+                while (mSlots[slot] != cFree && mVertices[mSlots[slot]].mIndex != anIndex)
+                {
+                    slot = (slot + 1) & (mSlots.size() - 1);
+                }
+                return slot;
+            }
+
+            std::vector<Vertex> mVertices;
+            std::vector<uint32_t> mSlots;  /**< @brief The position in mVertices, by slot; a power of two of them*/
+        };
+
         static size_t countBits(uint64_t aWord)
         {
             return std::bitset<64>(aWord).count();
@@ -377,13 +443,10 @@ namespace visilib
         bool hasPointOnTheRight = false;
 
         std::vector<size_t> myWait;
-        std::unordered_set<size_t> myVertices;
-        std::vector<size_t> myQueryList;
-
-        std::unordered_map<size_t, int> myStatus;
-        std::unordered_map<size_t, S>	myArrayOfPlanePosition;
 
         V_ASSERT(aPolytope->getEdgeCount() > 0);
+        // every vertex of the cell is the end of an edge, and counted by the cell
+        ClassifiedVertices myVertices(aPolytope->getVertices().size());
 
         size_t edge[2];
 
@@ -401,10 +464,9 @@ namespace visilib
             {
                 size_t a = edge[i];
 
-                if (myVertices.find(a) == myVertices.end())
+                typename ClassifiedVertices::Vertex* myVertex = myVertices.add(a);
+                if (myVertex != nullptr)
                 {
-                    myVertices.insert(a);
-
                     /* A vertex the splitting hyperplane is already a facet of lies on it by construction: the answer is
                     read from its facet description, and the rounded value of the product, which may stand a little
                     off zero, is never used for it. Only the other vertices are classified numerically. */
@@ -451,24 +513,22 @@ namespace visilib
                         }
                     }
 
-                    myArrayOfPlanePosition.insert(std::pair<size_t, S>(a, result));
+                    myVertex->mValue = result;
 
                     if (position == ON_NEGATIVE_SIDE)
                     {
-                        myStatus.insert(std::pair<size_t, int>(a, -1));
+                        myVertex->mSide = -1;
                         hasPointOnTheLeft = true;
                     }
                     else if (position == ON_POSITIVE_SIDE)
                     {
-                        myStatus.insert(std::pair<size_t, int>(a, 1));
+                        myVertex->mSide = 1;
                         hasPointOnTheRight = true;
                     }
                     else
                     {
                         V_ASSERT(position == ON_BOUNDARY);
-                        myStatus.insert(std::pair<size_t, int>(a, 0));
                         myWait.push_back(a);
-                        myQueryList.push_back(a);
                     }
                 }
             }
@@ -525,6 +585,7 @@ namespace visilib
             }
         }
 
+        std::vector<size_t> myQueryList = myWait; // the vertices of the cut: those on the hyperplane, then the new ones
         std::unordered_map<size_t, std::pair<size_t, S>> mySymbolicValues; // the first term of the perturbed hyperplane at the ends of the edges cut
 
         // We iterate though all the edges to determine the operation required for each edge
@@ -533,10 +594,12 @@ namespace visilib
             size_t myI1 = iter->first;
             size_t myI2 = iter->second;
 
-            int sum = myStatus[myI1] + myStatus[myI2];
+            const typename ClassifiedVertices::Vertex* myEnd1 = &myVertices.get(myI1);
+            const typename ClassifiedVertices::Vertex* myEnd2 = &myVertices.get(myI2);
+            int sum = myEnd1->mSide + myEnd2->mSide;
 
-            //  myStatus[myI1]   |   + + 0      | + 0 - |  0  -  -    |  position of vertex 0
-            //  myStatus[myI2]   |   + 0 +      | - 0 + |  -  0  -    |  position of vertex 1
+            //  myEnd1->mSide   |   + + 0      | + 0 - |  0  -  -    |  position of vertex 0
+            //  myEnd2->mSide   |   + 0 +      | - 0 + |  -  0  -    |  position of vertex 1
             //                  |   =======    |=======|==========   |
             // sum              |   2 1 1      | 0 0 0 | -1 -1 -2    |  the sum
             // operation	    | add to right | split | add to left |  the operation to perform
@@ -551,15 +614,14 @@ namespace visilib
             }
             else // split edge
             {
-                if (myStatus[myI1] != 0)
+                if (myEnd1->mSide != 0)
                 {
                     // the edge crosses the hyperplane: a new vertex is created at the intersection the edge and the hyperplane
 
-                    if (myStatus[myI1] > 0)
+                    if (myEnd1->mSide > 0)
                     {
-                        size_t temp = myI1;
-                        myI1 = myI2;
-                        myI2 = temp;
+                        std::swap(myI1, myI2);
+                        std::swap(myEnd1, myEnd2);
                     }
 
                    const std::vector<size_t>& facetsI1 = aPolyhedron->getFacetsDescription(myI1);
@@ -604,7 +666,7 @@ namespace visilib
                     }
                     else
                     {
-                        P  myIntersection = MathGeometry::interpolate(myArrayOfPlanePosition[myI1], myArrayOfPlanePosition[myI2], aPolyhedron->get(myI1), aPolyhedron->get(myI2), tolerance);
+                        P  myIntersection = MathGeometry::interpolate(myEnd1->mValue, myEnd2->mValue, aPolyhedron->get(myI1), aPolyhedron->get(myI2), tolerance);
                         myIntersection = normalization.normalizePoint(myIntersection);
 
                         vertexIndex = aPolyhedron->add(myIntersection, MathPredicates::getQuadricRelativePosition(myIntersection, tolerance), normalization.isUnitNorm(), tolerance);
