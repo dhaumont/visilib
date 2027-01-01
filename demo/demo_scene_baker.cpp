@@ -621,6 +621,68 @@ namespace visilibDemo
         return true;
     }
 
+    std::vector<DemoSceneBaker::Side> DemoSceneBaker::getSidesToBake(const DemoBakedScene& aScene, const Job& aJob, size_t& anInsideCount)
+    {
+        /* The receivers are sorted, not their sides, and each with what it is compared by: millions of them are sorted in
+        memory order. */
+        struct Receiver
+        {
+            double depth, area;
+            uint32_t patch;
+            uint32_t group;          /* 0: in the frustum, 1: the ground out of it, 2: the others */
+            size_t first, count;     /* its sides in sides */
+
+            bool operator<(const Receiver& anOther) const
+            {
+                if (group != anOther.group)
+                    return group < anOther.group;
+                if (depth != anOther.depth)
+                    return depth < anOther.depth;
+                if (area != anOther.area)
+                    return area > anOther.area;
+                return patch < anOther.patch;
+            }
+        };
+        const std::vector<DemoReceiverPatch>& patches = aScene.getPatches();
+        std::vector<Side> sides;
+        std::vector<Receiver> receivers;
+        receivers.reserve(patches.size());
+        anInsideCount = 0;
+        for (size_t p = 0; p < patches.size(); p++)
+        {
+            const size_t first = sides.size();
+            for (size_t side = 0; side < (aJob.frontOnly ? size_t(1) : DemoBakedScene::SIDE_COUNT); side++)
+            {
+                for (size_t light = 0; light < aScene.getLightCount(p); light++)
+                {
+                    const DemoBakeStatus status = aScene.getEntryStatus(light, p, side);
+                    if (status == DemoBakeStatus::PENDING || (aJob.retryFailed && (status == DemoBakeStatus::TIMED_OUT || status == DemoBakeStatus::FAILED)))
+                        sides.push_back(Side{ uint32_t(p), uint32_t(light), uint32_t(side) });
+                }
+            }
+            if (sides.size() == first)
+                continue;
+            const std::vector<MathVector3d>& polygon = patches[p].polygon;
+            Receiver receiver{ 0.0, 0.0, uint32_t(p), 0, first, sides.size() - first };
+            for (size_t i = 1; i + 1 < polygon.size(); i++)
+                receiver.area += 0.5 * MathVector3d::cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]).getNorm();
+            if (!aJob.hasFrustum || DemoCamera::isInFrustum(aJob.frustum, polygon))
+            {
+                receiver.depth = aJob.hasFrustum ? DemoCamera::getViewDepth(aJob.depth, polygon) : 0.0;
+                anInsideCount++;
+            }
+            else
+                receiver.group = patches[p].ground ? 1 : 2;
+            receivers.push_back(receiver);
+        }
+        std::sort(receivers.begin(), receivers.end());
+        std::vector<Side> sorted;
+        sorted.reserve(sides.size());
+        for (const Receiver& receiver : receivers)
+            sorted.insert(sorted.end(), sides.begin() + std::ptrdiff_t(receiver.first), sides.begin() + std::ptrdiff_t(receiver.first + receiver.count));
+        return sorted;
+    }
+
     void DemoSceneBaker::run()
     {
         // the default precision of GMP is global, that of MPFR per thread (set again by each worker)
@@ -637,62 +699,10 @@ namespace visilibDemo
                 extent = std::max(extent, std::max(std::fabs(v.x), std::max(std::fabs(v.y), std::fabs(v.z))));
         const double tolerance = 1e-6 * std::max(extent, 1e-30);
 
-        /* The sides to bake, in this order: the receivers in the view frustum of the start of the bake first (the view
-        the user looks at fills in first), approximately front to back (by the depth of their nearest vertex, those
-        reaching the camera plane first, the largest first among equals); then the others, the ground before the
-        occluders (its query is the longest: the largest receiver, enlarged or not, seeing every occluder; the tiles of
-        a split ground are ground too), then the largest receivers first (their queries tend to be the longest, and
-        started last they would leave the other workers idle at the end). A new view needs a new bake: the order is made
-        here only. */
-        struct Work
-        {
-            size_t patch, side, light;   /* the light: 0, or the tile of the ambient occlusion */
-        };
-        std::vector<Work> work;
-        std::vector<double> areas(patches.size(), 0.0);
-        std::vector<bool> inside(patches.size(), true);
-        std::vector<double> depths(patches.size(), 0.0);
+        // a new view needs a new bake: the order is made here only
         size_t insideCount = 0;
-        for (size_t p = 0; p < patches.size(); p++)
-        {
-            const std::vector<MathVector3d>& polygon = patches[p].polygon;
-            for (size_t i = 1; i + 1 < polygon.size(); i++)
-                areas[p] += 0.5 * MathVector3d::cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]).getNorm();
-            inside[p] = !mJob.hasFrustum || DemoCamera::isInFrustum(mJob.frustum, polygon);
-            depths[p] = mJob.hasFrustum ? DemoCamera::getViewDepth(mJob.depth, polygon) : 0.0;
-            bool pending = false;
-            for (size_t side = 0; side < (mJob.frontOnly ? size_t(1) : DemoBakedScene::SIDE_COUNT); side++)
-            {
-                for (size_t light = 0; light < mScene->getLightCount(p); light++)
-                {
-                    const DemoBakeStatus status = mScene->getEntry(light, p, side).status;
-                    if (status == DemoBakeStatus::PENDING || (mJob.retryFailed && (status == DemoBakeStatus::TIMED_OUT || status == DemoBakeStatus::FAILED)))
-                    {
-                        work.push_back(Work{ p, side, light });
-                        pending = true;
-                    }
-                }
-            }
-            if (pending && inside[p])
-                insideCount++;
-        }
+        const std::vector<Side> work = getSidesToBake(*mScene, mJob, insideCount);
         mInsideCount = insideCount;
-        std::stable_sort(work.begin(), work.end(), [&](const Work& a, const Work& b)
-        {
-            const size_t pa = a.patch, pb = b.patch;
-            if (inside[pa] != inside[pb])
-                return bool(inside[pa]);
-            if (inside[pa])
-            {
-                if (depths[pa] != depths[pb])
-                    return depths[pa] < depths[pb];
-                return areas[pa] > areas[pb];
-            }
-            if (patches[pa].ground != patches[pb].ground)
-                return patches[pa].ground;
-            return areas[pa] > areas[pb];
-        });
-
         if (work.empty())
             return;
         /* The occluders: the whole scene, its connectivity and its face hierarchy (and Embree scene) made once, here,

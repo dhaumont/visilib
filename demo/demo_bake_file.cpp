@@ -107,6 +107,13 @@ namespace visilibDemo
         return index < mEntries.size() ? mEntries[index] : DemoBakeEntry();
     }
 
+    DemoBakeStatus DemoBakedScene::getEntryStatus(size_t aLight, size_t aPatch, size_t aSide) const
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        const size_t index = getIndex(aLight, aPatch, aSide);
+        return index < mEntries.size() ? mEntries[index].status : DemoBakeStatus::PENDING;
+    }
+
     void DemoBakedScene::setEntry(size_t aLight, size_t aPatch, size_t aSide, const DemoBakeEntry& anEntry)
     {
         std::lock_guard<std::mutex> lock(mMutex);

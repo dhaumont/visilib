@@ -22,11 +22,14 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 bake of their split trees, its file, and the resume of an interrupted bake. */
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <random>
+#include <set>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -1429,6 +1432,103 @@ namespace
 
     /* The frustum of the bake order (DemoCamera): a camera at z = 10 looking down -z, 90 degrees, near 1, far 100. And
     the matrix it is made of (MathMatrix4d): its product and inverse. */
+    /* The order of the sides of the bake, against a plain sort of all of them: with and without a view, of both sides or
+    one, for several lights, some baked already, on a scene of many receivers of equal sizes and depths. */
+    bool checkOrder(std::string& errorMessage)
+    {
+        const double zNear = 1.0, zFar = 100.0;
+        const double modelview[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1 };
+        const double projection[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, (zFar + zNear) / (zNear - zFar), -1, 0, 0, 2 * zFar * zNear / (zNear - zFar), 0 };
+        DemoCamera camera;
+        camera.modelview = MathMatrix4d(modelview);
+        camera.projection = MathMatrix4d(projection);
+
+        // squares of three sizes on the points of a grid, before and behind the camera: many are equal
+        std::mt19937 random(1);
+        std::vector<DemoReceiverPatch> patches;
+        std::vector<size_t> lightCounts;
+        for (int i = 0; i < 2000; i++)
+        {
+            const double x = 10.0 * (int(random() % 7) - 3), z = 5.0 * (int(random() % 9) - 4), half = 0.5 * double(1 + random() % 3);
+            DemoReceiverPatch patch;
+            SCENE_CHECK(DemoReceiverGrouping::makePatch({ MathVector3d(x - half, -half, z), MathVector3d(x + half, -half, z), MathVector3d(x + half, half, z), MathVector3d(x - half, half, z) }, patch));
+            patch.ground = random() % 4 == 0;
+            patches.push_back(patch);
+            lightCounts.push_back(1 + random() % 3);
+        }
+        DemoBakedScene scene;
+        scene.setPatches(patches, 0, lightCounts);
+        for (size_t p = 0; p < patches.size(); p++)
+        {
+            for (size_t side = 0; side < DemoBakedScene::SIDE_COUNT; side++)
+            {
+                for (size_t light = 0; light < lightCounts[p]; light++)
+                {
+                    DemoBakeEntry entry;
+                    entry.status = DemoBakeStatus(random() % size_t(DemoBakeStatus::COUNT));
+                    scene.setEntry(light, p, side, entry);
+                }
+            }
+        }
+
+        for (int settings = 0; settings < 8; settings++)
+        {
+            DemoSceneBaker::Job job;
+            job.hasFrustum = (settings & 1) != 0;
+            job.frontOnly = (settings & 2) != 0;
+            job.retryFailed = (settings & 4) != 0;
+            camera.getFrustum(job.frustum);
+            job.depth = camera.getDepthPlane();
+
+            typedef std::array<size_t, 3> Side;   // patch, light, side
+            std::vector<Side> expected;
+            std::vector<bool> inside(patches.size());
+            std::vector<double> depths(patches.size()), areas(patches.size(), 0.0);
+            std::set<size_t> insidePatches;
+            for (size_t p = 0; p < patches.size(); p++)
+            {
+                const std::vector<MathVector3d>& polygon = patches[p].polygon;
+                inside[p] = !job.hasFrustum || DemoCamera::isInFrustum(job.frustum, polygon);
+                depths[p] = job.hasFrustum ? DemoCamera::getViewDepth(job.depth, polygon) : 0.0;
+                for (size_t i = 1; i + 1 < polygon.size(); i++)
+                    areas[p] += 0.5 * MathVector3d::cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0]).getNorm();
+                for (size_t side = 0; side < (job.frontOnly ? 1u : 2u); side++)
+                {
+                    for (size_t light = 0; light < lightCounts[p]; light++)
+                    {
+                        const DemoBakeStatus status = scene.getEntry(light, p, side).status;
+                        SCENE_CHECK(scene.getEntryStatus(light, p, side) == status);
+                        if (status == DemoBakeStatus::PENDING || (job.retryFailed && (status == DemoBakeStatus::TIMED_OUT || status == DemoBakeStatus::FAILED)))
+                        {
+                            expected.push_back({ p, light, side });
+                            if (inside[p])
+                                insidePatches.insert(p);
+                        }
+                    }
+                }
+            }
+            std::stable_sort(expected.begin(), expected.end(), [&](const Side& a, const Side& b)
+            {
+                const size_t pa = a[0], pb = b[0];
+                if (inside[pa] != inside[pb])
+                    return bool(inside[pa]);
+                if (inside[pa])
+                    return depths[pa] != depths[pb] ? depths[pa] < depths[pb] : areas[pa] > areas[pb];
+                if (patches[pa].ground != patches[pb].ground)
+                    return patches[pa].ground;
+                return areas[pa] > areas[pb];
+            });
+            size_t insideCount = 0;
+            std::vector<Side> sides;
+            for (const DemoSceneBaker::Side& side : DemoSceneBaker::getSidesToBake(scene, job, insideCount))
+                sides.push_back({ side.patch, side.light, side.side });
+            SCENE_CHECK(sides == expected && !sides.empty());
+            SCENE_CHECK(insideCount == insidePatches.size() && insideCount > 0);
+            SCENE_CHECK(!job.hasFrustum || insideCount < patches.size() / 2);
+        }
+        return true;
+    }
+
     bool checkFrustum(std::string& errorMessage)
     {
         const double zNear = 1.0, zFar = 100.0;
@@ -1471,6 +1571,6 @@ namespace
 
 bool SceneBakeTest(std::string& errorMessage)
 {
-    return checkOccluderPreview(errorMessage) && checkClosedMeshes(errorMessage) && checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage) && checkBakeSegment(errorMessage)
+    return checkOccluderPreview(errorMessage) && checkClosedMeshes(errorMessage) && checkGroupings(errorMessage) && checkFrustum(errorMessage) && checkOrder(errorMessage) && checkSplit(errorMessage) && checkBake(errorMessage) && checkBakeFrontOnly(errorMessage) && checkBakeArcs(errorMessage) && checkBakeSegment(errorMessage)
         && checkBakeCosts(errorMessage) && checkReceiverPolygons(errorMessage) && checkCheckerboard(errorMessage) && checkSetup(errorMessage);
 }

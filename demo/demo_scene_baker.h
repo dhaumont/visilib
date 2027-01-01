@@ -199,6 +199,21 @@ namespace visilibDemo
         /* The worker threads a bake of these settings gets (see Job::threads). */
         static size_t getThreadCount(const Job& aJob);
 
+        /* A query of the bake: a side of a receiver, for a light (0, or the tile of the ambient occlusion). */
+        struct Side
+        {
+            uint32_t patch, light, side;
+        };
+
+        /* The sides of aScene left to bake, in this order: the receivers in the view frustum of the start of the bake first
+        (the view the user looks at fills in first), approximately front to back (by the depth of their nearest vertex, those
+        reaching the camera plane first, the largest first among equals); then the others, the ground before the occluders
+        (its query is the longest: the largest receiver, enlarged or not, seeing every occluder; the tiles of a split ground
+        are ground too), then the largest receivers first (their queries tend to be the longest, and started last they would
+        leave the other workers idle at the end). Equal receivers are in the order of the scene, and the sides of a receiver
+        together. anInsideCount gets the number of receivers in the frustum with a side left. */
+        static std::vector<Side> getSidesToBake(const DemoBakedScene& aScene, const Job& aJob, size_t& anInsideCount);
+
         /* The receivers of the bake that runs (or ran last) found in the view frustum, of those to bake. */
         size_t getInsideCount() const { return mInsideCount; }
 

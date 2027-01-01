@@ -98,6 +98,9 @@ namespace visilibDemo
         DemoBakeEntry getEntry(size_t aLight, size_t aPatch, size_t aSide) const;
         void setEntry(size_t aLight, size_t aPatch, size_t aSide, const DemoBakeEntry& anEntry);
 
+        /* The status of an entry, without a copy of it. */
+        DemoBakeStatus getEntryStatus(size_t aLight, size_t aPatch, size_t aSide) const;
+
         /* The status of a side for all its lights: PENDING when one is, else TIMED_OUT or FAILED when one is. */
         DemoBakeStatus getStatus(size_t aPatch, size_t aSide) const;
 
