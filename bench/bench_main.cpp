@@ -648,6 +648,7 @@ namespace
         DemoSceneBaker baker;
         const Clock::time_point bakeStart = Clock::now();
         baker.start(bake, job);
+        job.occluders = nullptr;   // the baker has them: freed at the end of its bake
         bool stopped = false;
         while (baker.isRunning())
         {

@@ -67,12 +67,28 @@ namespace visilibDemo
     each of their tiles, plays the light (see getAmbientTiles). The lines from the patch that reach them free are the open
     part of its hemisphere: the same for any split of the faces, which only makes the sources smaller.
 
-    The occluders are the whole scene in one occluder set, made at the start of the bake (its connectivity, its face
+    The occluders are the whole scene in one occluder set, made at the start of the bake or before it (Job::occluders; its connectivity, its face
     hierarchy, and its Embree scene with Embree) and shared by the workers: a query only reads it, the clip being in the
     faces of the query. */
     class DemoSceneBaker
     {
     public:
+        /* The occluders of the queries: the meshes of createOccluders and their occluder set, prepared, with the largest
+        number of faces of a leaf of its face BVH. */
+        class Occluders
+        {
+        public:
+            Occluders(const DemoSceneTriangles& someTriangles, size_t aBvhLeafSize);
+
+            visilib::GeometryOccluderSet* getSet() const { return mSet.get(); }
+            size_t getBvhLeafSize() const { return mBvhLeafSize; }
+
+        private:
+            std::unique_ptr<visilib::HelperTriangleMeshContainer> mMeshes;   /* read by the set: freed after it */
+            std::unique_ptr<visilib::GeometryOccluderSet> mSet;
+            size_t mBvhLeafSize;
+        };
+
         /* What the queries of a side of a patch cost, added up (a segment light may run several), whatever they found. */
         struct Cost
         {
@@ -88,6 +104,7 @@ namespace visilibDemo
             std::vector<float> light;                           /* the light polygon of the query (a point light: one vertex) */
             visilib::VisibilityExactQueryConfiguration config;  /* the settings of the queries */
             std::shared_ptr<const DemoSceneTriangles> triangles; /* the scene triangles, in the order of the patches */
+            std::shared_ptr<Occluders> occluders;               /* those of the triangles above when they were made already, else null: the bake makes them */
             double maximumSeconds = 0.0;                        /* the budget per receiver (per tile of the box: ambient occlusion), 0 for none */
             bool ambientOcclusion = false;                      /* the light is not read: see the class */
             double radius = 0.0;                                /* of the ambient occlusion */

@@ -70,9 +70,11 @@ namespace visilibDemo
         class EnlargedGround
         {
         public:
-            /* Counterclockwise about the normal of aGround; the ground as given when it cannot be enlarged. */
+            /* Counterclockwise about the normal of aGround; the ground as given when it cannot be enlarged. someOccluders
+            gets the occluders of someTriangles when they had to be made: null when the ground was known. */
             std::vector<visilib::MathVector3d> get(const DemoConfiguration& aConfiguration, const std::vector<float>& aLight,
-                const DemoSceneTriangles& someTriangles, const DemoReceiverPatch& aGround, const visilib::VisibilityExactQueryConfiguration& aQuery);
+                const DemoSceneTriangles& someTriangles, const DemoReceiverPatch& aGround, const visilib::VisibilityExactQueryConfiguration& aQuery,
+                std::shared_ptr<DemoSceneBaker::Occluders>& someOccluders);
 
             /* The ground of an image that reads no bake, enlarged as makeJob enlarges it, aGround being that of
             generateLightingPolygons; aGiven when it cannot be. */

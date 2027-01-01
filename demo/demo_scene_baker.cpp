@@ -24,7 +24,6 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 #include <cmath>
 #include <limits>
 #include <map>
-#include <sstream>
 #include <tuple>
 
 #include "demo_helper.h"
@@ -57,7 +56,7 @@ namespace visilibDemo
     uint64_t DemoSceneBaker::computeHash(const DemoSceneTriangles& someTriangles, const DemoBakedScene& aScene, const std::vector<float>& aLight,
         const VisibilityExactQueryConfiguration& aConfiguration)
     {
-        std::ostringstream bytes(std::ios::binary);
+        DemoBakeFile::Hasher bytes;
         for (const DemoSceneTriangle& triangle : someTriangles.getTriangles())
         {
             HelperBinaryStream::write(bytes, uint64_t(triangle.geometryId));
@@ -99,7 +98,7 @@ namespace visilibDemo
         HelperBinaryStream::write(bytes, c.minimumNormalizedApertureSize);
         HelperBinaryStream::write(bytes, uint8_t(c.integerPredicates));
         HelperBinaryStream::write(bytes, uint8_t(c.simulationOfSimplicity));
-        return DemoBakeFile::hash(bytes.str());
+        return bytes.getHash();
     }
 
     uint64_t DemoSceneBaker::computeHash(const DemoSceneTriangles& someTriangles, const DemoBakedScene& aScene, const Job& aJob)
@@ -107,12 +106,12 @@ namespace visilibDemo
         const uint64_t hash = computeHash(someTriangles, aScene, aJob.light, aJob.config);
         if (!aJob.ambientOcclusion)
             return hash;
-        std::ostringstream bytes(std::ios::binary);
+        DemoBakeFile::Hasher bytes;
         HelperBinaryStream::write(bytes, hash);
         HelperBinaryStream::write(bytes, uint8_t(0xE4));
         HelperBinaryStream::write(bytes, aJob.radius);
         HelperBinaryStream::write(bytes, aJob.hemisphereEdge);
-        return DemoBakeFile::hash(bytes.str());
+        return bytes.getHash();
     }
 
     namespace
@@ -258,6 +257,11 @@ namespace visilibDemo
             receiver.push_back(float(v.z));
         }
         return receiver;
+    }
+
+    DemoSceneBaker::Occluders::Occluders(const DemoSceneTriangles& someTriangles, size_t aBvhLeafSize)
+        : mMeshes(createOccluders(someTriangles)), mSet(DemoHelper::createOccluderSet(mMeshes.get(), aBvhLeafSize)), mBvhLeafSize(aBvhLeafSize)
+    {
     }
 
     HelperTriangleMeshContainer* DemoSceneBaker::createOccluders(const DemoSceneTriangles& someTriangles)
@@ -623,6 +627,8 @@ namespace visilibDemo
 #if ENABLE_GMP
         MathGmpFloat::set_default_precision(MathArithmetic<MathGmpFloat>::bitsCount());
 #endif
+        // out of the job, which the baker keeps: they are freed at the end of the bake
+        std::shared_ptr<Occluders> occluders = std::move(mJob.occluders);
         const std::vector<DemoReceiverPatch>& patches = mScene->getPatches();
         // the tolerance of the clipping: the scene is turned in floats, its coplanar faces are so to the float rounding
         double extent = 0.0;
@@ -690,10 +696,14 @@ namespace visilibDemo
         if (work.empty())
             return;
         /* The occluders: the whole scene, its connectivity and its face hierarchy (and Embree scene) made once, here,
-        and only read by the queries of the workers, which clip it to their slab (see the class). */
-        std::unique_ptr<HelperTriangleMeshContainer> occluders(createOccluders(*mJob.triangles));
-        std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(occluders.get(), mJob.bvhLeafSize));
-        mOccluderSet = occluderSet.get();
+        or by the enlargement of a split ground (see Job::occluders), and only read by the queries of the workers, which clip
+        it to their slab (see the class). */
+        if (occluders == nullptr || occluders->getBvhLeafSize() != mJob.bvhLeafSize)
+        {
+            occluders.reset();   // before the new ones are made: each may be large
+            occluders = std::make_shared<Occluders>(*mJob.triangles, mJob.bvhLeafSize);
+        }
+        mOccluderSet = occluders->getSet();
 
         const size_t threads = std::max<size_t>(1, std::min(getThreadCount(mJob), work.size()));
         mThreadCount = threads;

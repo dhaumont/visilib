@@ -164,10 +164,31 @@ namespace visilibDemo
         /* FNV-1a, 64 bits. */
         static uint64_t hash(const std::string& someBytes);
 
+        /* The same hash of what HelperBinaryStream writes to it, without keeping the bytes. */
+        class Hasher
+        {
+        public:
+            void write(const char* someBytes, size_t aCount)
+            {
+                uint64_t h = mHash;
+                for (size_t i = 0; i < aCount; i++)
+                {
+                    h ^= static_cast<unsigned char>(someBytes[i]);
+                    h *= 1099511628211ull;
+                }
+                mHash = h;
+            }
+
+            uint64_t getHash() const { return mHash; }
+
+        private:
+            uint64_t mHash = 1469598103934665603ull;
+        };
+
     private:
         /* The result of a TREE record: its tree and its arcs. */
         static bool readResult(std::istream& aRecord, DemoBakeEntry& anEntry);
-        static void writeHeader(std::ostream& aStream, uint64_t aHash, const DemoBakedScene& aScene);
+        static void writeHeader(std::ostream& anOutput, uint64_t aHash, const DemoBakedScene& aScene);
         static bool readHeader(std::istream& aStream, uint64_t& aHash, std::vector<DemoReceiverPatch>& somePatches, size_t& aTriangleCount, size_t& aLightCount);
     };
 }

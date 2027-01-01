@@ -1218,6 +1218,20 @@ namespace
             hashes[k] = job.hash;
         }
         SCENE_CHECK(hashes[0] == hashes[1] && hashes[0] != 0);
+        SCENE_CHECK(job.occluders != nullptr);   // made to enlarge the split ground, and given to the bake
+        {
+            // the hash of the values as they are written is that of their bytes, as the files made before have it
+            std::ostringstream bytes(std::ios::binary);
+            DemoBakeFile::Hasher hasher;
+            for (int i = 0; i < 100; i++)
+            {
+                HelperBinaryStream::write(bytes, MathVector3d(i, -0.5 * i, 1.0 / (i + 1)));
+                HelperBinaryStream::write(bytes, uint8_t(3 * i));
+                HelperBinaryStream::write(hasher, MathVector3d(i, -0.5 * i, 1.0 / (i + 1)));
+                HelperBinaryStream::write(hasher, uint8_t(3 * i));
+            }
+            SCENE_CHECK(hasher.getHash() == DemoBakeFile::hash(bytes.str()) && DemoBakeFile::hash("a") == 0x44bd8ad473cd9906ull);
+        }
         std::filesystem::remove(job.path);
         SCENE_CHECK(DemoBakeFile::open(job.path, job.hash, *bake, false, message) == DemoBakeFile::CREATED);
         DemoSceneBaker baker;
@@ -1226,6 +1240,29 @@ namespace
         {
             baker.poll();
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        {
+            // the occluders given to the bake are those it makes when it has none, or has them with other BVH leaves
+            const std::vector<double> reference = sampleLighting(*bake, *job.triangles);
+            SCENE_CHECK(std::find(reference.begin(), reference.end(), double(int(DemoBakeStatus::TREE))) != reference.end());
+            for (int k = 0; k < 2; k++)
+            {
+                DemoSceneBaker::Job other = job;
+                other.path = folder + "/other.vbake";
+                other.occluders = k == 0 ? nullptr : std::make_shared<DemoSceneBaker::Occluders>(*job.triangles, job.bvhLeafSize + 3);
+                std::filesystem::remove(other.path);
+                std::shared_ptr<DemoBakedScene> scene = std::make_shared<DemoBakedScene>();
+                scene->setPatches(bake->getPatches(), job.triangles->size(), 1);
+                SCENE_CHECK(DemoBakeFile::open(other.path, other.hash, *scene, false, message) == DemoBakeFile::CREATED);
+                DemoSceneBaker otherBaker;
+                SCENE_CHECK(otherBaker.start(scene, other));
+                while (otherBaker.isRunning())
+                {
+                    otherBaker.poll();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                }
+                SCENE_CHECK(sampleLighting(*scene, *job.triangles) == reference);
+            }
         }
 
         VisibilityLightGeometry geometry;

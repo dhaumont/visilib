@@ -128,8 +128,10 @@ namespace visilibDemo
     }
 
     std::vector<MathVector3d> DemoSceneSetup::EnlargedGround::get(const DemoConfiguration& aConfiguration, const std::vector<float>& aLight,
-        const DemoSceneTriangles& someTriangles, const DemoReceiverPatch& aGround, const VisibilityExactQueryConfiguration& aQuery)
+        const DemoSceneTriangles& someTriangles, const DemoReceiverPatch& aGround, const VisibilityExactQueryConfiguration& aQuery,
+        std::shared_ptr<DemoSceneBaker::Occluders>& someOccluders)
     {
+        someOccluders = nullptr;
         const std::string key = aConfiguration.caseFileName();
         if (key == mKey)
             return mPolygon;
@@ -141,10 +143,9 @@ namespace visilibDemo
             given.push_back(float(p.z));
         }
         // the occluders of the bake, as its queries see them
-        std::unique_ptr<HelperTriangleMeshContainer> occluders(DemoSceneBaker::createOccluders(someTriangles));
-        std::unique_ptr<GeometryOccluderSet> occluderSet(DemoHelper::createOccluderSet(occluders.get(), size_t(aConfiguration.faceBvhLeafSize)));
+        someOccluders = std::make_shared<DemoSceneBaker::Occluders>(someTriangles, size_t(aConfiguration.faceBvhLeafSize));
         std::vector<float> receiver;
-        visilib::computeShadowReceiver(occluderSet.get(), &aLight[0], aLight.size() / 3, &given[0], given.size() / 3, receiver, aQuery);
+        visilib::computeShadowReceiver(someOccluders->getSet(), &aLight[0], aLight.size() / 3, &given[0], given.size() / 3, receiver, aQuery);
         std::vector<MathVector3d> polygon;
         for (size_t i = 0; i + 2 < receiver.size(); i += 3)
             polygon.push_back(MathVector3d(receiver[i], receiver[i + 1], receiver[i + 2]));
@@ -170,7 +171,8 @@ namespace visilibDemo
         DemoSceneTriangles triangles;
         triangles.build(*aContainer);
         const VisibilityExactQueryConfiguration config = DemoSceneBaker::makeConfiguration(aQuery, aConfiguration.extractsShadow(), aConfiguration.extractsDiscontinuities());
-        return get(aConfiguration, aLight, triangles, patch, config);
+        std::shared_ptr<DemoSceneBaker::Occluders> occluders;
+        return get(aConfiguration, aLight, triangles, patch, config, occluders);
     }
 
     bool DemoSceneSetup::makeJob(const DemoConfiguration& aConfiguration, const VisibilityExactQueryConfiguration& aQuery, const HelperTriangleMeshContainer& aContainer,
@@ -182,6 +184,7 @@ namespace visilibDemo
         DemoSceneTriangles triangles;
         triangles.build(aContainer);
         std::vector<DemoReceiverPatch> patches;
+        std::shared_ptr<DemoSceneBaker::Occluders> occluders;   // made to enlarge the ground: the bake has the same
         const VisibilityExactQueryConfiguration config = DemoSceneBaker::makeConfiguration(aQuery, c.extractsShadow(), c.extractsDiscontinuities());
         // the receivers asked for: the scene triangles grouped, the ground, or both; a split scene keeps its
         // patches under the split size
@@ -200,7 +203,7 @@ namespace visilibDemo
                 {
                     /* The ground cut into tiles, each a receiver of its own: enlarged first when asked (the baker
                     enlarges no tile, see DemoSceneBaker::Job::groundSplit). */
-                    const std::vector<MathVector3d> polygon = config.enlargedReceiver ? anEnlargedGround.get(c, aLight, triangles, patch, config) : patch.polygon;
+                    const std::vector<MathVector3d> polygon = config.enlargedReceiver ? anEnlargedGround.get(c, aLight, triangles, patch, config, occluders) : patch.polygon;
                     std::vector<std::vector<MathVector3d>> tiles;
                     if (!DemoReceiverGrouping::splitPolygon(polygon, patch.normal, c.sceneSplitSize, tiles))
                     {
@@ -255,7 +258,8 @@ namespace visilibDemo
         aJob.frontOnly = c.sceneBackfaceCulling;
         aJob.bvhLeafSize = size_t(c.faceBvhLeafSize);
         aJob.threads = size_t(std::max(0, c.sceneThreads));
-        aJob.triangles = std::make_shared<const DemoSceneTriangles>(triangles);
+        aJob.triangles = std::make_shared<const DemoSceneTriangles>(std::move(triangles));
+        aJob.occluders = occluders;
         aBake = bake;
         return true;
     }

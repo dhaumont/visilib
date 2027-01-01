@@ -186,32 +186,61 @@ namespace visilibDemo
 
     uint64_t DemoBakeFile::hash(const std::string& someBytes)
     {
-        uint64_t h = 1469598103934665603ull;
-        for (unsigned char c : someBytes)
-        {
-            h ^= c;
-            h *= 1099511628211ull;
-        }
-        return h;
+        Hasher hasher;
+        hasher.write(someBytes.data(), someBytes.size());
+        return hasher.getHash();
     }
 
-    void DemoBakeFile::writeHeader(std::ostream& aStream, uint64_t aHash, const DemoBakedScene& aScene)
+    namespace
     {
-        aStream.write(cMagic, 4);
-        HelperBinaryStream::write(aStream, cVersion);
-        HelperBinaryStream::write(aStream, aHash);
-        HelperBinaryStream::write(aStream, uint32_t(aScene.getLightCount()));
-        HelperBinaryStream::write(aStream, uint32_t(aScene.getTrianglePatches().size()));
-        HelperBinaryStream::write(aStream, uint32_t(aScene.getPatches().size()));
+        /* The bytes on their way to a stream, given to it by large blocks: a write to the stream for each value of a patch
+        table of millions of patches takes longer than the disk. */
+        class BlockWriter
+        {
+        public:
+            explicit BlockWriter(std::ostream& aStream) : mStream(aStream) { mBytes.reserve(cBlock); }
+
+            ~BlockWriter() { flush(); }
+
+            void write(const char* someBytes, size_t aCount)
+            {
+                if (mBytes.size() + aCount > cBlock)
+                    flush();
+                mBytes.insert(mBytes.end(), someBytes, someBytes + aCount);
+            }
+
+        private:
+            static constexpr size_t cBlock = size_t(1) << 20;
+
+            void flush()
+            {
+                mStream.write(mBytes.data(), std::streamsize(mBytes.size()));
+                mBytes.clear();
+            }
+
+            std::ostream& mStream;
+            std::vector<char> mBytes;
+        };
+    }
+
+    void DemoBakeFile::writeHeader(std::ostream& anOutput, uint64_t aHash, const DemoBakedScene& aScene)
+    {
+        BlockWriter writer(anOutput);   // gives the last block to the output at the end of the function
+        writer.write(cMagic, 4);
+        HelperBinaryStream::write(writer, cVersion);
+        HelperBinaryStream::write(writer, aHash);
+        HelperBinaryStream::write(writer, uint32_t(aScene.getLightCount()));
+        HelperBinaryStream::write(writer, uint32_t(aScene.getTrianglePatches().size()));
+        HelperBinaryStream::write(writer, uint32_t(aScene.getPatches().size()));
         for (const DemoReceiverPatch& patch : aScene.getPatches())
         {
-            HelperBinaryStream::write(aStream, uint8_t(patch.kind));
-            HelperBinaryStream::write(aStream, uint8_t((patch.ground ? 1 : 0) | (patch.oneSided ? 2 : 0)));
-            HelperBinaryStream::write(aStream, patch.polygon);
-            HelperBinaryStream::write(aStream, patch.normal);
-            HelperBinaryStream::write(aStream, uint32_t(patch.triangles.size()));
+            HelperBinaryStream::write(writer, uint8_t(patch.kind));
+            HelperBinaryStream::write(writer, uint8_t((patch.ground ? 1 : 0) | (patch.oneSided ? 2 : 0)));
+            HelperBinaryStream::write(writer, patch.polygon);
+            HelperBinaryStream::write(writer, patch.normal);
+            HelperBinaryStream::write(writer, uint32_t(patch.triangles.size()));
             for (size_t t : patch.triangles)
-                HelperBinaryStream::write(aStream, uint32_t(t));
+                HelperBinaryStream::write(writer, uint32_t(t));
         }
     }
 

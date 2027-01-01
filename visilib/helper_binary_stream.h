@@ -33,13 +33,16 @@ namespace visilib
     /** @brief Binary writing and reading of plain values, for the files of the library (see VisibilitySplitTree::write).
 
     The values are written as the host lays them out: little endian on the platforms the library targets. A read
-    returns false once the stream has failed (a truncated file); the value read is then not set.*/
+    returns false once the stream has failed (a truncated file); the value read is then not set.
+
+    What is written to is a stream, or whatever has its write(bytes, count): a hash of the bytes, or a buffer, which cost
+    much less than a stream when the values are many millions.*/
     class HelperBinaryStream
     {
     public:
         /** @brief Write a plain value (an integer, a floating point number)*/
-        template<class T>
-        static void write(std::ostream& aStream, const T& aValue)
+        template<class Stream, class T>
+        static void write(Stream& aStream, const T& aValue)
         {
             static_assert(std::is_arithmetic<T>::value, "plain values only");
             aStream.write(reinterpret_cast<const char*>(&aValue), sizeof(T));
@@ -59,7 +62,8 @@ namespace visilib
             return true;
         }
 
-        static void write(std::ostream& aStream, const MathVector3d& aVector)
+        template<class Stream>
+        static void write(Stream& aStream, const MathVector3d& aVector)
         {
             write(aStream, aVector.x);
             write(aStream, aVector.y);
@@ -72,7 +76,8 @@ namespace visilib
         }
 
         /** @brief Write a polygon: its vertex count, then its vertices*/
-        static void write(std::ostream& aStream, const std::vector<MathVector3d>& aPolygon)
+        template<class Stream>
+        static void write(Stream& aStream, const std::vector<MathVector3d>& aPolygon)
         {
             write(aStream, uint32_t(aPolygon.size()));
             for (const MathVector3d& v : aPolygon)
