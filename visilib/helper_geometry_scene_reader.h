@@ -20,10 +20,13 @@ along with Visilib. If not, see <http://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <charconv>
+#include <cstring>
 #include <vector>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <cstdlib>
 #include <iomanip>
 #include <limits>
@@ -54,10 +57,32 @@ namespace visilib
         static void appendMeshToFileObj(std::ofstream& stream, int& anOffset, const std::vector<MathVector3f> & vertices, const std::vector<int> & indices);
         static void appendPolygonToFileObj(std::ofstream& stream, int& anOffset, const std::vector<float> & vertices);
         static void appendSegmentsToFileObj(std::ofstream& stream, int& anOffset, const std::vector<MathVector3f> & vertices, const std::vector<int> & indices);
-        static void tokenizeNextLine(std::istream& stream, std::vector< std::string >& tokens);
-
 
     private:
+
+        /** @brief The lines of a file, without their end, read by blocks: a line is a view in the block, valid until the next
+        call*/
+        class LineReader
+        {
+        public:
+            explicit LineReader(std::istream& aStream, size_t aBlockSize = size_t(1) << 20) : mStream(aStream), mBlock(aBlockSize) {}
+
+            /** @brief The next line, false when there is none left*/
+            bool getLine(std::string_view& aLine);
+
+        private:
+            std::istream& mStream;
+            std::vector<char> mBlock;
+            size_t mBegin = 0;    /**< @brief The bytes read and not given yet: [mBegin, mEnd) of the block*/
+            size_t mEnd = 0;
+        };
+
+        /** @brief The words of a line, separated by spaces and tabs, views in the line; none for a comment*/
+        static void tokenize(std::string_view aLine, std::vector<std::string_view>& someTokens);
+
+        /** @brief The number at the start of a word, as strtof and atoi read it*/
+        static float toFloat(std::string_view aToken);
+        static int toInt(std::string_view aToken);
 
         /** @brief Append the triangles of a polygonal face to an index list, in the winding of the face
 
@@ -86,37 +111,95 @@ namespace visilib
     //http://meshlab.sourceforge.net/
     //--------------------------------------------------------------------------------------
 
-    inline void HelperGeometrySceneReader::tokenizeNextLine(std::istream& stream, std::vector< std::string >& tokens)
+    inline bool HelperGeometrySceneReader::LineReader::getLine(std::string_view& aLine)
     {
-        if (stream.eof())
-            return;
-
-        std::string line;
-        do
-            std::getline(stream, line);
-        while ((line.length() == 0 || line[0] == '#') && !stream.eof());  // skip comments and empty lines
-
-        if ((line[0] == '#') || (line.length() == 0))  // can be true only on last line of file
-            return;
-
-        int from = 0;
-        int to = 0;
-        size_t length = line.size();
-        tokens.clear();
-        do
+        size_t searched = mBegin;
+        while (true)
         {
-            while (from != length && (line[from] == ' ' || line[from] == '\t' || line[from] == '\r'))
-                from++;
-            if (from != length)
+            const char* const data = mBlock.data();
+            const void* const end = searched < mEnd ? std::memchr(data + searched, '\n', mEnd - searched) : nullptr;
+            if (end != nullptr)
             {
-                to = from + 1;
-                while (to != length && line[to] != ' ' && line[to] != '\t' && line[to] != '\r')
-                    to++;
-                tokens.push_back(line.substr(from, to - from).c_str());
-                from = to;
+                const size_t length = static_cast<size_t>(static_cast<const char*>(end) - (data + mBegin));
+                aLine = std::string_view(data + mBegin, length);
+                mBegin += length + 1;
+                return true;
             }
-        } while (from < length);
-    } // end TokenizeNextLine
+            // the start of a line goes to the front of the block, and the next bytes of the file after it
+            const size_t length = mEnd - mBegin;
+            if (mBegin > 0)
+            {
+                std::memmove(mBlock.data(), mBlock.data() + mBegin, length);
+            }
+            else if (length == mBlock.size())
+            {
+                mBlock.resize(2 * mBlock.size());   // a line longer than the block
+            }
+            mBegin = 0;
+            mEnd = length;
+            searched = length;
+            mStream.read(mBlock.data() + mEnd, static_cast<std::streamsize>(mBlock.size() - mEnd));
+            const size_t count = static_cast<size_t>(mStream.gcount());
+            mEnd += count;
+            if (count == 0)
+            {
+                // the last line, when the file does not end with a line end
+                aLine = std::string_view(mBlock.data(), length);
+                mBegin = mEnd;
+                return length > 0;
+            }
+        }
+    }
+
+    inline void HelperGeometrySceneReader::tokenize(std::string_view aLine, std::vector<std::string_view>& someTokens)
+    {
+        someTokens.clear();
+        if (aLine.empty() || aLine[0] == '#')
+        {
+            return;
+        }
+        auto isSpace = [](char c) { return c == ' ' || c == '\t' || c == '\r'; };
+        size_t from = 0;
+        while (true)
+        {
+            while (from < aLine.size() && isSpace(aLine[from]))
+            {
+                from++;
+            }
+            if (from == aLine.size())
+            {
+                return;
+            }
+            size_t to = from + 1;
+            while (to < aLine.size() && !isSpace(aLine[to]))
+            {
+                to++;
+            }
+            someTokens.push_back(aLine.substr(from, to - from));
+            from = to;
+        }
+    }
+
+    inline float HelperGeometrySceneReader::toFloat(std::string_view aToken)
+    {
+#ifdef __cpp_lib_to_chars
+        // the same float as strtof, in less time; what it does not read whole (a sign +, an overflow) is for strtof
+        float value = 0.0f;
+        const std::from_chars_result result = std::from_chars(aToken.data(), aToken.data() + aToken.size(), value);
+        if (result.ec == std::errc() && result.ptr == aToken.data() + aToken.size())
+        {
+            return value;
+        }
+#endif
+        return std::strtof(std::string(aToken).c_str(), nullptr);
+    }
+
+    inline int HelperGeometrySceneReader::toInt(std::string_view aToken)
+    {
+        int value = 0;
+        const std::from_chars_result result = std::from_chars(aToken.data(), aToken.data() + aToken.size(), value);
+        return result.ec == std::errc() ? value : std::atoi(std::string(aToken).c_str());
+    }
 
     inline void HelperGeometrySceneReader::appendFace(const std::vector<float>& aVertices, const std::vector<int>& aFace, std::vector<int>& anIndices)
     {
@@ -167,13 +250,14 @@ namespace visilib
 
     inline bool HelperGeometrySceneReader::readFileObj(const std::string & fileName)
     {
-        std::ifstream stream(fileName.c_str());
+        std::ifstream stream(fileName.c_str(), std::ios::binary);
 
         if (!stream.good())
             return false;
 
-        std::vector< std::string > tokens;
-        std::string	header;
+        LineReader reader(stream);
+        std::string_view line;
+        std::vector<std::string_view> tokens;
 
         std::vector<float> vertices;
         std::vector<int> indices;
@@ -198,16 +282,14 @@ namespace visilib
             indices.clear();
         };
 
-        while (!stream.eof())
+        while (reader.getLine(line))
         {
-            tokens.clear();
-            tokenizeNextLine(stream, tokens);
+            tokenize(line, tokens);
 
             int numTokens = static_cast<int>(tokens.size());
             if (numTokens == 0) continue;
 
-            header.clear();
-            header = tokens[0];
+            const std::string_view header = tokens[0];
 
             if (header.compare("g") == 0)	// vertex
             {
@@ -240,10 +322,10 @@ namespace visilib
             {
                 if (numTokens < 4) return false;
 
-                // strtof, not atof then a cast: the shortest decimal of a float reads back as that very float
-                float x = std::strtof(tokens[1].c_str(), nullptr);
-                float y = std::strtof(tokens[2].c_str(), nullptr);
-                float z = std::strtof(tokens[3].c_str(), nullptr);
+                // read as a float, not as a double then cast: the shortest decimal of a float reads back as that very float
+                float x = toFloat(tokens[1]);
+                float y = toFloat(tokens[2]);
+                float z = toFloat(tokens[3]);
                 vertices.push_back(x);
                 vertices.push_back(y);
                 vertices.push_back(z);
@@ -275,7 +357,7 @@ namespace visilib
                     face.clear();
                     for (size_t i = 0; i < vertexCount; ++i)
                     {
-                        const int vertexIndex = atoi(tokens[i + 1].c_str());
+                        const int vertexIndex = toInt(tokens[i + 1]);
                         face.push_back(vertexIndex < 0 ? static_cast<int>(vertices.size() / 3) + vertexIndex
                                                        : vertexIndex - 1 - static_cast<int>(firstVertexIndex));
                     }

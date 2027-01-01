@@ -30,9 +30,15 @@ HelperGeometrySceneReader::readFileObj: the faces of more than three vertices ar
 area and the winding of the face (a concave quad included, whichever corner it starts from), and the faces after them
 keep their own vertices. */
 
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -207,9 +213,102 @@ namespace
         return true;
     }
 
+    /* The layout of the file changes nothing: line ends, spaces, comments, an end of file without a line end, lines longer
+    than a block of the reader; and a coordinate is the float strtof reads, however it is written. */
+    bool checkObjText(std::string& aReason)
+    {
+        const std::filesystem::path path = std::filesystem::temp_directory_path() / "visilib_test_obj_text.obj";
+        auto read = [&](const std::string& aText, HelperTriangleMeshContainer& aContainer)
+        {
+            {
+                std::ofstream stream(path, std::ios::binary);
+                stream << aText;
+            }
+            const bool done = HelperGeometrySceneReader(&aContainer).readFileObj(path.string());
+            std::filesystem::remove(path);
+            return done;
+        };
+
+        const std::string longComment = "#" + std::string(3000000, 'x');   // the blocks of the reader have 1 MB
+        const std::string longLine = "vn 0 0" + std::string(2500000, ' ') + "1";
+        const std::pair<const char*, std::string> layouts[] = {
+            { "plain", "v 0 0 0\nv 1 0 0\nv 0 2 0\nf 1 2 3\n" },
+            { "no last line end", "v 0 0 0\nv 1 0 0\nv 0 2 0\nf 1 2 3" },
+            { "dos", "v 0 0 0\r\nv 1 0 0\r\n\r\nv 0 2 0\r\nf 1 2 3\r\n" },
+            { "spaces", "\n  v\t0  0 0 \n\nv +1 0 -0\n \t \nv 0 2e0 0 1\ng a b\nusemtl m\n\tf 1//4 +2//4  3/ \n\n" },
+            { "comments", "#\n# v 5 5 5\nv 0 0 0\n#v 1\nv 1 0 0\nv 0 2 0\nf 1 2 3\n# the end" },
+            { "long lines", longComment + "\nv 0 0 0\n" + longLine + "\nv 1 0 0\nv 0 2 0\n" + longComment + "\nf 1 2 3\n" + longComment } };
+        for (const auto& layout : layouts)
+        {
+            HelperTriangleMeshContainer container;
+            const bool done = read(layout.second, container);
+            const std::vector<MathVector3f> expected = { MathVector3f(0, 0, 0), MathVector3f(1, 0, 0), MathVector3f(0, 2, 0) };
+            bool same = done && container.getGeometryCount() == 1 && container.getMeshArray()[0]->getVertexCount() == 3
+                && container.getMeshArray()[0]->getIndices() == std::vector<int>({ 0, 1, 2 });
+            for (size_t i = 0; same && i < 3; i++)
+            {
+                const MathVector3f& v = container.getMeshArray()[0]->getVertices()[i];
+                same = v.x == expected[i].x && v.y == expected[i].y && v.z == expected[i].z;
+            }
+            if (!same)
+            {
+                aReason = std::string("readFileObj, the layout of the file: ") + layout.first;
+                return false;
+            }
+        }
+        for (const std::string text : { "v 0 0\n", "v 0 0 0\nvt 1\n", "vn 0 1\n", "vn 0 0 0 1\n" })
+        {
+            HelperTriangleMeshContainer container;
+            if (read(text, container))
+            {
+                aReason = "readFileObj, a line without its numbers is read: " + text;
+                return false;
+            }
+        }
+
+        // the coordinates, enough of them for several blocks: random floats, as written by three formats, and some others
+        std::vector<std::string> numbers = { "0", "-0", "+1.5", ".5", "5.", "-.25e-1", "1E3", "1e+3", "00012.5", "0.1", "16777217", "1e-45", "1e-60", "1e60", "-1e60",
+            "3.4028235e38", "1.17549435e-38", "0x1p3", "1.5abc", "abc", "0.30000001192092896", "1.00000005960464477539", "1.000000059604644775390625", "8388608.5" };
+        std::mt19937 random(3);
+        while (numbers.size() < 300000)
+        {
+            const uint32_t bits = uint32_t(random());
+            float value;
+            std::memcpy(&value, &bits, sizeof(value));
+            if (!std::isfinite(value) || random() % 2 == 0)
+                value = float(int(random() % 2000001) - 1000000) / 1000.0f;
+            char text[80];
+            const char* const formats[] = { "%.9g", "%g", "%.6e" };
+            std::snprintf(text, sizeof(text), formats[numbers.size() % 3], double(value));
+            numbers.push_back(text);
+        }
+        std::string text;
+        for (size_t i = 0; i < numbers.size(); i += 3)
+            text += "v " + numbers[i] + " " + numbers[i + 1] + " " + numbers[i + 2] + "\n";
+        text += "f 1 2 3\n";
+        HelperTriangleMeshContainer container;
+        if (!read(text, container) || container.getGeometryCount() != 1 || container.getMeshArray()[0]->getVertexCount() != numbers.size() / 3)
+        {
+            aReason = "readFileObj: the vertices of many numbers not all read";
+            return false;
+        }
+        for (size_t i = 0; i < numbers.size(); i++)
+        {
+            const MathVector3f& v = container.getMeshArray()[0]->getVertices()[i / 3];
+            const float value = i % 3 == 0 ? v.x : i % 3 == 1 ? v.y : v.z, expected = std::strtof(numbers[i].c_str(), nullptr);
+            if (std::memcmp(&value, &expected, sizeof(value)) != 0)
+            {
+                aReason = "readFileObj: " + numbers[i] + " read as " + std::to_string(value);
+                return false;
+            }
+        }
+        std::cout << "  obj text: " << std::size(layouts) << " layouts, " << numbers.size() << " numbers as strtof reads them" << std::endl;
+        return true;
+    }
+
     bool checkObjReader(std::string& aReason)
     {
-        return checkObjFaces("obj triangle", "f 4 5 6\n", 1, 2.0, aReason)
+        return checkObjText(aReason) && checkObjFaces("obj triangle", "f 4 5 6\n", 1, 2.0, aReason)
             && checkObjFaces("obj quad", "f 4/1/1 5/2/1 6/3/1 7/4/1\n", 2, 4.0, aReason)
             && checkObjFaces("obj negative indices", "f -14 -13 -12 -11\n", 2, 4.0, aReason)
             && checkObjFaces("obj concave quad", "f 8 9 10 11\n", 2, 4.0, aReason)
